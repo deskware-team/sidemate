@@ -73,35 +73,35 @@ sidemate is developed on DeepSeek Harness. It sits at the top edge of the screen
 ## Getting started
 
 1. **Install**: download `sidemate-setup-<version>.exe` from [Releases](https://github.com/deskware-team/sidemate/releases) and run it. The installer is not signed, so when Windows warns you, click "More info" and then "Run anyway".
-2. **Pick a model**: on first launch sidemate asks how you want to use a model: paste a DeepSeek API key and click "Test connection", enter a sidemate Pass trial code, or set up another model yourself. See the next section.
+2. **Pick a model**: on first launch sidemate asks how you want to use a model: paste a DeepSeek API key and click "Test connection", enter a sidemate pass trial code, or set up another model yourself. See the next section.
 3. **Start working**: drop files on the island at the top of the screen, or click it to open the task window and type as if sending a message. Finished files appear in the conversation.
 
 ## Which model to use
 
-| | DeepSeek (recommended) | sidemate Pass | Your own setup |
+| | DeepSeek (recommended) | sidemate pass | Your own setup |
 | --- | --- | --- | --- |
 | What you need | A DeepSeek API key | A 16-character trial code | Endpoint address, key and model ID |
 | Cost | You pay DeepSeek for what you use | No paid plans; you use the code's quota, which refills weekly or monthly | You pay that provider |
 | Where requests go | Straight from your computer to DeepSeek | Through sidemate's servers to DeepSeek | Straight from your computer to that provider |
 
 - **DeepSeek**: sidemate is built on DeepSeek Harness and works best with DeepSeek. Get an API key from the [DeepSeek platform](https://platform.deepseek.com/); it needs identity verification and a balance.
-- **sidemate Pass**: a model channel provided by sidemate that calls the DeepSeek Flash model on the DeepSeek open platform. A trial code is 16 letters and digits; type the four groups from the card into the four boxes. One code can be bound to up to 5 computers. Signing in with the WeChat mini program will be switched on from the server later, with no new version to install. The rules are in the "sidemate Pass Terms of Use" in the app.
+- **sidemate pass**: a model channel provided by sidemate that calls the DeepSeek Flash model on the DeepSeek open platform. A trial code is 16 letters and digits; type the four groups from the card into the four boxes. One code can be bound to up to 5 computers. Signing in with the WeChat mini program will be switched on from the server later, with no new version to install. The rules are in the "sidemate pass Terms of Use" in the app.
 - **Your own setup**: any service compatible with the OpenAI or Anthropic API format; enter the address, key and model ID.
 
 You change the default model under Settings > Models, not in the task window.
 
 <p align="center">
-  <img src="docs/images/settings-models.png" width="560" alt="Settings · Models: DeepSeek, sidemate Pass and a custom model">
+  <img src="docs/images/settings-models.png" width="560" alt="Settings · Models: DeepSeek, sidemate pass and a custom model">
 </p>
 
 ## Privacy
 
 - Your keys, files and conversations are stored on your own computer.
 - With DeepSeek or your own setup, content goes straight from your computer to that service and does not pass through our servers.
-- With the sidemate Pass, content is relayed through sidemate's servers to DeepSeek. The servers keep only usage statistics and the records the law requires (such as the time, usage, device and network address of each request); for a request blocked by content-safety review, the content and handling record of that request are kept as well; these records are kept for 6 months. Each request carries this computer's device ID (generated at random when installed), computer name and sidemate version.
+- With the sidemate pass, content is relayed through sidemate's servers to DeepSeek. The servers keep only usage statistics and the records the law requires (such as the time, usage, device and network address of each request); for a request blocked by content-safety review, the content and handling record of that request are kept as well; these records are kept for 6 months. Each request carries this computer's device ID (generated at random when installed), computer name and sidemate version.
 - **Check for updates automatically**: on by default. Once a day sidemate asks whether there is a new version, sending only the version number. It only tells you; it never downloads or installs anything by itself.
 - **Share usage statistics**: on by default. With the daily check (and when you click "Check for updates" yourself) sidemate also sends the device ID, daily usage (input, cached input and output, number of tasks and searches, split by model) and how many skills and external tool services are installed. It never sends task names, conversations or file contents, nor the names of skills or services.
-- Both switches are under Settings > About. With both off and the sidemate Pass not in use, sidemate does not contact our servers.
+- Both switches are under Settings > About. With both off and the sidemate pass not in use, sidemate does not contact our servers.
 - Answers are generated by AI and can be wrong. Every answer in the task window carries a label saying so; please check before you use it.
 
 The full text is in [PRIVACY.en.md](PRIVACY.en.md).
@@ -112,7 +112,7 @@ The full text is in [PRIVACY.en.md](PRIVACY.en.md).
 
 ## Upgrading
 
-- **From 0.4.0 to 0.4.1**: just install the new version; there is no need to uninstall first. Your keys, conversations, news, skills and MCP servers carry over. The third-party model route built into 0.4.0 is gone in 0.4.1: if it was your default model, the upgrade switches you to the sidemate Pass (if you are signed in) or DeepSeek; if neither is set up, sidemate asks you to pick a model when it opens. After the upgrade, "Check for updates automatically" and "Share usage statistics" are on; you can turn them off under Settings > About.
+- **From 0.4.0 to 0.4.1**: just install the new version; there is no need to uninstall first. Your keys, conversations, news, skills and MCP servers carry over. The third-party model route built into 0.4.0 is gone in 0.4.1: if it was your default model, the upgrade switches you to the sidemate pass (if you are signed in) or DeepSeek; if neither is set up, sidemate asks you to pick a model when it opens. After the upgrade, "Check for updates automatically" and "Share usage statistics" are on; you can turn them off under Settings > About.
 - **From 0.3 to 0.4**: just install the new version; your API key, conversations, news and settings carry over.
 - **From 0.2 to 0.3**: 0.3 does not read 0.2's API key or records, so paste your API key again; 0.2's files are still in `C:\Users\<your user name>\桌伴`.
 
@@ -130,7 +130,7 @@ No. sidemate is Windows only and has been tested only on Windows 10 / 11.
 On the result card in the conversation: "Preview" opens it, "Save as" copies it wherever you like, or drag the card to the desktop. Right-click the card for "Show in folder".
 
 **Does uninstalling delete my files?**
-Not by default. The uninstaller has one option, unticked by default, to also delete all configuration and records; leave it unticked to remove only the program and keep your conversations and files. Uninstalling does not delete your sidemate Pass account.
+Not by default. The uninstaller has one option, unticked by default, to also delete all configuration and records; leave it unticked to remove only the program and keep your conversations and files. Uninstalling does not delete your sidemate pass account.
 
 ## Licence and trademarks
 
