@@ -112,7 +112,10 @@ after(async () => {
   }
 })
 
-describe('外部工具服务从粘贴到 dsh', { concurrency: 1 }, () => {
+// 要真 dsh：没打 payload（公开仓的 CI 就没有）就跳过
+const skip = existsSync(layout.dsh) ? false : '没有随包 dsh（npm run payload）'
+
+describe('外部工具服务从粘贴到 dsh', { concurrency: 1, skip }, () => {
   test('钥匙对：测试报几个工具，存下的明文里没钥匙，交给 dsh 的那份带着请求头，模型那边有这个工具', { timeout: 180_000 }, async () => {
     ensureNode()
     const mcp = await bearerMcp()

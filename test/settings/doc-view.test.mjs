@@ -2,7 +2,7 @@
 // 看得见的字里不露 # 和 **；隐私声明跟着现在的产品说法走。
 
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { docBlocks } from '../../app/settings/doc-view.js'
 
@@ -45,7 +45,10 @@ test('0.4.1 隐私声明只留正文八条：「具体怎么处理数据」那�
   assert.equal(text.includes('具体怎么处理数据'), false)
   for (const head of ['一、产品性质', '二、第三方模型服务', '三、桌伴通行证', '四、数据处理', '五、生成内容', '六、权利与联系', '七、开源说明与商标', '八、声明更新']) assert.ok(text.includes(`**${head}。**`), `少了「${head}」`)
   assert.equal(/Sidemate/.test(text), false, 'sidemate 统一小写')
-  assert.ok(read('docs/privacy-details.md').includes('## 具体怎么处理数据') === false && read('docs/privacy-details.md').includes('### 一句话'))
+  // 内部文档只在 dev 仓里有，公开仓不带
+  if (existsSync(new URL('../../docs/privacy-details.md', import.meta.url))) {
+    assert.ok(read('docs/privacy-details.md').includes('## 具体怎么处理数据') === false && read('docs/privacy-details.md').includes('### 一句话'))
+  }
 })
 
 test('隐私声明和使用须知里不出现「免费」（中英文都不出现）', () => {
