@@ -1,6 +1,6 @@
 {
   "name": "sidemate",
-  "version": "0.4.1-beta.18",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "main": "app/main/main.mjs",
