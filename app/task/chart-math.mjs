@@ -19,6 +19,35 @@ export function niceScale(max, target = 4) {
   return { max: limit, ticks }
 }
 
+// 刻度（可以有负数）：纵轴一定包含 0，往下、往上各取整到好看的数。气温、涨跌这类会有负数。
+// 返回 { min, max, ticks }；都不小于 0 时跟 niceScale 一样从 0 起。
+export function niceRange(low, high, target = 4) {
+  const lo = Math.min(0, Number.isFinite(Number(low)) ? Number(low) : 0)
+  const hi = Math.max(0, Number.isFinite(Number(high)) ? Number(high) : 0)
+  if (lo === 0) {
+    const s = niceScale(hi, target)
+    return { min: 0, max: s.max, ticks: s.ticks }
+  }
+  const raw = (hi - lo) / Math.max(1, Math.round(target))
+  const mag = 10 ** Math.floor(Math.log10(raw))
+  const norm = raw / mag
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag
+  const bottom = Math.floor(lo / step + 1e-9) * step
+  const top = Math.ceil(hi / step - 1e-9) * step
+  const ticks = []
+  for (let v = bottom; v <= top + step * 1e-9; v += step) ticks.push(Math.round(v * 1e6) / 1e6 || 0)
+  // `|| 0` 把 -0 归成 0
+  return { min: Math.round(bottom * 1e6) / 1e6 || 0, max: Math.round(top * 1e6) / 1e6 || 0, ticks }
+}
+
+// 一个数落在图上哪（可以有负数）：min 在底上，max 在顶上
+export function yIn(value, min, max, bottom, height) {
+  const span = Number(max) - Number(min)
+  const n = Number(value)
+  if (!Number.isFinite(span) || span <= 0 || !Number.isFinite(n)) return bottom
+  return bottom - ((n - Number(min)) / span) * height
+}
+
 // 数字：千分位；小数最多留两位（2.5 写成 2.5，2.50 写成 2.5）
 export function formatNumber(value) {
   const n = Number(value)

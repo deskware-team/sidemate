@@ -1,6 +1,7 @@
 // 这一页跑在沙箱渲染进程里，引不了带 node 模块的 first.mjs；
 // 「能不能点」这条小规矩在这里照 first.mjs 的 canSubmit 再写一份，主进程那边也会再拦一遍。
 import { paint, t } from '../copy/copy.mjs'
+import { createCodeBoxes } from '../settings/code-boxes.js'
 
 // 页面里写死的字换成文案表里的那一份（窗口第一次显示前调一次）
 paint(document)
@@ -22,11 +23,10 @@ function showHint(hint) {
   document.querySelector('#hint').textContent = hint || boot.hint
 }
 
-// 任何一种选成了：去第三步，放一次小岛开场
+// 任何一种选成了：去第三页「这样用就行」。小岛开场等点「开始用」再放
 async function toIntro(message) {
   document.querySelector('#ok').textContent = message || ''
   show('intro')
-  showHint(await window.byok.playIntro())
 }
 
 // 「测一下」「用它开始」一类按钮：能不能点照上面的 canSubmit 算，忙时不许再点；
@@ -83,9 +83,10 @@ async function showGuide(which, backTo) {
   show('guide')
 }
 
-// 第一步：「关于桌伴」三句（字在 page.html 的 data-t 里），看完点开始
+// 第一页：小岛、招呼、三句话（字在 page.html 的 data-t 里），看完点下一步
 function initAbout() {
   document.querySelector('#start').addEventListener('click', () => show('model'))
+  document.querySelector('#about-privacy').addEventListener('click', () => window.byok.openPrivacy())
 }
 
 // 第二步：推荐一块 + 其他方式三块
@@ -102,62 +103,177 @@ function initModel() {
     await toIntro(back.message)
   })
   document.querySelector('#deepseek-guide').addEventListener('click', () => showGuide('deepseek', 'model'))
-  document.querySelector('#to-zhipu').addEventListener('click', () => show('zhipu'))
-  document.querySelector('#to-custom').addEventListener('click', () => {
-    window.byok.openSettings()
-    show('custom')
-  })
-  document.querySelector('#to-kilo').addEventListener('click', async () => {
-    const back = await window.byok.useKilo()
-    if (back && back.ok) await toIntro('')
-  })
+  document.querySelector('#to-pass').addEventListener('click', () => openPass())
+  document.querySelector('#model-prev').addEventListener('click', () => show('about'))
+  // 已经有能用的模型（升级上来的、或者回到这一页）：「下一步」直接去第三页
+  const next = document.querySelector('#model-next')
+  next.disabled = boot.ready !== true
+  next.addEventListener('click', () => { if (boot.ready === true) void toIntro('') })
+  // 自己配置：在这个窗口里配，不再另开窗
+  document.querySelector('#to-custom').addEventListener('click', () => show('custom'))
   document.querySelector('#guide-back').addEventListener('click', (event) => {
     show(event.currentTarget.dataset.back || 'model')
   })
 }
 
-// 智谱那一页
-function initZhipu() {
-  const input = document.querySelector('#zhipu-key')
-  const result = document.querySelector('#zhipu-result')
-  document.querySelector('#zhipu-back').addEventListener('click', () => show('model'))
-  document.querySelector('#zhipu-guide').addEventListener('click', () => showGuide('zhipu', 'zhipu'))
-  bindSubmit(document.querySelector('#zhipu-start'), input, result, async () => {
-    const back = await window.byok.saveZhipu(input.value)
+// 桌伴通行证：先看须知，全文滚到底才能勾，勾了才能「同意，继续」
+let termsLoaded = false
+async function openPass() {
+  show('pass')
+  if (termsLoaded) return
+  termsLoaded = true
+  const text = await window.byok.passTerms()
+  const box = document.querySelector('#pass-terms')
+  box.replaceChildren(...String(text || '').split(/\n\s*\n/).filter((one) => one.trim()).map((one) => {
+    const p = document.createElement('p')
+    p.textContent = one.trim()
+    return p
+  }))
+  checkScrolled()
+}
+function checkScrolled() {
+  const box = document.querySelector('#pass-terms')
+  if (box.scrollTop + box.clientHeight < box.scrollHeight - 4) return
+  document.querySelector('#pass-agree').disabled = false
+  document.querySelector('#pass-scroll-hint').hidden = true
+}
+function initPass() {
+  const agree = document.querySelector('#pass-agree')
+  const go = document.querySelector('#pass-continue')
+  document.querySelector('#pass-back').addEventListener('click', () => show('model'))
+  document.querySelector('#pass-terms').addEventListener('scroll', checkScrolled)
+  agree.addEventListener('change', () => { go.disabled = !agree.checked })
+  // 同意以后：服务器开关开着先微信扫码（底下能换成输码）；关着（小程序还没发布）、问不到就直接输体验码
+  go.addEventListener('click', async () => {
+    if (!agree.checked) return
+    go.disabled = true
+    const cfg = await window.byok.passConfig().catch(() => null)
+    go.disabled = !agree.checked
+    if (cfg && cfg.wechatLogin === true) openWechat()
+    else { show('code'); boxes.focus() }
+  })
+  // 体验码四个格子（11-28）：四格都满了「用这个码」才亮，在格子里按回车等于点它
+  const boxes = createCodeBoxes({ onEnter: () => document.querySelector('#pass-use').click() })
+  document.querySelector('#pass-code').append(boxes.el)
+  const input = boxes.asInput()
+  const result = document.querySelector('#pass-result')
+  document.querySelector('#code-back').addEventListener('click', () => show(wechatShown ? 'wechat' : 'pass'))
+  document.querySelector('#wechat-back').addEventListener('click', () => { stopWechat(); show('pass') })
+  document.querySelector('#wx-use-code').addEventListener('click', () => { stopWechat(); show('code'); boxes.focus() })
+  document.querySelector('#wx-again').addEventListener('click', () => beginWechat())
+  bindSubmit(document.querySelector('#pass-use'), input, result, async () => {
+    const back = await window.byok.passLogin(input.value)
     if (!back.ok) {
       result.textContent = back.message
       return
     }
-    input.value = ''
+    boxes.clear()
     await toIntro(back.message)
   })
 }
 
-// 「自己配置模型」：等设置那边配好、选为默认
+// 微信扫码：要一个设备码，每 3 秒问一次小程序那边绑好没有；10 分钟过期就让换一个。
+// 绑好了跟输码成功一样往下走（toIntro）
+let wechatShown = false
+let wechatTimer = null
+let wechatRun = 0
+function stopWechat() { clearTimeout(wechatTimer); wechatTimer = null; wechatRun++ }
+function openWechat() {
+  wechatShown = true
+  show('wechat')
+  beginWechat()
+}
+async function beginWechat() {
+  stopWechat()
+  const run = wechatRun
+  const status = document.querySelector('#wx-status')
+  const again = document.querySelector('#wx-again')
+  const steps = document.querySelector('#wx-steps')
+  again.hidden = true
+  status.textContent = ''
+  document.querySelector('#wx-code').textContent = '····-····'
+  const s = await window.byok.wechatStart().catch(() => null)
+  if (run !== wechatRun) return
+  if (!s || !s.ok) {
+    status.textContent = t(s?.kind === 'busy' ? 'firstRun.wxBusy' : 'firstRun.wxError')
+    again.hidden = false
+    return
+  }
+  document.querySelector('#wx-qr').src = s.qr || s.fallbackQr || ''
+  const items = s.qr ? ['firstRun.wxStepScan'] : ['firstRun.wxStep1', 'firstRun.wxStep2']
+  steps.replaceChildren(...items.map((key) => { const li = document.createElement('li'); li.textContent = t(key); return li }))
+  document.querySelector('#wx-code').textContent = s.code
+  status.textContent = t('firstRun.wxWaiting')
+  const every = Math.min(10, Math.max(2, s.interval || 3)) * 1000
+  const tick = async () => {
+    if (run !== wechatRun) return
+    if (Date.now() / 1000 > (s.expiresAt || 0)) { status.textContent = t('firstRun.wxExpired'); again.hidden = false; return }
+    const r = await window.byok.wechatPoll(s.poll).catch(() => null)
+    if (run !== wechatRun) return
+    if (r?.status === 'bound') { stopWechat(); await toIntro(''); return }
+    if (r?.status === 'expired') { status.textContent = t('firstRun.wxExpired'); again.hidden = false; return }
+    wechatTimer = setTimeout(tick, every)
+  }
+  wechatTimer = setTimeout(tick, every)
+}
+
+// 「自己配置」：格式、地址、密钥、模型 ID 都在这一页填。
+// 「测试」只测不存；「保存」测没测通都存下、设为默认，跟以前测通了一样接着往下走
+// （最后一次测试没通、那几格也没改过，第三页上写一句「没测通，先存下了」）
 function initCustom() {
   const result = document.querySelector('#custom-result')
+  const seg = document.querySelector('#c-protocol')
+  seg.addEventListener('click', (event) => {
+    const b = event.target.closest('button[data-v]')
+    if (!b) return
+    for (const one of seg.querySelectorAll('button')) one.classList.toggle('on', one === b)
+  })
   document.querySelector('#custom-back').addEventListener('click', () => show('model'))
-  bindSubmit(document.querySelector('#custom-done'), null, result, async () => {
-    const back = await window.byok.checkCustom()
-    if (back && back.ok) {
-      await toIntro('')
+  const value = (id) => document.querySelector(id).value
+  const input = () => ({
+    name: value('#c-name'),
+    protocol: seg.querySelector('button.on')?.dataset.v || 'openai',
+    baseUrl: value('#c-url'),
+    key: value('#c-key'),
+    modelId: value('#c-model'),
+    contextWindow: value('#c-context'),
+    maxOutput: value('#c-max'),
+  })
+  // 最后一次测试测的是哪份、通没通
+  let last = null
+  bindSubmit(document.querySelector('#custom-test'), null, result, async () => {
+    const sent = input()
+    const back = await window.byok.probeCustom(sent)
+    last = { mark: JSON.stringify(sent), ok: back?.ok === true }
+    result.textContent = (back && back.message) || t('probe.failFirst')
+  })
+  // 保存不测，结果行上不写「测试中…」
+  bindSubmit(document.querySelector('#custom-save'), null, null, async () => {
+    result.textContent = ''
+    const sent = input()
+    const tested = last && last.mark === JSON.stringify(sent) ? (last.ok ? 'ok' : 'failed') : ''
+    const back = await window.byok.saveCustom(sent, tested)
+    if (!back || !back.ok) {
+      result.textContent = (back && back.message) || t('common.saveFailed')
       return
     }
-    result.textContent = (back && back.message) || t('firstRun.customNotReady')
+    document.querySelector('#c-key').value = ''
+    await toIntro(back.message || '')
   })
 }
 
+// 「开始用」：放小岛开场（滑下来冒「把文件拖给我试试」），关窗
 function initIntro() {
-  document.querySelector('#done').addEventListener('click', () => window.byok.close())
+  const done = document.querySelector('#done')
+  done.addEventListener('click', async () => {
+    done.disabled = true
+    try { showHint(await window.byok.playIntro()) } finally { window.byok.close() }
+  })
 }
 
 initAbout()
 initModel()
-initZhipu()
+initPass()
 initCustom()
 initIntro()
-document.querySelector('#hint').textContent = boot.hint
-if (boot.step === 'intro') {
-  show('intro')
-  window.byok.playIntro().then((hint) => showHint(hint))
-}
+if (boot.step === 'intro') show('intro')

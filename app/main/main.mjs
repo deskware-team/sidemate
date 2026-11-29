@@ -1,6 +1,8 @@
-import { app, powerMonitor, shell } from 'electron'
+import { app, Notification, powerMonitor, shell } from 'electron'
 import { installEditMenu } from './edit-menu.mjs'
-import { appendFileSync, mkdirSync, statSync } from 'node:fs'
+import { APP_ID } from './app-id.mjs'
+import { dropStrayShortcuts } from './stray-shortcuts.mjs'
+import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { dirname, join, resolve } from 'node:path'
@@ -8,7 +10,9 @@ import { fileURLToPath } from 'node:url'
 import { runUninstallConfirm, wantsUninstallConfirm } from '../uninstall/shell.mjs'
 import { abilitiesForTask, abilityFiles, withAbilities } from '../abilities/launch.mjs'
 import { begin } from '../byok/shell.mjs'
-import { newsNotify, openSettings } from '../settings/shell.mjs'
+import { dailySync, newsNotify, openSettings } from '../settings/shell.mjs'
+import { iconPath } from '../assets/icon.mjs'
+import { t } from '../copy/copy.mjs'
 import { createVault } from '../byok/vault.mjs'
 import { applyLoginItem } from './login-item.mjs'
 import { islandClick, modelConfigured } from './first-run.mjs'
@@ -30,6 +34,7 @@ import { openKeyring } from '../models/system-crypto.mjs'
 import { startPet } from '../pet/shell.mjs'
 import { createNewsEntry } from '../pet/news.mjs'
 import { appPaths, appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
+import { deviceIdentity, passHeaders } from '../models/sidepass-account.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '..', '..')
@@ -266,6 +271,7 @@ function refreshGlobalConfig() {
       keyring: ring,
       abilityTexts: abilities?.patchTexts,
       search: searchConfig(),
+      passHeaders: passHeaders({ device: deviceIdentity(dataPaths().device), version: app.getVersion() }),
     })
     return writeGlobalConfig(texts)
   } catch {
@@ -276,7 +282,7 @@ function refreshGlobalConfig() {
 // 设置改了就把全局配置重写一遍：看那几个文件的时间戳，变了就重写（整份换掉）。
 function watchGlobalConfig() {
   const files = modelFiles()
-  const paths = [files.catalog, files.consent, files.ability, files.mcp]
+  const paths = [files.catalog, files.ability, files.mcp]
   const stamp = (path) => {
     try {
       const info = statSync(path)
@@ -333,6 +339,13 @@ else {
     startStallWatch()
     // dsh 每轮干完留下的临时目录：起来时收拾一次。
     // 收拾完再起常驻的 dsh 进程（一个进程跑所有任务和新闻）。
+    // 0.4.0 那条下线了的线路的同意记录：线路下线了（11-28），文件留着没用，删掉
+    try { rmSync(appPaths().agreement, { force: true }) } catch { /* 删不掉下次再删 */ }
+    // 「开始」菜单里冒用桌伴编号的 Electron.lnk（开发时留下的）：删掉，通知和任务栏才认桌伴自己的图标
+    if (app.isPackaged && process.platform === 'win32') setTimeout(() => {
+      const dropped = dropStrayShortcuts({ readLink: (f) => shell.readShortcutLink(f), fs: { readdirSync, unlinkSync }, dir: join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'), appId: APP_ID, exe: process.execPath })
+      if (dropped.length) makeNewsLog(dataPaths().perfLog)('stray-shortcut', { dropped })
+    }, 5_000).unref?.()
     // 全局配置（模型路线、联网、技能开关）先写好：dsh 起来时照这份配置起。
     refreshGlobalConfig()
     watchGlobalConfig()
@@ -340,6 +353,20 @@ else {
     // 这一条连接能不能收图片是连接级的，所以常驻进程起的时候就得定好。
     setAcpRouteProvider(() => acpRoute({ files: modelFiles(), keyring: openKeyring() }))
     void startTempSweep().then(() => { void startDaemon() })
+    // 每天同步一次（11-28：检查更新和统计数据一次发，不分散；app/main/daily-sync.mjs）：
+    // 起来一分钟后一次，之后每小时看一眼、离上次满 20 小时才真发。「自动检查更新」「同意分享统计数据」都关着就不连服务器。
+    // 有新版本弹一次系统通知（同一版只弹一次；低于最低版本的每次启动都弹），点了打开「设置 · 关于」
+    const syncTick = async (startup) => {
+      try {
+        const v = await dailySync().run()
+        if (!dailySync().shouldNotify(v, { startup }) || !Notification.isSupported()) return
+        const note = new Notification({ title: t('sidemate'), body: t(v.must ? 'aboutPage.updateMustNotice' : 'aboutPage.updateNotice', { version: v.latest.version }), icon: iconPath })
+        note.on('click', () => openSettings('about'))
+        note.show()
+      } catch { /* 下一个钟头再说 */ }
+    }
+    setTimeout(() => void syncTick(true), 60_000).unref?.()
+    setInterval(() => void syncTick(false), 3600_000).unref?.()
     // 各家线路的模型钥匙交给常驻进程：一个进程上跑好几个会话，几条线路的钥匙都得在。
     // 外部工具服务（mcp- 开头的那些）不进环境变量：它们的钥匙随建会话的参数走。
     setDaemonEnvProvider(() => {
@@ -369,8 +396,14 @@ else {
       inUse: () => task?.inUse?.() ?? [],
       interrupt: (choices) => task?.interrupt?.(choices) ?? 0,
       restart: () => restartDaemon(),
-      refresh: () => refreshGlobalConfig(),
+      // 设置那边每次存完都会重写全局配置：顺手让任务窗的模型小签跟上
+      refresh: () => {
+        const out = refreshGlobalConfig()
+        task?.modelsChanged?.()
+        return out
+      },
       daemonState: () => daemonState(),
+      modelsChanged: () => task?.modelsChanged?.(),
     })
     newsEntry = createNewsEntry({ root: () => appRoot(), low: () => appPaths().news, topicsFile: () => newsFile(appRoot()) })
     pet = startPet({
@@ -391,7 +424,6 @@ else {
         return task.toggle(detail)
       },
       openSettings,
-      recent: task.recent,
       // 新闻入口：菜单数据在这边现算；红点亮不亮看用户手头忙不忙；点一下开最新那份
       news: newsEntry,
       isBusy: () => task?.busy?.() === true,
@@ -402,6 +434,8 @@ else {
           : pick ?? newsEntry.latest()
         openNewsIssue(issue)
       },
+      // 右键新闻订阅里「更多…」：任务窗开「全部对话」整页，筛到新闻订阅、只看这个主题（11-28）
+      openNewsHistory: (topicId) => task?.showHistory?.({ kind: 'news', topic: String(topicId ?? '') }),
       // 小岛的「保持在最前」：任务窗跟着
       setTaskTop: (value) => task.setOnTop(value),
       // 小岛被叫回最前时：任务窗跟着到前面

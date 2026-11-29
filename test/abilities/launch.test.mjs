@@ -159,11 +159,11 @@ test('联网搜索和读网页：关掉读网页 → 补丁里 fetch 是 false',
   assert.equal(text.includes('searchTimeoutMs: 60000'), true)
 })
 
-test('联网搜索和读网页：两个都关 → 补丁里两个都是 false', () => {
+test('联网搜索 0.4.1 起没有开关：以前存下的 search: false 不认，读网页关了照样关（11-27）', () => {
   const { files } = makeDesk()
   writeToolsFile(files, { search: false, fetch: false })
   const text = webText(files)
-  assert.equal(text.includes('search: false'), true)
+  assert.equal(text.includes('search: true'), true)
   assert.equal(text.includes('fetch: false'), true)
   assert.equal(text.includes('searchTimeoutMs: 60000'), true)
 })
@@ -186,19 +186,23 @@ test('允许访问本地网络：默认关着就挂拦本机/局域网的插件�
   assert.equal(on.includes('sidemate-local-net'), false, '用户打开了：那个插件不挂')
 })
 
-test('能力.json 读不了：记一句日志，任务照样起得来', () => {
+test('能力.json 没有：照默认，不记日志（常事）；读坏了才记一句，任务照样起得来', () => {
   const { files } = makeDesk()
   const logs = []
   const out = abilitiesForTask({ files, keyring: fakeKeyring(), log: (line) => logs.push(line) })
   assert.equal(out.patchTexts.length, 2, '技能补丁还在，拦本机/局域网的插件补丁也在')
-  assert.equal(logs.length, 1, '记一句日志')
+  assert.equal(logs.length, 0, '文件没有：不记')
+  writeFileSync(files.stateFile, '{ 坏了')
+  const bad = abilitiesForTask({ files, keyring: fakeKeyring(), log: (line) => logs.push(line) })
+  assert.equal(bad.patchTexts.length, 2)
+  assert.equal(logs.length, 1, '读坏了：记一句日志')
   assert.equal(logs[0].includes('abilities web skipped'), true)
 })
 
 test('readTools：字段缺了就当开，文件没了也算开', () => {
   const { files } = makeDesk()
   writeToolsFile(files, { search: false })
-  assert.deepEqual(readTools(files.stateFile), { search: false, fetch: true, localNet: false })
+  assert.deepEqual(readTools(files.stateFile), { search: true, fetch: true, localNet: false })
   assert.deepEqual(readTools(join(files.stateFile, '没这个文件')), { search: true, fetch: true, localNet: false })
 })
 

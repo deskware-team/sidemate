@@ -11,7 +11,6 @@ import test, { after, describe } from 'node:test'
 // 全局配置由测试先写好（设置那边做的事）：任务自己不再写这份文件
 import { runTaskWithGlobal as runTask } from './global.mjs'
 import { choiceValue, routesYaml } from '../../app/dsh/models.mjs'
-import { KILO_BASE_URL, KILO_MODEL_ID } from '../../app/models/kilo.mjs'
 import { codeOf, stopText } from '../../app/task/codes.mjs'
 import { codeTail } from '../../app/copy/line.mjs'
 import { waitInfo } from '../../app/task/wait.mjs'
@@ -57,29 +56,8 @@ function routesFor(url, extra = '') {
         },
       ],
     },
-    { consented: true },
   )
   return yaml.replace('        api: "anthropic-messages"', `        api: "anthropic-messages"\n${extra}`)
-}
-
-// Kilo 那条线路：桌伴给的那份策略里限流不重试，这儿别再塞别的
-function kiloRoutesFor(url) {
-  const yaml = routesYaml(
-    {
-      entries: [
-        {
-          id: 'kilo',
-          kind: 'free',
-          name: 'Kilo 模型',
-          baseUrl: url,
-          models: [{ id: 'fake-model', name: '假模型' }],
-        },
-      ],
-    },
-    { consented: true },
-  )
-  // Kilo 的地址是代码里写死的常量，清单改不了；测试要指到本机假服务，就把常量换掉
-  return yaml.replace(KILO_BASE_URL, url)
 }
 
 function taskOptions(extra) {
@@ -175,97 +153,6 @@ describe('重试和报错交给 dsh', { concurrency: 1 }, () => {
       assert.equal(code, 'EMPTY_RESPONSE')
       assert.equal(stopText(failure, code), '模型请求失败，已保存执行进度')
       assert.match(codeTail(code, failure.raw), /^· EMPTY_RESPONSE，/)
-    } finally {
-      await fake.close()
-    }
-  })
-
-  test('Kilo 那条线路：限流不重试，直接报「模型忙 · RATE_LIMIT 429」', { timeout: 300_000 }, async () => {
-    const events = []
-    const fake = await startFake({
-      respond: () => ({ kind: 'status', status: 429, body: BUSY_BODY }),
-    })
-    try {
-      const end = await runTask(taskOptions({
-        taskId: 'kind-kilo',
-        prompt: PROMPT,
-        model: { value: choiceValue('kilo', KILO_MODEL_ID), effort: null },
-        route: 'kilo',
-        // 不起名字：起名那次请求也走这条线路，会算进请求数里
-        title: false,
-        patchTexts: [kiloRoutesFor(fake.url), CACHE_PATCH],
-        onEvent: (event) => events.push(event),
-      })).done
-      assert.equal(end.status, 'error', JSON.stringify(events.map((one) => one.type)))
-      const failure = events.find((one) => one.type === 'error')
-      assert.equal(failure?.dshCode, 'RATE_LIMIT', JSON.stringify(failure))
-      assert.equal(failure?.status, 429, JSON.stringify(failure))
-      // 限流不重试：就一次
-      assert.equal(fake.calls.length, 1)
-      assert.equal(events.some((one) => one.type === 'retry'), false)
-      const code = codeOf(failure)
-      assert.equal(code, 'RATE_LIMIT 429')
-      assert.equal(stopText(failure, code), '模型忙，已保存执行进度')
-    } finally {
-      await fake.close()
-    }
-  })
-
-  test('Kilo 那条线路：别的错照 dsh 默认，重试 5 次', { timeout: 300_000 }, async () => {
-    const events = []
-    const fake = await startFake({
-      respond: () => ({ kind: 'status', status: 500, body: JSON.stringify({ error: { type: 'api_error', message: 'Internal server error' } }) }),
-    })
-    try {
-      const end = await runTask(taskOptions({
-        taskId: 'kind-kilo-500',
-        prompt: PROMPT,
-        model: { value: choiceValue('kilo', KILO_MODEL_ID), effort: null },
-        route: 'kilo',
-        title: false,
-        // 不塞短的退避：这里走的就是 dsh 的默认（间隔 0.5–10 秒）
-        patchTexts: [kiloRoutesFor(fake.url), CACHE_PATCH],
-        onEvent: (event) => events.push(event),
-      })).done
-      assert.equal(end.status, 'error', JSON.stringify(events.map((one) => one.type)))
-      const failure = events.find((one) => one.type === 'error')
-      assert.equal(failure?.dshCode, 'SERVER', JSON.stringify(failure))
-      assert.equal(failure?.status, 500, JSON.stringify(failure))
-      // 只改了限流那个码：次数还是 dsh 的默认（5 次）
-      assert.equal(fake.calls.length, 6)
-      assert.equal(events.filter((one) => one.type === 'retry').length, 5)
-      const code = codeOf(failure)
-      assert.equal(code, 'SERVER 500')
-      assert.equal(stopText(failure, code), '模型请求失败，已保存执行进度')
-    } finally {
-      await fake.close()
-    }
-  })
-
-  test('Kilo 那条线路：401 不是用户的钥匙不对，说「模型请求失败」', { timeout: 300_000 }, async () => {
-    const events = []
-    const fake = await startFake({
-      respond: () => ({ kind: 'status', status: 401, body: JSON.stringify({ error: { type: 'authentication_error', message: 'Invalid API key' } }) }),
-    })
-    try {
-      const end = await runTask(taskOptions({
-        taskId: 'kind-kilo-401',
-        prompt: PROMPT,
-        model: { value: choiceValue('kilo', KILO_MODEL_ID), effort: null },
-        route: 'kilo',
-        title: false,
-        patchTexts: [kiloRoutesFor(fake.url), CACHE_PATCH],
-        onEvent: (event) => events.push(event),
-      })).done
-      assert.equal(end.status, 'error', JSON.stringify(events.map((one) => one.type)))
-      const failure = events.find((one) => one.type === 'error')
-      assert.equal(failure?.dshCode, 'AUTH', JSON.stringify(failure))
-      assert.equal(failure?.status, 401, JSON.stringify(failure))
-      assert.equal(failure?.route, 'kilo', JSON.stringify(failure))
-      const code = codeOf(failure)
-      assert.equal(code, 'AUTH 401')
-      // Kilo 那条线路的 401：不说「密钥无效」，说「模型请求失败」
-      assert.equal(stopText(failure, code), '模型请求失败，已保存执行进度')
     } finally {
       await fake.close()
     }

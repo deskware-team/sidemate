@@ -4,3 +4,6 @@ dist/
 .installer-cache/
 Python/
 __pycache__/
+
+# 快照扫一遍的清单（build/snapshot.mjs 写的）
+snapshot-report.json

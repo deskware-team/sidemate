@@ -6,8 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { defaults, saveCatalog, setDefault } from '../../app/models/catalog.mjs'
-import { createConsent } from '../../app/models/consent.mjs'
+import { defaults, saveCatalog } from '../../app/models/catalog.mjs'
 import { resolveModel } from '../../app/models/resolve.mjs'
 import { needFirstRun } from '../../app/byok/first.mjs'
 import { islandClick, modelConfigured } from '../../app/main/first-run.mjs'
@@ -30,31 +29,22 @@ function fakeKeyring(keys = {}) {
   }
 }
 
-// 临时目录：清单、同意记录
+// 临时目录：清单
 function scratch() {
   const dir = mkdtempSync(join(tmpdir(), 'sidemate-quota-firstrun-'))
   return {
     dir,
     files: {
       catalog: join(dir, 'models.json'),
-      consent: join(dir, 'consent.json'),
     },
   }
 }
 
-// 写成「默认走 Kilo 那条、说明已同意」的样子
-function freeAndAgreed(files) {
-  const picked = setDefault(defaults(), { entry: 'kilo', model: 'kilo-auto/free', effort: null })
-  assert.equal(picked.ok, true)
-  saveCatalog(files.catalog, picked.catalog)
-  createConsent({ file: files.consent }).agree({ terms: true, crossBorder: true })
-}
-
-test('Kilo 那条线路：模型算得通，点小岛开任务窗', () => {
+test('默认 DeepSeek 有钥匙：模型算得通，点小岛开任务窗', () => {
   const { dir, files } = scratch()
   try {
-    freeAndAgreed(files)
-    const result = resolveModel({ choice: null, files, keyring: fakeKeyring() })
+    saveCatalog(files.catalog, defaults())
+    const result = resolveModel({ choice: null, files, keyring: fakeKeyring({ deepseek: 'demo-key-deepseek' }) })
     assert.equal(result.ok, true)
     assert.equal(modelConfigured(result), true)
     assert.equal(islandClick({ configured: modelConfigured(result) }), 'task')
@@ -80,6 +70,19 @@ test('从没配过任何模型：走首次运行', () => {
   }
 })
 
+test('初始清单、一把钥匙都没有：走首次运行（不再有不用钥匙的那条线路兜底）', () => {
+  const { dir, files } = scratch()
+  try {
+    saveCatalog(files.catalog, defaults())
+    const result = resolveModel({ choice: null, files, keyring: fakeKeyring() })
+    assert.equal(result.ok, false)
+    assert.equal(result.reason, 'key')
+    assert.equal(islandClick({ configured: modelConfigured(result) }), 'first-run')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('开机启动来的（--login）不影响走哪条路', () => {
   const login = startupPlan({ argv: ['sidemate.exe', '--login'] })
   const normal = startupPlan({ argv: ['sidemate.exe'] })
@@ -99,7 +102,6 @@ test('开机启动来的（--login）不影响走哪条路', () => {
 test('配好了没配好：几种结果都分得清', () => {
   assert.equal(modelConfigured({ ok: true }), true)
   assert.equal(modelConfigured({ ok: false, reason: 'key' }), false)
-  assert.equal(modelConfigured({ ok: false, reason: 'consent' }), false)
   assert.equal(modelConfigured({ ok: false, reason: 'missing' }), false)
   assert.equal(modelConfigured(null), false)
   assert.equal(modelConfigured(undefined), false)

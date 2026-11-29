@@ -222,14 +222,14 @@ function plainHeadline(text) {
 // 桌伴自己排版：标题行、一句话总结、「今天」「进展」两节、来源计数。
 // 每条粗体短标题 + 说明 + 来源行；同一节里条和条之间隔一条细线（---），第一条前面和
 // 最后一条后面不插，「## 今天」「## 进展」这样的节标题前也不插；today 和 progress 都空
-// 就只写没有新动静。
+// 就只写没有新动静（总结照印：主题没说清是哪儿、按什么理解找的，那句在总结里，空的也得让人看到）。
 function layoutPaper({ topic, date, summary, today, progress, sources }) {
   const lines = [`# ${t('report.title', { topic: topic.name, date })}`, '']
+  if (summary) lines.push(summary, '')
   if (today.length === 0 && progress.length === 0) {
     lines.push(t('newsPage.nothing'), '')
     return `${lines.join('\n')}\n`
   }
-  if (summary) lines.push(summary, '')
   const section = (title, entries) => {
     if (!entries.length) return
     lines.push(title, '')
@@ -382,7 +382,7 @@ export function createNewsRunner(deps = {}) {
       })
       // 这一轮停了：停工那句和码照 dsh 报上来的那次失败算（没报就是 Si901），原文带上
       const failed = () => {
-        // Kilo 模型那边忙、哪一家没配密钥：停工那句要知道是哪个模型
+        // 模型那边忙、哪一家没配密钥：停工那句要知道是哪个模型
         const event = failure ? { ...failure, vendor: picked.vendor } : { reason: 'other' }
         const { event: _kind, ...line } = errorCodeLine({ ...event, step: 'news' }) || {}
         return fail(stopText(event), codeOf(event) || 'Si901', { raw: event.raw, line: line.code ? line : null })

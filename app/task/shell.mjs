@@ -1,5 +1,5 @@
 // 任务窗的 Electron 这头：无边框的透明窗，挂在小岛正下方（缝 0，贴着小条底边垂下来），点外面就收回；
-// 几个通道：ready / view / act / drop / height / link / models / consent / history-list / history-open；选文件对话框、打开产出、前台判断、
+// 几个通道：ready / view / act / drop / height / link / history-list / history-open；选文件对话框、打开产出、前台判断、
 // 最近的文件夹（recent.json）、task.log、换模型的数据、对话记录。对话表在 ./run.mjs，一条对话的状态和流水线在 ./session.mjs，这里只做桥。
 // 对话里的图另有两个：image 核路径给页面一个能用的地址，image-menu 弹图上的右键菜单。
 
@@ -14,11 +14,9 @@ import { listFolder } from '../preview/list.mjs'
 import { hasFiles } from '../preview/model.mjs'
 import { runTask } from '../dsh/index.mjs'
 import { loadCatalog, usable } from '../models/catalog.mjs'
-import { createConsent } from '../models/consent.mjs'
 import { modelFiles } from '../models/files.mjs'
-import { resolveModel } from '../models/resolve.mjs'
+import { hasKeyOf, resolveModel } from '../models/resolve.mjs'
 import { openKeyring } from '../models/system-crypto.mjs'
-import { openFreeConsent } from '../consent/shell.mjs'
 import { iconPath } from '../assets/icon.mjs'
 import { MATERIAL_EXTENSIONS, clearWorkspace, copyMaterials, prepareTask } from '../workspace/index.mjs'
 import { appPaths, appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
@@ -33,8 +31,8 @@ import { imagePath, imageTarget } from './image-path.mjs'
 import { imageAction } from './image-menu.mjs'
 import { createDragIcons } from './drag-icon.mjs'
 import { menuOpen } from '../main/menu-state.mjs'
-import { chipOf, keyringHas, menuList } from './models-menu.mjs'
 import { applyOnTop } from '../pet/on-top.mjs'
+import { stack } from '../main/stack.mjs'
 import { RECALL_TOP_MS } from '../pet/recall.mjs'
 import { createReloadGuard } from './reload-guard.mjs'
 import { createCloseCycle } from './close.mjs'
@@ -72,6 +70,8 @@ let heightFile = ''
 let panelHeight = DEFAULT_H
 let ready = false
 let pendingOpen = false
+// 「全部对话」整页要开成什么样（右键新闻订阅里「更多」）：页面还没起来时先记着
+let pendingPage = null
 let onOpen = () => {}
 let onTop = true
 // 小岛叫回最前时，任务窗跟着到前面：临时置顶到头了再照勾的来
@@ -254,7 +254,8 @@ function createWindow() {
   win.on('focus', () => { applyOnTop(win, raiseTop || onTop); raiseAbove(); startKeepAbove() })
   win.on('blur', () => startKeepAbove())
   win.on('show', () => { applyOnTop(win, raiseTop || onTop); raiseAbove(); startKeepAbove() })
-  win.on('hide', () => stopKeepAbove())
+  // 任务窗收起：设置 / 预览这些前窗退回普通窗（app/main/stack.mjs）
+  win.on('hide', () => { stopKeepAbove(); stack.liftFronts() })
   win.on('closed', () => stopKeepAbove())
   for (const name of ['focus', 'blur', 'minimize', 'restore', 'show', 'hide', 'closed']) win.on(name, foreground)
   // 失焦不收：从资源管理器往里拖文件、切去别的程序看一眼，窗口都留着；只有再点一下小岛才收
@@ -275,6 +276,7 @@ function createWindow() {
   })
   win.loadFile(join(dir, 'task.html'))
   applyOnTop(win, onTop)
+  stack.setTask(() => win)
 }
 
 // 提到小岛前面：Windows 上两个同样置顶的窗，层级按最后一次设层级/激活排。
@@ -285,7 +287,8 @@ function raiseAbove() {
   if (!win || win.isDestroyed() || menuOpen()) return false
   try {
     applyOnTop(win, raiseTop || onTop)
-    win.moveTop()
+    // 设置 / 预览露着的话只提到小岛上面，它们留在任务窗上一层
+    stack.raiseTask(win)
     return true
   } catch {
     return false
@@ -306,7 +309,7 @@ function keepAbove() {
   // 右键菜单开着（小岛的、编辑菜单）：菜单在最前面，这会儿别抢
   if (menuOpen()) return
   try {
-    win.moveTop()
+    stack.raiseTask(win)
   } catch {
     /* 提不上就下回再说 */
   }
@@ -363,24 +366,12 @@ function open(detail) {
 // ipcMain 只注册一次，只收任务窗自己 webContents 发来的
 const mine = (event) => !!win && !win.isDestroyed() && event.sender === win.webContents
 
-// 任务窗「换模型」要的数据：能用的模型一行一行，加当前选的（没选就是清单默认）。
-// 钥匙只在主进程里看，不出渲染进程。
-function modelsPayload() {
-  const files = modelFiles()
-  const catalog = loadCatalog(files.catalog)
-  const consented = createConsent({ file: files.consent }).status().agreed === true
-  const list = menuList({ catalog, hasKey: keyringHas(openKeyring()), consented })
-  const current = chipOf({ catalog, list, choice: runner?.model?.() ?? null, working: false })
-  return { list, current }
-}
-
 // 配没配能看图的模型（能用的里面有没有勾了看图的）：输入框上方那句提醒说「去配」还是「去选」
 function hasVisionModel() {
   try {
     const files = modelFiles()
     const catalog = loadCatalog(files.catalog)
-    const consented = createConsent({ file: files.consent }).status().agreed === true
-    const ready = new Set(usable(catalog, { hasKey: keyringHas(openKeyring()), consented }).map((one) => `${one.entry}/${one.model}`))
+    const ready = new Set(usable(catalog, { hasKey: hasKeyOf(openKeyring()) }).map((one) => `${one.entry}/${one.model}`))
     return (catalog.entries || []).some((entry) => (entry?.models || []).some((model) => model?.vision === true && ready.has(`${entry.id}/${model.id}`)))
   } catch {
     return false
@@ -429,6 +420,7 @@ function bind() {
     if (pendingAnim) sendAnim(pendingAnim)
     // 高度是定好的，不等页面量：说一声就露脸
     ready = true
+    if (pendingPage) { const page = pendingPage; pendingPage = null; setImmediate(() => { if (win && !win.isDestroyed()) win.webContents.send('task:history-page', page) }) }
     if (pendingOpen) {
       pendingOpen = false
       showNow()
@@ -438,16 +430,6 @@ function bind() {
   ipcMain.on('task:act', (event, action) => {
     if (!mine(event)) return
     runner.act(action)
-  })
-  // 换模型：列表和当前选的；免费通道没同意时先弹说明，同意了页面再选
-  ipcMain.handle('task:models', (event) => {
-    if (!mine(event)) return null
-    return modelsPayload()
-  })
-  ipcMain.handle('task:consent', async (event) => {
-    if (!mine(event)) return false
-    const parent = win && !win.isDestroyed() ? win : undefined
-    return (await openFreeConsent({ parent })) === true
   })
   ipcMain.on('task:drop', (event, payload) => { if (mine(event)) runner.drop(payload?.paths) })
   // 页面里按 Esc：弹层、下拉、菜单都没开的时候收任务窗（跟点小岛收起一样）
@@ -603,7 +585,8 @@ function bind() {
   // 历史对话的列表：能搜、能筛，按天分好组交给页面
   ipcMain.handle('task:history-list', (event, payload) => {
     if (!mine(event)) return null
-    const listed = history.list({ query: String(payload?.query ?? ''), kind: payload?.kind ?? null })
+    const topic = typeof payload?.topic === 'string' && payload.topic ? payload.topic : null
+    const listed = history.list({ query: String(payload?.query ?? ''), kind: payload?.kind ?? null, topic })
     // 每条带上状态：在跑的、跑完还没回来看的（行里画标记用）
     const items = listed.map((one) => ({ ...one, status: runner?.statusOf?.(one?.id) || '' }))
     return { items, groups: groupByDay(items) }
@@ -677,9 +660,9 @@ function raiseFront() {
       raiseTop = true
       applyOnTop(win, true)
       clearTimeout(raiseTimer)
-      raiseTimer = setTimeout(() => { raiseTimer = null; raiseTop = false; applyOnTop(win, onTop) }, RECALL_TOP_MS)
+      raiseTimer = setTimeout(() => { raiseTimer = null; raiseTop = false; applyOnTop(win, onTop); stack.liftFronts() }, RECALL_TOP_MS)
     }
-    win.moveTop()
+    stack.raiseTask(win)
   } catch {
     return false
   }
@@ -734,10 +717,8 @@ export function startTask(options = {}) {
     // 小岛平时那几句里要不要加「拖个图片试试？」：现在的模型看不看得了图
     onSees: (sees) => options.onPet?.({ type: 'sees', sees }),
     onView: push,
-    // dsh 那边模型选项变了（热加载）：模型下拉重算一份推给页面
-    modelsChanged: () => {
-      if (win && !win.isDestroyed()) win.webContents.send('task:models', modelsPayload())
-    },
+    // 任务窗里不再选模型（11-28：只在设置里换），模型选项变了也不用推
+    modelsChanged: () => {},
     openSettings,
     pickFiles,
     openPath,
@@ -761,6 +742,13 @@ export function startTask(options = {}) {
     toggle: (detail) => toggler.toggle(detail),
     // 打开一条对话（早报入口用）：跟任务窗历史下拉同一个口子，干活中也能开，那条在后台接着跑
     openHistory: (id) => runner.openHistory(String(id ?? '')),
+    // 打开「全部对话」整页（11-28：右键新闻订阅里「更多」）：kind 'news' 筛新闻，topic 只看那个主题。
+    // 页面还没起来就先记着，它说准备好了再发
+    showHistory: (page = {}) => {
+      pendingPage = { kind: page.kind === 'news' || page.kind === 'task' ? page.kind : '', topic: String(page.topic ?? '') }
+      open()
+      if (ready && win && !win.isDestroyed()) { win.webContents.send('task:history-page', pendingPage); pendingPage = null }
+    },
     // 小岛的「保持在最顶」：任务窗跟着
     setOnTop: (value) => {
       onTop = !!value
@@ -781,5 +769,7 @@ export function startTask(options = {}) {
     inUse: () => runner?.inUse() ?? [],
     // 中断正在跑的会话：给了名单只停这些，不给就全停
     interrupt: (choices) => runner?.interrupt(choices) ?? 0,
+    // 设置里改了默认模型、加删模型：任务窗里不再显示模型（11-28），不用推
+    modelsChanged: () => {},
   }
 }

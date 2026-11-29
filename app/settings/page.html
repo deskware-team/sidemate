@@ -1,27 +1,48 @@
 <!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
 <title data-t="nav.title"></title>
 <link rel="stylesheet" href="page.css">
+<link rel="stylesheet" href="about.css">
+<link rel="stylesheet" href="code-boxes.css">
+<link rel="stylesheet" href="usage.css">
+<link rel="stylesheet" href="news.css">
 <div id="winbar"><button id="win-close" type="button" data-t-title="frame.close"></button></div>
 <main>
+  <!-- 目录（11-29）：用量、模型、能力、新闻、显示、关于，一道横线，通行证。字分散对齐（两个字的跟三个字的一样宽），整列居中 -->
   <nav id="menu">
-    <button class="item" data-page="models" type="button" data-t="nav.models"></button>
-    <button class="item" data-page="caps" type="button" data-t="nav.caps"></button>
-    <button class="item" data-page="news" type="button" data-t="nav.news"></button>
-    <button class="item" data-page="usage" type="button" data-t="nav.usage"></button>
-    <button class="item" data-page="display" type="button" data-t="nav.display"></button>
-    <button class="item" data-page="about" type="button" data-t="nav.aboutPage"></button>
+    <button class="item" data-page="usage" type="button"><span data-t="nav.usage"></span></button>
+    <button class="item" data-page="models" type="button"><span data-t="nav.models"></span></button>
+    <button class="item" data-page="caps" type="button"><span data-t="nav.caps"></span></button>
+    <button class="item" data-page="news" type="button"><span data-t="nav.news"></span></button>
+    <button class="item" data-page="display" type="button"><span data-t="nav.display"></span></button>
+    <button class="item" data-page="about" type="button"><span data-t="nav.aboutPage"></span></button>
+    <hr class="menu-line">
+    <button class="item" data-page="user" type="button"><span data-t="nav.pass"></span></button>
   </nav>
   <section id="content">
-    <div id="page-models" class="page">
+    <!-- 用量：这台电脑上的桌伴用了多少。最近 6 个月一排柱子，点哪个月看哪个月的组成、按模型分（usage-view.js，11-28） -->
+    <div id="page-usage" class="page">
+      <h1 data-t="nav.usage"></h1>
+      <div class="card usage-card">
+        <div id="usage-months"></div>
+        <div id="usage-detail"></div>
+        <h3 data-t="usage.recent"></h3>
+        <ul id="usage-recent"></ul>
+      </div>
+    </div>
+    <!-- 通行证：由 user-view.js 画（没登录：两个入口；登录了：权益、电脑） -->
+    <div id="page-user" class="page" hidden>
+      <h1 data-t="nav.pass"></h1>
+      <div id="user-pass"></div>
+    </div>
+    <div id="page-models" class="page" hidden>
       <h1 data-t="nav.models"></h1>
       <p id="models-warn" class="warn" hidden></p>
       <p id="models-message" class="fine"></p>
       <ul id="models-list" class="card"></ul>
       <p class="add-row">
         <button id="models-add" class="btn" type="button" data-t="custom.titleAdd"></button>
-        <button id="models-add-kilo" class="btn" type="button" data-t="modelPage.addKilo" hidden></button>
       </p>
     </div>
     <div id="page-caps" class="page" hidden>
@@ -44,29 +65,26 @@
     <div id="page-news" class="page" hidden>
       <h1 data-t="nav.news"></h1>
       <p id="news-notice" class="fine"></p>
-      <!-- 每个主题一张白卡，由 news-view.js 画（名字、开关、删除、一句话、频率和时间、状态行） -->
+      <h2 class="ab-h" data-t="newsPage.listTitle"></h2>
+      <!-- 每个主题一张白卡，由 news-view.js 画（名字和开关、一句话、频率和时间、状态行和删除） -->
       <div id="news-cards"></div>
       <p class="add-row">
         <button id="news-add" class="btn" type="button" data-t="newsPage.add"></button>
       </p>
       <p id="news-message" class="fine"></p>
-      <hr class="news-line">
-      <div class="pref-row">
-        <label class="pref-label" for="news-notify-input" data-t="newsPage.notify"></label>
-        <span class="switch" id="news-notify"><input type="checkbox" id="news-notify-input"><span class="track"></span></span>
+      <!-- 提醒和权限（11-28：跟上面的订阅分成两块，各有小标题；这两项放进一张卡） -->
+      <h2 class="ab-h" data-t="newsPage.prefsTitle"></h2>
+      <div class="card news-prefs">
+        <div class="pref-row">
+          <label class="pref-label" for="news-notify-input" data-t="newsPage.notify"></label>
+          <span class="switch" id="news-notify"><input type="checkbox" id="news-notify-input"><span class="track"></span></span>
+        </div>
+        <div class="pref-row">
+          <label class="pref-label" for="news-perm-input" data-t="newsPage.permLabel"></label>
+          <span class="switch" id="news-perm"><input type="checkbox" id="news-perm-input"><span class="track"></span></span>
+        </div>
+        <p class="news-hint" data-t="newsPage.permNote"></p>
       </div>
-      <div class="pref-row">
-        <label class="pref-label" for="news-perm-input" data-t="newsPage.permLabel"></label>
-        <span class="switch" id="news-perm"><input type="checkbox" id="news-perm-input"><span class="track"></span></span>
-      </div>
-      <p class="news-hint" data-t="newsPage.permNote"></p>
-    </div>
-    <div id="page-usage" class="page" hidden>
-      <h1 data-t="nav.usage"></h1>
-      <p id="usage-heading"></p>
-      <p id="usage-total"></p>
-      <h2 data-t="usage.recent"></h2>
-      <ul id="usage-recent"></ul>
     </div>
     <div id="page-display" class="page" hidden>
       <h1 data-t="nav.display"></h1>
@@ -101,16 +119,41 @@
           </span>
           <span class="switch" id="login-item"><input type="checkbox" id="login-item-input"><span class="track"></span></span>
         </label>
+        <!-- 检查更新（11-28）：开关 + 现在的状态 + 「检查更新」，有新版时「去官网下载」 -->
+        <div id="update-card">
+          <label id="update-toggle" for="update-input">
+            <span class="pref-text">
+              <span class="pref-title" data-t="aboutPage.updateTitle"></span>
+            </span>
+            <span class="switch"><input type="checkbox" id="update-input"><span class="track"></span></span>
+          </label>
+          <!-- 同意分享统计数据（11-29）：跟自动检查更新放一起，默认开，不登录也有；发什么写在《隐私与使用说明》第四条 -->
+          <label id="share-toggle" for="share-input">
+            <span class="pref-text">
+              <span class="pref-title" data-t="aboutPage.shareTitle"></span>
+            </span>
+            <span class="switch"><input type="checkbox" id="share-input"><span class="track"></span></span>
+          </label>
+          <div id="update-row">
+            <span class="update-text"><span id="update-status"></span><span id="update-notes"></span></span>
+            <span class="update-acts"><button class="btn dark" type="button" id="update-get" data-t="aboutPage.updateGet" hidden></button><button class="btn" type="button" id="update-check" data-t="aboutPage.updateCheck"></button></span>
+          </div>
+        </div>
         <ul id="doc-list" class="card"></ul>
         <ul id="site-list" class="card">
+          <li>
+            <button class="ext" id="source" type="button">
+              <span class="t" data-t="aboutPage.source"></span><span class="u">github.com/deskware-team/sidemate</span><span class="a">↗</span>
+            </button>
+          </li>
           <li id="site-row" hidden>
             <button class="ext" id="site" type="button">
               <span class="t" data-t="aboutPage.site"></span><span class="u">deskware.cn/sidemate</span><span class="a">↗</span>
             </button>
           </li>
           <li>
-            <button class="ext" id="source" type="button">
-              <span class="t" data-t="aboutPage.source"></span><span class="u">github.com/deskware-team/sidemate</span><span class="a">↗</span>
+            <button class="ext" id="mail" type="button">
+              <span class="t" data-t="aboutPage.mail"></span><span class="u" id="mail-addr">hello@deskware.cn</span><span class="a" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 11 11"><rect x="3.5" y="3.5" width="6" height="6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M7.5 2V1.8c0-.6-.4-1-1-1H2c-.6 0-1 .4-1 1v4.5c0 .6.4 1 1 1h.3" fill="none" stroke="currentColor" stroke-width="1.1"/></svg></span>
             </button>
           </li>
         </ul>
@@ -119,10 +162,6 @@
         <button id="doc-back" type="button" data-t="aboutPage.back"></button>
         <div class="head">
           <h2 id="doc-title"></h2>
-          <div id="doc-consent" hidden>
-            <span class="status"></span>
-            <button class="btn danger withdraw" type="button" data-t="aboutPage.withdraw"></button>
-          </div>
         </div>
         <div id="doc-text"></div>
       </div>

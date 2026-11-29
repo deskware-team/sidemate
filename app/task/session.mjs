@@ -321,7 +321,8 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
 
   // 收尾：模型交稿的出「文件生成」卡，没交稿但任务文件夹根目录有文件动了出「文件变动」卡 → 存着的出错 → 结束。
   // 每个让出点之后、每次喂之前都看一眼 stopped：停了就悄悄收手，不再出卡。
-  async function collect(round, status) {
+  // note：这一轮怎么收的场（'refusal' 是内容安全审核拦下了，任务窗说一句、不给重试）
+  async function collect(round, status, note = '') {
     if (round.stopped) return
     const taskId = round.runId
     for (const one of outputCards(round)) {
@@ -335,7 +336,7 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       feed({ type: 'error', ...failure, taskId })
     }
     installFlow.offer(round.runId)
-    feed({ type: 'end', status, taskId })
+    feed({ type: 'end', status, taskId, ...(note ? { note } : {}) })
   }
 
   async function begin(start) {
@@ -466,6 +467,13 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       prompt = `${t('deskHint')}${t('newsHint', { file: t('report.file') })}\n${prompt}`
       task.newsNoted = true
     }
+    // 现在这个模型看不了图（通行证、DeepSeek 都是）：这个任务第一句前面悄悄说一声，免得它每次先调 office_render / read_image
+    // 报错白跑一步（11-28 e2e 查出来的）。换成能看图的模型以后再说一次能看
+    if (deps.visionOf && task.visionNoted !== sees()) {
+      if (!sees()) prompt = `${t('deskHint')}${t('noVisionHint')}\n${prompt}`
+      else if (task.visionNoted === false) prompt = `${t('deskHint')}${t('visionHint')}\n${prompt}`
+      task.visionNoted = sees()
+    }
 
     // 这一轮用的这把密钥：同一把钥匙同时只能跑几个请求，前面那个没完就排着
     if (deps.keyQueue && picked.entry) {
@@ -512,7 +520,7 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
         // 模型忙、服务出错、连接断了：dsh 自己要重试，出一行灰字，底下倒数（算的事在 ./wait.mjs）
         else if (event.type === 'retry') feed({ type: 'wait', ...retryWait(event, Date.now()), taskId: round.runId })
         else if (event.type === 'usage') {
-          noteUsage(round.utterance, event) // 这一轮的用量记进设置里看的那份
+          noteUsage(round.utterance, { ...event, route: picked.route, model: picked.modelId }) // 这一轮的用量记进设置里看的那份（带线路和模型，分享统计数据按这个分）
           feed({ ...event, taskId: round.runId })
         }
         else if (event.type === 'artifact') round.artifacts.push(event)
@@ -560,7 +568,7 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       feed({ type: 'end', status: 'cancelled', taskId: round.runId, ...(end.note ? { note: end.note } : {}) })
       return
     }
-    await collect(round, end.status)
+    await collect(round, end.status, end.note)
     // 插话排队的：这轮干完了，就把那句发出去（接着同一个会话说）
     if (round.queued && end.status === 'done') {
       const text = round.queued

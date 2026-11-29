@@ -3,9 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { noDeepseekYaml } from '../../app/dsh/models.mjs'
+import { noDeepseekYaml, singleRequestYaml } from '../../app/dsh/models.mjs'
 import { addCustom, defaults, saveCatalog } from '../../app/models/catalog.mjs'
-import { createConsent } from '../../app/models/consent.mjs'
 import { envName, KEY_BROKEN_MESSAGE } from '../../app/models/keys.mjs'
 import { resolveModel } from '../../app/models/resolve.mjs'
 
@@ -34,14 +33,13 @@ function fakeKeyring(keys = {}) {
   }
 }
 
-// 临时目录 + 三个文件的路径。
+// 临时目录 + 清单文件的路径。
 function scratch() {
   const dir = mkdtempSync(join(tmpdir(), 'sidemate-resolve-'))
   return {
     dir,
     files: {
       catalog: join(dir, 'models.json'),
-      consent: join(dir, 'consent.json'),
     },
   }
 }
@@ -54,13 +52,6 @@ function writeCatalog(file, { custom = false } = {}) {
     : base
   saveCatalog(file, catalog)
   return catalog
-}
-
-// 同意当前这一版说明。
-function agree(file, version) {
-  const consent = createConsent({ file, ...(version ? { version } : {}) })
-  consent.agree({ terms: true, crossBorder: true })
-  return consent
 }
 
 test('默认 DeepSeek 有钥匙：能开工，补丁只有路线一段（重试交给 dsh）', () => {
@@ -98,59 +89,43 @@ test('DeepSeek 没密钥：密钥未填写', () => {
   }
 })
 
-test('选 Kilo 模型但没同意：必须阅读并同意使用须知', () => {
+test('任务窗记着的是 0.4.1 下线的那条线路：模型不可用（Si103），不再问同意', () => {
   const { dir, files } = scratch()
   try {
     writeCatalog(files.catalog)
     const result = resolveModel({
       choice: { entry: 'kilo', model: 'kilo-auto/free', effort: null },
       files,
-      keyring: fakeKeyring(),
+      keyring: fakeKeyring({ deepseek: DEEPSEEK_KEY }),
     })
     assert.equal(result.ok, false)
-    assert.equal(result.reason, 'consent')
-    assert.equal(result.message, '必须阅读并同意使用须知')
+    assert.equal(result.reason, 'missing')
+    assert.equal(result.code, 'Si103')
+    assert.equal(result.message, '模型不可用')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test('同意的是以前那一版使用须知：跟没同意一样', () => {
+test('同时只能 1 个请求的自定义模型、没 DeepSeek 钥匙：能开工，多挂两段补丁', () => {
   const { dir, files } = scratch()
   try {
-    writeCatalog(files.catalog)
-    agree(files.consent, '0.9')
+    // 智谱预设的 GLM-4.7-Flash 标着 singleConcurrent
+    saveCatalog(files.catalog, addCustom(defaults(), { preset: 'zhipu' }).catalog)
     const result = resolveModel({
-      choice: { entry: 'kilo', model: 'kilo-auto/free', effort: null },
+      choice: { entry: 'c-zhipu', model: 'glm-4.7-flash', effort: null },
       files,
-      keyring: fakeKeyring(),
-    })
-    assert.equal(result.ok, false)
-    assert.equal(result.reason, 'consent')
-    assert.equal(result.message, '必须阅读并同意使用须知')
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('Kilo 同意了但没 DeepSeek 钥匙：能开工，多挂一段补丁', () => {
-  const { dir, files } = scratch()
-  try {
-    writeCatalog(files.catalog)
-    agree(files.consent)
-    const result = resolveModel({
-      choice: { entry: 'kilo', model: 'kilo-auto/free', effort: null },
-      files,
-      keyring: fakeKeyring(),
+      keyring: fakeKeyring({ 'c-zhipu': ZHIPU_KEY }),
     })
     assert.equal(result.ok, true)
-    assert.equal(result.vendor, 'Kilo 模型')
+    assert.equal(result.vendor, 'GLM')
     assert.equal(result.apiKey, '')
+    assert.equal(result.route, 'custom')
     // 路线一段、没有 DeepSeek 钥匙的手写目录一段、只发一个请求的那段
     assert.equal(result.patchTexts.length, 3)
+    assert.ok(result.patchTexts[0].includes('      c-zhipu:'))
     assert.equal(result.patchTexts[1], noDeepseekYaml())
-    assert.ok(result.patchTexts[0].includes('kilo'))
-    assert.ok(result.patchTexts[2].includes('tool-subagent'))
+    assert.equal(result.patchTexts[2], singleRequestYaml())
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -294,7 +269,6 @@ test('现在能选的模型列出来', () => {
   const { dir, files } = scratch()
   try {
     writeCatalog(files.catalog, { custom: true })
-    agree(files.consent)
     const result = resolveModel({
       choice: { entry: 'c-zhipu', model: 'glm-4-flash', effort: null },
       files,

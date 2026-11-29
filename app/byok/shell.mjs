@@ -6,17 +6,36 @@ import { fileURLToPath } from 'node:url'
 import { INTRO_HINT } from './copy.mjs'
 import { createVault } from './vault.mjs'
 import { appRoot } from '../paths.mjs'
-import { firstStep, guideView, modelConfigured, needFirstRun, saveDeepseek, saveKilo, saveZhipu } from './first.mjs'
+import { firstStep, guideView, modelConfigured, needFirstRun, probeCustom, saveCustom, saveDeepseek, saveZhipu } from './first.mjs'
 import { playIntroOnce } from '../pet/intro.mjs'
 import { openSettings } from '../settings/shell.mjs'
 import { testAndSave } from '../settings/custom.mjs'
-import { openFreeConsent } from '../consent/shell.mjs'
 import { GUIDES, isGuideUrl } from '../models/guides.mjs'
 import { modelFiles } from '../models/files.mjs'
 import { openKeyring } from '../models/system-crypto.mjs'
 import { probeDeepseek, probeEndpoint } from '../models/probe.mjs'
 import { resolveModel } from '../models/resolve.mjs'
 import { iconPath } from '../assets/icon.mjs'
+import { stack } from '../main/stack.mjs'
+import { taskbarIcon } from '../main/app-id.mjs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { loginSidepass, saveSidepass } from '../models/sidepass-login.mjs'
+import { deviceIdentity, fetchConfig, passHeaders, wechatPoll, wechatStart } from '../models/sidepass-account.mjs'
+import { dataPaths } from '../paths.mjs'
+import { app } from 'electron'
+
+// 桌伴通行证须知的版本：改了须知要加版本，用户要重新同意
+const SIDEPASS_TERMS_VERSION = '1.0'
+// 输码没成的几种说法（码不对 / 过期 / 连不上 / 别的）
+const CODE_ERRORS = {
+  bad: 'firstRun.codeError_bad',
+  expired: 'firstRun.codeError_expired',
+  limit: 'firstRun.codeError_limit',
+  removed: 'firstRun.codeError_removed',
+  bound: 'firstRun.codeError_bound',
+  net: 'firstRun.codeError_net',
+  other: 'firstRun.codeError_other',
+}
 import { applyZoomWindow, currentDisplay, onDisplay } from '../main/display.mjs'
 import { zoomWindowSize } from '../main/zoom.mjs'
 
@@ -26,7 +45,17 @@ let playIntro = async () => {}
 let bound = false
 let firstWin
 // 内容区基准尺寸（CSS 像素）：字号档位放大的是它，超过工作区就贴工作区
-const BASE_SIZE = { width: 560, height: 410 }
+// 0.4.1 选模型那页多了说明和底下一行：窗口加高到 600，通行证须知那页长一点、要往下滚
+const BASE_SIZE = { width: 560, height: 600 }
+
+// 同意了《桌伴通行证使用须知》：记在本机（须知版本和时间），不上传；写不下也不拦着用，下次进设置再补
+function agreePass() {
+  try {
+    writeFileSync(join(appRoot(), 'sidepass-consent.json'), `${JSON.stringify({ version: SIDEPASS_TERMS_VERSION, agreedAt: new Date().toISOString() }, null, 2)}\n`)
+  } catch {
+    // 写不下就算了
+  }
+}
 
 function useVault() {
   if (!vault) vault = createVault({ root: appRoot() })
@@ -71,6 +100,8 @@ function open() {
     return
   }
   firstWin = new BrowserWindow(windowOptions())
+  stack.addFront(firstWin)
+  taskbarIcon(firstWin)
   // 字号跟着设置走；Ctrl 滚轮那路缩放关掉，只认四档
   applyZoomWindow(firstWin, { ...BASE_SIZE, scale: currentDisplay().fontScale })
   // 尺寸定下来以后摆到屏幕正中
@@ -89,9 +120,13 @@ function bind() {
     const ready = modelReady()
     return {
       hint: INTRO_HINT,
+      // 已经有能用的模型：第二页的「下一步」能直接点
+      ready,
       step: firstStep({ ready, introPlayed: store.introPlayed() }),
     }
   })
+  // 第一页底下的《隐私与使用声明》：开设置窗的「关于」页
+  ipcMain.handle('byok:open-privacy', () => openSettings('about'))
   // DeepSeek：先测后存，钥匙只在主进程过手，不回传页面
   ipcMain.handle('byok:save-deepseek', (_event, key) =>
     saveDeepseek({ files: modelFiles(), keyring: openKeyring(), key, probe: probeDeepseek }),
@@ -100,12 +135,45 @@ function bind() {
   ipcMain.handle('byok:save-zhipu', (_event, key) =>
     saveZhipu({ files: modelFiles(), keyring: openKeyring(), key, test: testAndSave, probe: probeEndpoint }),
   )
-  // Kilo 模型：先看说明，同意写盘成功才把条目加回去、把默认换过去；不同意就留在原地
-  ipcMain.handle('byok:free', async () => {
-    const agreed = await openFreeConsent({ parent: firstWin })
-    if (!agreed) return { ok: false }
-    return saveKilo(modelFiles())
+  // 桌伴通行证：须知全文，和「同意以后输码」
+  ipcMain.handle('byok:pass-terms', () => {
+    try {
+      return readFileSync(join(dir, '..', 'legal', 'sidepass-terms.md'), 'utf8')
+    } catch {
+      return ''
+    }
   })
+  ipcMain.handle('byok:pass-login', async (_event, code) => {
+    const back = await loginSidepass({ files: modelFiles(), keyring: openKeyring(), code, name: t('firstRun.passTitle'), headers: passHeaders({ device: deviceIdentity(dataPaths().device), version: app.getVersion() }) })
+    if (!back.ok) return { ok: false, message: t(CODE_ERRORS[back.kind] || CODE_ERRORS.other) }
+    agreePass()
+    return { ok: true, message: back.until > 0 ? t('firstRun.passDone', { date: new Date(back.until * 1000).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' }) }) : '' }
+  })
+  // 微信扫码：服务器开关开着才走这一屏；跟设置窗「用户」页同一套接口
+  ipcMain.handle('byok:pass-config', () => fetchConfig())
+  ipcMain.handle('byok:wechat-start', async () => {
+    const back = await wechatStart({ device: deviceIdentity(dataPaths().device), version: app.getVersion() })
+    if (!back.ok) return back
+    // 小程序码拿不到（个人主体小程序还没认证，服务器回 null）：用随包那张固定的小程序码，扫进去手动输设备码
+    let fallbackQr = ''
+    try { fallbackQr = `data:image/png;base64,${readFileSync(join(dir, '..', 'assets', 'wxacode.png')).toString('base64')}` } catch { fallbackQr = '' }
+    return { ...back, fallbackQr }
+  })
+  // 小程序那边绑好了：拿到这台电脑的凭据，跟体验码一样存成通行证（凭据只在主进程过手）
+  ipcMain.handle('byok:wechat-poll', async (_event, poll) => {
+    const back = await wechatPoll({ poll })
+    if (back.status !== 'bound') return { status: back.status }
+    const saved = saveSidepass({ files: modelFiles(), keyring: openKeyring(), key: back.key, name: t('firstRun.passTitle') })
+    if (!saved.ok) return { status: 'other' }
+    agreePass()
+    return { status: 'bound' }
+  })
+  // 自己配置：表单直接在首次运行这一页。「测试」只测不存；
+  // 「保存」测没测通都存、设为默认（跟设置窗同一套），tested 是页面上最后一次测试的结果
+  ipcMain.handle('byok:probe-custom', (_event, input) => probeCustom({ input, probe: probeEndpoint }))
+  ipcMain.handle('byok:save-custom', (_event, input, tested) =>
+    saveCustom({ files: modelFiles(), keyring: openKeyring(), input, tested: tested === 'failed' ? 'failed' : '' }),
+  )
   // 「配好了」：设置里选的默认模型能用才算数。没配好只说「配置未完成」：
   // 用户选的是自定义，默认还停在 DeepSeek 时，不能回一句「DeepSeek 密钥未填写」
   ipcMain.handle('byok:check-custom', () => {

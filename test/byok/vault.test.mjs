@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 
 import { createVault } from '../../app/byok/vault.mjs'
+import { appPaths } from '../../app/paths.mjs'
 
 // 设置文件在 data\ 下面：写之前先把目录建出来
 function writeSettingsFile(path, text) {
@@ -90,4 +91,22 @@ test('字号和小岛大小两档：写一项不冲掉别的', () => {
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('同意分享统计数据（11-29）：默认开、不登录也算；用户关了记 false，再打开回到默认（文件里不留这一项）', () => {
+  const root = mkdtempSync(join(tmpdir(), 'vault-share-'))
+  try {
+    const vault = createVault({ root })
+    assert.equal(vault.shareStats(), true, '没记过：默认开')
+    vault.setShareStats(false)
+    assert.equal(vault.shareStats(), false)
+    const file = appPaths(root).settings
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).shareStats, false)
+    vault.setShareStats(true)
+    assert.equal(vault.shareStats(), true)
+    assert.equal('shareStats' in JSON.parse(readFileSync(file, 'utf8')), false)
+    // 以前打开过的（文件里是 true）照旧是开
+    writeSettingsFile(file, '{ "shareStats": true }')
+    assert.equal(createVault({ root }).shareStats(), true)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })

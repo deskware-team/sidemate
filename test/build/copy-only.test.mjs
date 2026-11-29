@@ -334,7 +334,7 @@ test('app/copy：同一句话只留一条（一样的用 @键 指过去）', () 
 
 test('界面上的字：一句话末尾不加「。」，几句话的照常；一屏里一起列的几条要加都加（harness 给模型的不管）', () => {
   // 一屏里一起列、又有一条是几句话的：整组都带句号（都是一句的组，照上面一句话的规矩都不带）
-  const LISTS = [['consent.point1', 'consent.point2', 'consent.point3', 'consent.point4', 'consent.point5']]
+  const LISTS = [['firstRun.passPoint1', 'firstRun.passPoint2', 'firstRun.passPoint3', 'firstRun.passPoint4', 'firstRun.passPoint5', 'firstRun.passPoint6']]
   const several = (text) => text.split('。').filter((one) => one.trim()).length > 1
   const listed = new Set(LISTS.flat())
   const bad = []
@@ -350,7 +350,8 @@ test('界面上的字：一句话末尾不加「。」，几句话的照常；�
 
 test('错误码表里的 Si 码一个不少，停工那句都找得到', () => {
   const want = [
-    'Si101', 'Si102', 'Si103', 'Si104',
+    'Si101', 'Si103', 'Si104',
+    // 码表里不许有 Si102（0.4.1 起没有「先同意使用须知」那一步了）
     // 码表里不许有 Si201–Si203（桌伴自己降权限那层）
     // 码表里不许有 Si304、Si802
     // 码表里不许有 Si306、Si701、Si801

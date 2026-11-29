@@ -11,8 +11,8 @@
 // 快照里只有钥匙的指纹（哈希）和看图模型的名单，不带钥匙原文。
 
 // 一条清单的快照：现在配了什么
-// keys：{条目id: 钥匙指纹}；vision：能用（配了钥匙、或者 Kilo 已同意）且看图的模型
-export function snapshot({ catalog, keys = {}, consented = false } = {}) {
+// keys：{条目id: 钥匙指纹}；vision：能用（配了钥匙）且看图的模型
+export function snapshot({ catalog, keys = {} } = {}) {
   const entries = Array.isArray(catalog?.entries) ? catalog.entries : []
   const out = { keys: {}, vision: [], usable: [], models: {}, routes: [], default: '' }
   for (const [id, hash] of Object.entries(keys || {})) {
@@ -21,7 +21,7 @@ export function snapshot({ catalog, keys = {}, consented = false } = {}) {
   for (const entry of entries) {
     if (!entry || typeof entry.id !== 'string' || !entry.id) continue
     const list = []
-    const allowed = entry.kind === 'kilo' ? consented === true : Boolean(out.keys[entry.id])
+    const allowed = Boolean(out.keys[entry.id])
     for (const model of Array.isArray(entry.models) ? entry.models : []) {
       if (!model || typeof model.id !== 'string' || !model.id) continue
       list.push(model.id)

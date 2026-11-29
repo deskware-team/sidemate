@@ -1,0 +1,61 @@
+/* 设置 · 用户 · 模型用量（11-28）：最近 6 个月一排柱子，下面是选中那个月的合计、组成、按模型分。
+   page.css 到 800 行的上限了，另放一个文件。颜色用 page.css 顶上的变量；组成三段是墨色三档深浅，浅的两档在下面定 */
+#usage-months .um-bars { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; align-items: end; padding: 4px 0 12px; border-bottom: 1px solid var(--line); }
+#usage-months .um-col {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin: 0; padding: 6px 4px 4px;
+  border: 0; border-radius: var(--r-item); background: transparent; cursor: pointer; font: inherit; color: var(--sub);
+}
+#usage-months .um-col:hover { background: var(--bg); }
+#usage-months .um-track { position: relative; display: block; height: 64px; }
+#usage-months .um-track i { position: absolute; left: 22%; right: 22%; bottom: 0; border-radius: 3px 3px 1px 1px; background: var(--line); transition: background 120ms; }
+#usage-months .um-col:hover .um-track i { background: var(--ink-faint); }
+#usage-months .um-col.on .um-track i { background: var(--ink); }
+#usage-months .um-mon { font-size: var(--fs-small); line-height: 14px; text-align: center; }
+#usage-months .um-col.now .um-mon { font-weight: 600; }
+#usage-months .um-col.on .um-mon { color: var(--ink); }
+
+#usage-detail .um-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding-top: 12px; }
+#usage-detail .um-title { margin: 0; color: var(--sub); font-size: var(--fs-small); line-height: 16px; }
+#usage-detail .um-total { margin: 2px 0 0; font-size: 32px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+#usage-detail .um-meta { margin: 0 0 4px; color: var(--sub); font-size: var(--fs-small); line-height: 16px; text-align: right; }
+#usage-detail .um-h { margin: 16px 0 8px; font-size: var(--fs-row); font-weight: 500; line-height: 21px; }
+
+/* 组成：一条分段条，三段墨色由浅到深 */
+#usage-detail .um-stack { display: flex; height: 10px; overflow: hidden; border-radius: 5px; background: var(--line-soft); }
+#usage-detail .um-seg { display: block; height: 100%; }
+#usage-detail .um-seg + .um-seg { box-shadow: inset 1px 0 0 var(--face); }
+#usage-detail .hit { background: #cfc8bb; }
+#usage-detail .miss { background: #8a8378; }
+#usage-detail .output { background: var(--ink); }
+#usage-detail .um-legend, #usage-detail .um-models { list-style: none; margin: 8px 0 0; padding: 0; }
+#usage-detail .um-legend li, #usage-detail .um-models li {
+  display: grid; grid-template-columns: 1fr 5.2em 3.6em; gap: 8px; align-items: baseline; padding: 5px 0;
+  font-size: var(--fs-row); line-height: 20px;
+}
+#usage-detail .um-legend .nm { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#usage-detail .um-legend .dot { flex: none; width: 8px; height: 8px; border-radius: 2px; }
+#usage-detail .v { text-align: right; font-variant-numeric: tabular-nums; }
+#usage-detail .pc { text-align: right; color: var(--sub); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+#usage-detail .um-note { margin: 6px 0 0; color: var(--note); font-size: var(--fs-small); line-height: 18px; }
+
+/* 按模型：名字 + 线路小标，右边用量、占比，下面一条细条 */
+#usage-detail .um-models li { border-bottom: 1px solid var(--line-soft); padding: 7px 0 8px; row-gap: 6px; }
+#usage-detail .um-models li:last-child { border-bottom: 0; }
+#usage-detail .um-models .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#usage-detail .um-models .tag { margin-left: 6px; padding: 1px 6px; border-radius: var(--r-tag); background: var(--bg); color: var(--sub); font-size: var(--fs-tag); line-height: 16px; vertical-align: 1px; }
+#usage-detail .um-mbar { grid-column: 1 / -1; display: block; height: 3px; border-radius: 2px; background: var(--line-soft); overflow: hidden; }
+#usage-detail .um-mbar i { display: block; height: 100%; background: var(--ink-faint); }
+#usage-detail .um-models li:first-child .um-mbar i { background: var(--ink); }
+
+#page-usage .usage-card > h3 { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+/* 用户页上面那块问服务器的那一会儿（11-28）：几条灰条从左往右扫一道光 */
+.pass-loading { display: flex; flex-direction: column; gap: 12px; min-height: 96px; }
+.pass-loading .skeleton {
+  display: block; height: 14px; border-radius: 7px;
+  background: linear-gradient(90deg, var(--line) 0%, var(--wash, #faf7f0) 50%, var(--line) 100%) 0 0 / 200% 100%;
+  animation: pass-shimmer 1.2s ease-in-out infinite;
+}
+.pass-loading .skeleton:first-child { height: 18px; }
+@keyframes pass-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .pass-loading .skeleton { animation: none; } }

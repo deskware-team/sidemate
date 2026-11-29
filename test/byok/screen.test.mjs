@@ -106,9 +106,9 @@ test('first run picks a model, settings live in their own window', { skip: proce
     // 钥匙空着：测一下点不了，也不进第三步
     assert.equal(await evaluate(wizard, `document.querySelector('#deepseek-test').disabled`), true)
     assert.equal(await evaluate(wizard, `document.querySelector('#intro').hidden`), true)
-    // 其他方式三块
+    // 其他方式两块：桌伴通行证、自己配置
     const others = JSON.parse(await evaluate(wizard, `JSON.stringify([...document.querySelectorAll('#others .other')].map((item) => item.textContent))`))
-    assert.deepEqual(others, ['GLM 模型›', '自定义模型›', 'Kilo 模型›'])
+    assert.deepEqual(others, [`${t('firstRun.passTitle')}›`, `${t('firstRun.customTitle')}›`])
     // 版式：字号、底色、边线、圆角
     const look = JSON.parse(await evaluate(wizard, `JSON.stringify({
       h1: getComputedStyle(document.querySelector('#model > h1')).fontSize,

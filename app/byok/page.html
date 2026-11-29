@@ -3,40 +3,51 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
 <title data-t="firstRun.titlebar"></title>
 <link rel="stylesheet" href="page.css">
+<link rel="stylesheet" href="../settings/code-boxes.css">
 <div id="winbar"></div>
 <button id="win-close" type="button" data-t-title="frame.close"></button>
 <main>
   <div id="wizard">
+    <!-- 首次运行三页：认识桌伴 → 选模型 → 这样用就行。顶上不写步骤号 -->
     <section id="about">
+      <!-- 上面一块浅色的台子，小脑袋在正中，眨眼、左右看（11-28：原来字在顶上、按钮在底下，中间空一大块） -->
+      <div class="stage" aria-hidden="true"><div class="island"><span></span><span></span></div></div>
       <h1 data-t="firstRun.aboutTitle"></h1>
       <div id="lines">
-        <p data-t="firstRun.about1"></p>
+        <p class="lead" data-t="firstRun.about1"></p>
         <p data-t="firstRun.about2"></p>
-        <p data-t="firstRun.about3"></p>
       </div>
-      <button id="start" class="primary" type="button" data-t="firstRun.start"></button>
+      <div class="footrow">
+        <p class="fine"><span data-t="firstRun.aboutAgree"></span><button id="about-privacy" class="link" type="button" data-t="firstRun.aboutAgreeLink"></button></p>
+        <button id="start" class="primary" type="button" data-t="firstRun.start"></button>
+      </div>
     </section>
 
     <section id="model" hidden>
       <h1 data-t="firstRun.modelTitle"></h1>
+      <p class="fine" data-t="firstRun.modelIntro"></p>
       <div id="recommend">
         <div class="rec-head">
           <h2 data-t="firstRun.deepseekTitle"></h2>
           <span id="recommend-badge" data-t="firstRun.recommend"></span>
         </div>
+        <p class="fine" data-t="firstRun.deepseekDesc"></p>
         <div class="keyrow">
           <input id="deepseek-key" type="password" autocomplete="off" spellcheck="false"
             data-t-placeholder="firstRun.deepseekPlaceholder">
-          <button id="deepseek-test" class="primary" type="button" data-t="common.test"></button>
+          <button id="deepseek-test" class="primary" type="button" data-t="firstRun.test"></button>
         </div>
         <span id="deepseek-result" class="result"></span>
         <button id="deepseek-guide" class="outline" type="button" data-t="firstRun.guide"></button>
       </div>
       <h2 class="minor" data-t="firstRun.otherTitle"></h2>
       <div id="others">
-        <button class="other" id="to-zhipu" type="button"><span data-t="firstRun.zhipuTitle"></span><span aria-hidden="true">›</span></button>
+        <button class="other" id="to-pass" type="button"><span data-t="firstRun.passTitle"></span><span aria-hidden="true">›</span></button>
         <button class="other" id="to-custom" type="button"><span data-t="firstRun.customTitle"></span><span aria-hidden="true">›</span></button>
-        <button class="other" id="to-kilo" type="button"><span data-t="firstRun.otherKilo"></span><span aria-hidden="true">›</span></button>
+      </div>
+      <div class="footrow">
+        <button id="model-prev" class="back" type="button" data-t="firstRun.prev"></button>
+        <button id="model-next" class="primary" type="button" data-t="firstRun.next" disabled></button>
       </div>
     </section>
 
@@ -50,38 +61,110 @@
       <p id="guide-outro" class="fine"></p>
     </section>
 
-    <section id="zhipu" hidden>
+    <!-- 桌伴通行证：先看须知、勾同意（滚到底才能勾），再微信扫码（服务器开关开着）或输体验码 -->
+    <section id="pass" hidden>
       <div class="backrow">
-        <button id="zhipu-back" class="back" type="button" data-t="firstRun.back"></button>
+        <button id="pass-back" class="back" type="button" data-t="firstRun.back"></button>
       </div>
-      <h1 data-t="firstRun.zhipuTitle"></h1>
-      <button id="zhipu-guide" class="outline" type="button" data-t="firstRun.guide"></button>
-      <div class="keyrow">
-        <input id="zhipu-key" type="password" autocomplete="off" spellcheck="false"
-          data-t-placeholder="firstRun.zhipuPlaceholder">
+      <h1 data-t="firstRun.passTitle"></h1>
+      <p class="fine" data-t="firstRun.passIntro"></p>
+      <div id="pass-points">
+        <p data-t="firstRun.passPoint1"></p>
+        <p data-t="firstRun.passPoint2"></p>
+        <p data-t="firstRun.passPoint3"></p>
+        <p data-t="firstRun.passPoint4"></p>
+        <p data-t="firstRun.passPoint5"></p>
+        <p data-t="firstRun.passPoint6"></p>
       </div>
+      <div id="pass-terms-box">
+        <div id="pass-terms"></div>
+        <p id="pass-scroll-hint" data-t="firstRun.passScrollHint"></p>
+      </div>
+      <label class="checkrow"><input id="pass-agree" type="checkbox" disabled><span data-t="firstRun.passAgree"></span></label>
       <div class="actionrow">
-        <button id="zhipu-start" class="primary" type="button" data-t="firstRun.zhipuStart"></button>
+        <button id="pass-continue" class="primary" type="button" data-t="firstRun.passContinue" disabled></button>
       </div>
-      <span id="zhipu-result" class="result"></span>
     </section>
 
+    <!-- 微信扫码：左边小程序码，右边设备码和步骤；小程序里绑好了自动往下走；底下换成输体验码 -->
+    <section id="wechat" hidden>
+      <div class="backrow">
+        <button id="wechat-back" class="back" type="button" data-t="firstRun.back"></button>
+      </div>
+      <h1 data-t="firstRun.wxTitle"></h1>
+      <div class="wx-wrap">
+        <img id="wx-qr" class="wx-qr" alt="">
+        <div class="wx-side">
+          <ol id="wx-steps" class="wx-steps"></ol>
+          <span class="wx-label" data-t="firstRun.wxCode"></span>
+          <div id="wx-code" class="wx-code"></div>
+          <p id="wx-status" class="fine"></p>
+          <button id="wx-again" class="other-link" type="button" data-t="firstRun.wxRefresh" hidden></button>
+        </div>
+      </div>
+      <button id="wx-use-code" class="other-link" type="button" data-t="firstRun.wxUseCode"></button>
+    </section>
+
+    <section id="code" hidden>
+      <div class="backrow">
+        <button id="code-back" class="back" type="button" data-t="firstRun.back"></button>
+      </div>
+      <h1 data-t="firstRun.codeTitle"></h1>
+      <p class="fine" data-t="firstRun.codeIntro"></p>
+      <div class="keyrow">
+        <div id="pass-code"></div>
+        <button id="pass-use" class="primary" type="button" data-t="firstRun.codeUse"></button>
+      </div>
+      <span id="pass-result" class="result"></span>
+      <p class="fine" data-t="firstRun.codeNote"></p>
+      <!-- 体验码长这样（11-28）：物料卡缩小版，码那一格描出来，告诉用户在卡上哪儿找 -->
+      <figure class="code-sample" aria-hidden="true">
+        <div class="sample-card">
+          <div class="sample-head"><span class="sample-logo"><i></i><i></i></span><b data-t="firstRun.sampleTitle"></b></div>
+          <div class="sample-code">ABCD EFGH JKMN PQRS</div>
+          <div class="sample-lines"><span></span><span></span></div>
+        </div>
+        <figcaption data-t="firstRun.sampleNote"></figcaption>
+      </figure>
+    </section>
+
+    <!-- 自己配置：表单直接在这一页（不再叫人去设置窗）。「测试」只测不存，「保存」测没测通都存下、设为默认 -->
     <section id="custom" hidden>
       <div class="backrow">
         <button id="custom-back" class="back" type="button" data-t="firstRun.back"></button>
       </div>
       <h1 data-t="firstRun.customTitle"></h1>
       <p class="fine" data-t="firstRun.customHint"></p>
-      <div class="actionrow">
-        <button id="custom-done" class="primary" type="button" data-t="firstRun.customOk"></button>
+      <div class="form-grid">
+        <label class="field"><span data-t="firstRun.customName"></span><input id="c-name" type="text" autocomplete="off" spellcheck="false"></label>
+        <div class="field"><span data-t="custom.labelFormat"></span>
+          <div class="seg" id="c-protocol"><button type="button" data-v="openai" class="on">OpenAI</button><button type="button" data-v="anthropic">Anthropic</button></div>
+        </div>
+        <label class="field wide"><span data-t="custom.labelUrl"></span><input id="c-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://"></label>
+        <label class="field wide"><span data-t="custom.labelKey"></span><input id="c-key" type="password" autocomplete="off" spellcheck="false" data-t-placeholder="custom.keyPlaceholder"></label>
+        <label class="field"><span data-t="custom.labelModelId"></span><input id="c-model" type="text" autocomplete="off" spellcheck="false" data-t-placeholder="custom.hintModelId"></label>
+        <label class="field half"><span data-t="custom.labelContext"></span><input id="c-context" type="number" min="1" value="128000"></label>
+        <label class="field half"><span data-t="firstRun.customMaxOut"></span><input id="c-max" type="number" min="1" value="8192"></label>
       </div>
       <span id="custom-result" class="result"></span>
+      <div class="actionrow">
+        <button id="custom-test" class="outline" type="button" data-t="custom.test"></button>
+        <button id="custom-save" class="primary" type="button" data-t="common.save"></button>
+      </div>
     </section>
 
+    <!-- 第三页：这样用就行。点「开始用」关窗，小岛滑下来冒那一句 -->
     <section id="intro" hidden>
       <p id="ok"></p>
-      <h1 id="hint"></h1>
-      <button id="done" class="primary" type="button" data-t="firstRun.ok"></button>
+      <h1 data-t="firstRun.howTitle"></h1>
+      <ul id="how">
+        <li><b data-t="firstRun.how1Title"></b><span data-t="firstRun.how1"></span></li>
+        <li><b data-t="firstRun.how2Title"></b><span data-t="firstRun.how2"></span></li>
+        <li><b data-t="firstRun.how3Title"></b><span data-t="firstRun.how3"></span></li>
+        <li><b data-t="firstRun.how4Title"></b><span data-t="firstRun.how4"></span></li>
+      </ul>
+      <p id="hint" class="fine"></p>
+      <button id="done" class="primary" type="button" data-t="firstRun.begin"></button>
     </section>
   </div>
 </main>

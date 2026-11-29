@@ -1,15 +1,16 @@
 // 「能力」页的纯逻辑：技能和外部工具服务的文件放在哪、每行显示什么、小标、第二行文字、
-// 搜索次数、tools / mcpStatus 的读写，弹窗表单跟条目怎么换、「存下」什么时候能点。
+// 搜索次数、tools / mcpStatus 的读写，弹窗表单跟条目怎么换、「测试」「保存」各做什么。
 // 不引 electron：node --test 直接测。技能走 app/abilities/skills.mjs、外部工具服务走
 // app/abilities/mcp.mjs 的规矩，这里只管拼页面要看的和存状态那两个字段，不另造一套。
 
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { t } from '../copy/copy.mjs'
 import { errorLineText } from '../copy/line.mjs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { addMcp, loadMcp, probeLocalMcp, probeMcp, removeMcp, updateMcp } from '../abilities/mcp.mjs'
+import { addMcp, fullServer, loadMcp, readSecrets, removeMcp, setMcpEnabled as toggleMcp, updateMcp } from '../abilities/mcp.mjs'
+import { probeLocalMcp, probeMcp } from '../abilities/mcp-probe.mjs'
 import { PROVENANCE_FILE_NAME, importSkill, listSkills, removeSkill, setEnabled as recordSkillEnabled } from '../abilities/skills.mjs'
 import { monthKey } from '../usage/index.mjs'
 import { appPaths, appRoot } from '../paths.mjs'
@@ -63,6 +64,8 @@ function writeWhole(file, raw) {
 // 自带技能在页面上叫什么、第二行写什么：照 0.3 稿。表里没有的自带技能还用 SKILL.md 的那两行。
 export const BUNDLED_DISPLAY = {
   'sidemate-writing': { name: t('abilities.skillWriting'), note: t('abilities.skillWritingNote') },
+  // 交付前自查（11-28 排查：列表里原来露的是内部名字和一大段说明）
+  'sidemate-office-check': { name: t('abilities.skillCheck'), note: t('abilities.skillCheckNote') },
 }
 // 内部用的自带技能不列进列表：装技能那个是「说一句就装技能」专用的
 const BUNDLED_HIDDEN = ['sidemate-skill-install']
@@ -180,10 +183,16 @@ function mtimeOf(path) {
   }
 }
 
-// 第二行字：我加的写导入日期，表里的自带和推荐技能写表上那句，其余写 SKILL.md 的 description
+// 第二行字：我加的写导入日期（导入时记了来处的，后面接上来自哪个文件夹或压缩包：同名的两个才分得清），
+// 表里的自带和推荐技能写表上那句，其余写 SKILL.md 的 description
 export function skillNote(skill) {
   const one = skill && typeof skill === 'object' ? skill : {}
-  if (one.source === 'mine') return importedAtText(mtimeOf(join(String(one.dir ?? ''), 'SKILL.md')))
+  if (one.source === 'mine') {
+    const at = importedAtText(mtimeOf(join(String(one.dir ?? ''), 'SKILL.md')))
+    const from = one.from && typeof one.from.name === 'string' && one.from.name !== '' ? one.from : null
+    if (!from) return at
+    return `${at}，${t(from.kind === 'zip' ? 'abilities.fromZip' : 'abilities.fromFolder', { name: from.name })}`
+  }
   if (one.source === 'bundled' && BUNDLED_DISPLAY[one.id]) return BUNDLED_DISPLAY[one.id].note
   if (one.source === 'recommended' && RECOMMENDED_DISPLAY[one.id]) return RECOMMENDED_DISPLAY[one.id].note
   return String(one.description ?? '')
@@ -266,22 +275,22 @@ export function monthSearches(records, now = Date.now()) {
     .reduce((sum, row) => sum + (typeof row.searches === 'number' && Number.isFinite(row.searches) ? row.searches : 0), 0)
 }
 
-// 联网搜索和读网页两行：没配钥匙时联网搜索灰掉、显示关，名字旁边挂「需填入密钥」那块小标；
-// 配好了小标就摘掉
+// 联网搜索和读网页两行。联网搜索 0.4.1 起没有开关（11-27）：右边写现在走哪家
+// （options.searchRoute：'deepseek' / 'sidepass' / 没有），没有就写要先配好哪个
+const SEARCH_STATUS = { deepseek: 'abilities.searchByDeepseek', sidepass: 'abilities.searchByPass' }
 export function toolRows(tools, options = {}) {
   const safe = tools && typeof tools === 'object' ? tools : {}
-  const hasKey = options.hasKey === true
   const count = Number.isFinite(options.searches) ? Math.max(0, Math.round(options.searches)) : 0
-  const searchBadges = [{ text: t('abilities.tagBuiltin'), kind: 'bg' }]
-  if (!hasKey) searchBadges.push({ text: t('abilities.searchNeedKey'), kind: 'line' })
+  const route = SEARCH_STATUS[options.searchRoute] ? options.searchRoute : null
   return [
     {
       id: 'search',
       name: t('abilities.search'),
-      badges: searchBadges,
+      badges: [{ text: t('abilities.tagBuiltin'), kind: 'bg' }],
       note: t('abilities.searchStat', { count }),
-      enabled: hasKey ? safe.search !== false : false,
-      disabled: !hasKey,
+      toggle: false,
+      status: t(route ? SEARCH_STATUS[route] : 'abilities.searchNeedSetup'),
+      statusMuted: !route,
     },
     {
       id: 'fetch',
@@ -322,23 +331,23 @@ export function loadMcpStatus(file) {
   return out
 }
 
-// 记一条测过的结果，只动 mcpStatus 字段
+// 记一条测过的结果，只动 mcpStatus 字段；status 给 null 就是没测过（把旧结果清掉）
 export function saveMcpStatus(file, id, status) {
   const key = String(id ?? '')
   if (!key) return { ok: false }
   const raw = readWhole(file)
-  raw.mcpStatus = {
-    ...(raw.mcpStatus && typeof raw.mcpStatus === 'object' && !Array.isArray(raw.mcpStatus) ? raw.mcpStatus : {}),
-    [key]: status,
-  }
+  const map = raw.mcpStatus && typeof raw.mcpStatus === 'object' && !Array.isArray(raw.mcpStatus) ? { ...raw.mcpStatus } : {}
+  if (status) map[key] = status
+  else delete map[key]
+  raw.mcpStatus = map
   writeWhole(file, raw)
   return { ok: true }
 }
 
-// 第二行字：未测试 / 已连接 N 个工具 / 连接失败：原因（设置里的行不用「· 」隔开）
+// 第二行字：未测试 / 已连接 N 个工具 / 没测通还是存下了（设置里的行不用「· 」隔开）
 export function mcpNote(entry, status) {
   if (!status || typeof status !== 'object') return t('abilities.mcpNotTested')
-  if (status.ok !== true) return t('abilities.mcpFail', { reason: status.message || t('abilities.mcpFailReason') })
+  if (status.ok !== true) return t('common.savedUnverified')
   return t('abilities.mcpOk', { count: status.tools })
 }
 
@@ -355,9 +364,9 @@ export function mcpRows(entries, statusMap = {}) {
   }))
 }
 
-// 服务开关：只改 enabled，别的字段不动
+// 服务开关：只改 enabled，钥匙和别的字段不动
 export function setMcpEnabled(file, id, on) {
-  return updateMcp(file, String(id ?? ''), { enabled: on === true })
+  return toggleMcp(file, String(id ?? ''), on === true)
 }
 
 // 删一条：条目和钥匙串里的钥匙一起删，测过的结果也不留
@@ -376,34 +385,26 @@ export function removeMcpEntry(file, id, keyring) {
 
 // —————————————————————————————— 弹窗 ——————————————————————————————
 
-// 每种放法默认的名字：请求头是 Authorization，网址参数是 key
-export function defaultAuthName(kind) {
-  return kind === 'query' ? 'key' : 'Authorization'
-}
+const str = (raw) => (typeof raw === 'string' ? raw : '')
 
-// 条目换成弹窗表单；hasSavedKey 由主进程查钥匙串告诉页面（只说是非，不给钥匙）。
-// 网址型：放法总选中一个，没存过放法的默认「请求头」，名字预填对应的默认名。
-// 本机程序型：程序完整路径、参数一行一个、钥匙放进哪个环境变量（envName）；
-// 普通环境变量（不是钥匙的那些）原样带着走，页面上不改。
-export function mcpForm(entry = null, options = {}) {
+// 条目换成弹窗表单。网址型一排排请求头、本机程序型一排排环境变量（名字 + 值），照 dsh 的写法摆。
+// 存过的值不回页面：那一排只带 saved（页面上写「已保存，留空不修改」）；网址里的钥匙参数只给打了码的网址。
+// full 是合好密文的完整那份（只用来看哪几排存着值）。新建的给一排空着的 Authorization。
+export function mcpForm(entry = null, full = null) {
   const src = entry && typeof entry === 'object' ? entry : {}
-  const auth = src.auth && typeof src.auth === 'object' ? src.auth : {}
-  const kind = auth.kind === 'query' ? 'query' : 'header'
-  const named = (auth.kind === 'header' || auth.kind === 'query') && String(auth.name ?? '').trim() !== ''
-  const stdio = src.transport === 'stdio'
+  const stdio = src.type === 'stdio'
+  const values = full && typeof full === 'object' ? (stdio ? full.env : full.headers) : null
+  const rows = (map) => Object.keys(map && typeof map === 'object' ? map : {}).map((name) => ({ name, saved: Boolean(values && values[name]) }))
   return {
-    id: typeof src.id === 'string' ? src.id : '',
-    name: typeof src.name === 'string' ? src.name : '',
-    transport: stdio ? 'stdio' : 'http',
-    url: typeof src.url === 'string' ? src.url : '',
-    authKind: kind,
-    authName: named ? String(auth.name) : defaultAuthName(kind),
-    command: stdio && typeof src.command === 'string' ? src.command : '',
-    args: stdio && Array.isArray(src.args) ? src.args.filter((one) => typeof one === 'string').join('\n') : '',
-    env: stdio && src.env && typeof src.env === 'object' && !Array.isArray(src.env) ? { ...src.env } : {},
-    envName: stdio && auth.kind === 'env' ? String(auth.name ?? '') : '',
+    id: str(src.id),
+    name: str(src.name),
+    type: stdio ? 'stdio' : 'http',
+    url: stdio ? '' : str(src.url),
+    headers: stdio ? [] : src.id ? rows(src.headers) : [{ name: 'Authorization', saved: false }],
+    command: stdio ? str(src.command) : '',
+    args: stdio && Array.isArray(src.args) ? src.args.join('\n') : '',
+    env: stdio ? rows(src.env) : [],
     enabled: src.enabled !== false,
-    hasSavedKey: options.hasSavedKey === true,
   }
 }
 
@@ -412,136 +413,106 @@ export function argsFromForm(text) {
   return String(text ?? '').split(/\r?\n/).map((one) => one.trim()).filter((one) => one !== '')
 }
 
-// 表单里的放法收成条目的 auth：网址型总有一个放法选中，本机程序型放进 envName 那个环境变量；
-// 值空着又没有旧钥匙就当不用钥匙
-export function authFromForm(form) {
+// 表单收成完整的一份（钥匙原文都在里面），测试和保存用同一份：
+// 某一排值空着、又是存过的那个名字，就用存着的值；名字空着、或者值空着又没存过的那一排不要。
+// 网址没改（还是打了码的那个）就用存着的完整网址。名称没填就拿主机名或程序名。
+export function serverFromForm(form, current = null, secrets = null) {
   const src = form && typeof form === 'object' ? form : {}
-  const secret = typeof src.secret === 'string' ? src.secret : ''
-  if (secret === '' && src.hasSavedKey !== true) return { kind: 'none', name: '' }
-  if (src.transport === 'stdio') return { kind: 'env', name: String(src.envName ?? '').trim() }
-  const kind = src.authKind === 'query' ? 'query' : 'header'
-  return { kind, name: String(src.authName ?? '').trim() }
-}
-
-// 弹窗表单换成存盘要的样子（id 由后台起，钥匙只走钥匙串）
-export function entryInput(form) {
-  const src = form && typeof form === 'object' ? form : {}
-  const base = { name: String(src.name ?? '').trim(), auth: authFromForm(src), enabled: src.enabled !== false }
-  if (src.transport === 'stdio') {
-    return {
-      ...base,
-      transport: 'stdio',
-      command: String(src.command ?? '').trim(),
-      args: argsFromForm(src.args),
-      env: src.env && typeof src.env === 'object' && !Array.isArray(src.env) ? src.env : {},
+  const old = current ? fullServer(current, secrets) : null
+  const toMap = (rows, oldMap) => {
+    const out = {}
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const name = str(row?.name).trim()
+      const value = str(row?.value).trim()
+      const kept = value === '' && oldMap ? str(oldMap[name]) : value
+      if (name !== '' && kept !== '') out[name] = kept
     }
+    return out
   }
-  return { ...base, transport: 'http', url: String(src.url ?? '').trim() }
-}
-
-// 表单的指纹：网址、放法或钥匙一改，之前测的就不算数了。放法那一段用收进条目的 kind，
-// 跟页面里算的口径一致（值空着又没旧钥匙时都是 none）。
-// 指纹只在页面里比一比，不进 IPC、不进日志；这里只放一个短哈希，不存钥匙本身。
-function shortHash(text) {
-  let h = 5381
-  for (const ch of String(text)) h = ((h * 33) ^ ch.codePointAt(0)) >>> 0
-  return h.toString(36)
-}
-
-export function formFingerprint(form) {
-  const src = form && typeof form === 'object' ? form : {}
-  const secret = typeof src.secret === 'string' ? src.secret : ''
-  if (src.transport === 'stdio') {
-    return [
-      'stdio',
-      String(src.command ?? '').trim(),
-      argsFromForm(src.args).join('\n'),
-      authFromForm(src).kind,
-      String(src.envName ?? '').trim(),
-      secret.length,
-      shortHash(secret),
-    ].join('|')
+  const name = str(src.name).trim()
+  if (src.type === 'stdio') {
+    const command = str(src.command).trim()
+    const env = toMap(src.env, old?.type === 'stdio' ? old.env : null)
+    return { name: name || (command ? basename(command, extname(command)) : ''), enabled: src.enabled !== false, type: 'stdio', command, args: argsFromForm(src.args), env }
   }
-  return [
-    String(src.url ?? '').trim(),
-    authFromForm(src).kind,
-    String(src.authName ?? '').trim(),
-    secret.length,
-    shortHash(secret),
-  ].join('|')
-}
-
-// 「存下」什么时候能点：测通过，而且测的就是现在这份表单
-export function canSave(form, test) {
-  if (!test || typeof test !== 'object' || test.ok !== true) return false
-  return test.fingerprint === formFingerprint(form)
-}
-
-// 这一条有没有存过钥匙（只说是非，不把钥匙带出来）
-export function hasSavedKey(keyring, id) {
-  const key = String(id ?? '')
-  if (!key || !keyring || typeof keyring.has !== 'function') return false
+  const typed = str(src.url).trim()
+  const url = old?.type === 'http' && current.url === typed ? old.url : typed
+  let host = ''
   try {
-    return keyring.has(key) === true
+    host = new URL(url).hostname
   } catch {
-    return false
+    host = ''
   }
+  return { name: name || host, enabled: src.enabled !== false, type: 'http', url, headers: toMap(src.headers, old?.type === 'http' ? old.headers : null) }
 }
 
-// 「测一下」：输入框里有钥匙用它；留空而且有旧钥匙就用旧的那把（先把钥匙落实了再算放法，
-// 有钥匙放法就照选的来）。钥匙不进返回值、不进日志。
-export async function probeForm(form, keyring) {
-  const src = form && typeof form === 'object' ? form : {}
-  let secret = typeof src.secret === 'string' ? src.secret : ''
-  const id = String(src.id ?? '')
-  if (!secret && id && hasSavedKey(keyring, id) && typeof keyring.read === 'function') {
-    try {
-      secret = keyring.read(id) ?? ''
-    } catch {
-      secret = ''
-    }
+// 正在改的那一条和它的密文（钥匙串读不出来就当没存过值）
+function currentOf(file, id, keyring) {
+  const key = String(id ?? '')
+  const current = key ? loadMcp(file).find((one) => one.id === key) ?? null : null
+  if (!current) return { key, current: null, secrets: null }
+  let secrets = null
+  try {
+    secrets = readSecrets(current, keyring)
+  } catch {
+    secrets = null
   }
-  const auth = authFromForm({ ...src, secret })
-  if (src.transport === 'stdio') {
-    return probeLocalMcp({ command: String(src.command ?? '').trim(), args: argsFromForm(src.args), env: src.env, auth, secret })
-  }
-  return probeMcp({ url: String(src.url ?? '').trim(), auth, secret })
+  return { key, current, secrets }
 }
 
-// 「存下」：测通过的才存；存的时候把这次测的结果一起记进 mcpStatus。
-// 新条目钥匙进钥匙串；改条目留空就沿用旧钥匙（表单里 hasSavedKey 说是非），
-// 值空着又没有旧钥匙就存 auth none。
+// 「测试」：照表单合出来的那一份连一遍（跟交给 dsh 的同一份），只测不存。钥匙不进返回值、不进日志。
+export async function probeForm(file, form, keyring) {
+  const { current, secrets } = currentOf(file, form?.id, keyring)
+  const server = serverFromForm(form, current, secrets)
+  if (server.type === 'stdio') return probeLocalMcp({ command: server.command, args: server.args, env: server.env })
+  return probeMcp({ url: server.url, headers: server.headers })
+}
+
+// 「保存」：填了什么存什么，测没测过、测没测通都能存（网址、程序这种必填的没填才拦）。
+// test 是页面上最后一次「测试」的结果（测完又改了表单就不带）：通了记「已连接 N 个工具」，
+// 没通记下来，那一行写「没测通，先存下了」；没带就是没测过，旧的结果清掉。
 export function saveMcpForm(file, form, test, keyring) {
   const src = form && typeof form === 'object' ? form : {}
-  if (!canSave(src, test)) return { ok: false, errors: [t('mcp.needTest')] }
-  const input = entryInput(src)
-  const secret = typeof src.secret === 'string' && src.secret !== '' ? src.secret : undefined
+  const { key, current, secrets } = currentOf(file, src.id, keyring)
+  if (key && !current) return { ok: false, errors: [t('common.badConfig')], detail: `no entry: ${key}` }
   let back
   try {
-    back = src.id
-      ? updateMcp(file, String(src.id), input, keyring, secret)
-      : addMcp(file, { ...input, secret: typeof secret === 'string' ? secret : '' }, keyring)
+    const server = serverFromForm(src, current, secrets)
+    back = current ? updateMcp(file, current.id, server, keyring) : addMcp(file, server, keyring)
   } catch {
     // 写盘失败：存不上只有这一句、这一个码（Si907）
     return { ok: false, errors: [SAVE_FAILED_LINE] }
   }
   if (!back.ok) return { ok: false, errors: back.errors?.length ? back.errors : [SAVE_FAILED_LINE], detail: back.detail || '' }
-  const count = Array.isArray(test.tools) ? test.tools.length : Number.isFinite(test.tools) ? test.tools : 0
-  saveMcpStatus(file, back.id, { ok: true, tools: count, message: String(test.message ?? ''), at: Date.now() })
+  const tested = test && typeof test === 'object' && typeof test.ok === 'boolean' ? test : null
+  const count = Array.isArray(tested?.tools) ? tested.tools.length : Number.isFinite(tested?.tools) ? tested.tools : 0
+  saveMcpStatus(file, back.id, tested ? { ok: tested.ok, tools: tested.ok ? count : 0, message: str(tested.message), at: Date.now() } : null)
   return { ok: true, id: back.id, errors: [] }
 }
 
-// 弹窗要的那份：表单和有没有旧钥匙
+// 弹窗要的那份表单（存过的值只说有没有）
 export function mcpDialogPayload(file, id, keyring) {
-  const key = String(id ?? '')
-  const entry = loadMcp(file).find((one) => one.id === key)
-  if (key && !entry) return { ok: false, errors: [t('common.badConfig')] }
-  return { ok: true, form: mcpForm(entry ?? null, { hasSavedKey: hasSavedKey(keyring, key) }) }
+  const { key, current, secrets } = currentOf(file, id, keyring)
+  if (key && !current) return { ok: false, errors: [t('common.badConfig')] }
+  return { ok: true, form: mcpForm(current, current && secrets ? fullServer(current, secrets) : null) }
 }
 
 // —————————————————————————————— 整页 ——————————————————————————————
 
 // 整页的数据：技能行、联网搜索两行、服务行和空状态那句话
+// 分享统计数据里带的几个数（11-28：想知道大家装了多少技能、配了多少外部工具服务）：只有个数，不带名字。
+// skills 是用户自己装的技能，skillsOn 是开着的技能（含自带的），mcps / mcpsOn 是配了、开着的外部工具服务
+export function abilityCounts(view) {
+  const skills = Array.isArray(view?.skills) ? view.skills : []
+  const mcp = Array.isArray(view?.mcp) ? view.mcp : []
+  return {
+    skills: skills.filter((one) => one.source === 'mine').length,
+    skillsOn: skills.filter((one) => one.enabled).length,
+    mcps: mcp.length,
+    mcpsOn: mcp.filter((one) => one.enabled).length,
+  }
+}
+
 export function abilitiesView(paths, options = {}) {
   const p = paths && typeof paths === 'object' ? paths : {}
   const stateFile = String(p.stateFile ?? '')
@@ -556,7 +527,7 @@ export function abilitiesView(paths, options = {}) {
   return {
     skills: skillRows(skills),
     tools: toolRows(loadTools(stateFile), {
-      hasKey: options.hasKey === true,
+      searchRoute: options.searchRoute ?? null,
       searches: monthSearches(options.records),
     }),
     hasKey: options.hasKey === true,

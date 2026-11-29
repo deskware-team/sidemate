@@ -1,0 +1,42 @@
+/* 设置窗「新闻」页的层级（11-28：管理订阅那页排版乱、功能之间没有轻重）。page.css 到 800 行上限了，另放一个文件。
+   设置窗有一条全局的 input 样子（input:not([type=checkbox]):not([type=radio])：宽 100%、字跟着外面、上边 6 的空），
+   它比 .news-at 这种单个类的规则重，卡里的时间框被拉到 361 宽、名字也变回细字。这里都加上 #page-news 压过它 */
+
+/* 两块小标题：「我的订阅」「提醒和权限」 */
+#page-news .ab-h { margin: 6px 0 -4px; font-size: var(--fs-row); font-weight: 500; line-height: 17px; color: var(--ink); }
+
+/* 卡的标题：订阅的名字，比正文大一号、粗一点；点一下能改（停上去才露出框） */
+#page-news input.news-name {
+  width: auto; flex: 1; min-width: 0; height: 26px; margin: 0 0 0 -7px; padding: 0 6px;
+  font-family: inherit; font-size: 15px; font-weight: 600; line-height: 24px; color: var(--ink);
+  background: transparent; border: 1px solid transparent; border-radius: var(--r-item);
+}
+#page-news input.news-name:hover { border-color: var(--line); }
+#page-news input.news-name:focus { outline: none; border-color: var(--sub); background: var(--face); }
+
+/* 时间那一格：五个字宽，跟「每天」下拉一样高 */
+#page-news input.news-at {
+  flex: none; width: 64px; height: 28px; margin: 0; padding: 0 8px;
+  font-family: inherit; font-size: 13px; line-height: 26px; text-align: center;
+  border: 1px solid var(--line); border-radius: var(--r-item); background: var(--face);
+}
+#page-news .news-days { height: 28px; }
+#page-news .news-suffix { line-height: 28px; }
+
+/* 最底下那行：状态 · 看看 · 立即生成，「删除」在最右边，一道细竖线隔开，平时灰、停上去才变红 */
+#page-news .news-today .news-remove {
+  flex: none; margin: 0 0 0 4px; padding: 4px 0 4px 14px; border-left: 1px solid var(--line);
+  border-radius: 0; background: none; font-size: var(--fs-small); line-height: 16px; color: var(--sub);
+}
+#page-news .news-today .news-remove:hover { color: var(--accent); }
+
+/* 关着的订阅：一句话、时间那几行淡一点（开关和底下那行照常） */
+#page-news .news-card.paused .news-want,
+#page-news .news-card.paused .news-hint,
+#page-news .news-card.paused .news-when { opacity: 0.55; }
+
+/* 提醒和权限那张卡：两行设置，中间一条细线，说明跟在第二行下面 */
+#page-news .news-prefs { display: flex; flex-direction: column; padding: 4px 16px 12px; }
+#page-news .news-prefs .pref-row { min-height: 44px; }
+#page-news .news-prefs .pref-row + .pref-row { border-top: 1px solid var(--line-soft); }
+#page-news .news-prefs .news-hint { margin: -4px 0 0; }

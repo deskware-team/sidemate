@@ -8,6 +8,7 @@ import {
   emptyText,
   groupByDay,
   listParams,
+  newsGroups,
   openFailedText,
   pageGroups,
   timeLabel,
@@ -117,4 +118,19 @@ test('打不开一条对话：对方说了原因就用它的，没说就说带 S
   assert.equal(openFailedText('没装成：出了点问题。'), '没装成：出了点问题。')
   assert.equal(openFailedText(''), '对话打开失败 · Si902 错误')
   assert.equal(openFailedText(null), '对话打开失败 · Si902 错误')
+})
+
+test('全部对话筛新闻订阅（11-28）：按主题分组，组按最近一期排，组名取最新那一期的名字；组里一期一行写哪天', () => {
+  const items = [
+    { id: 'a1', kind: 'news', topicId: 't-ai', topicName: 'AI 行业', issueDate: '2026-11-11', updatedAt: at(0, 7, 0), count: 6 },
+    { id: 'm1', kind: 'news', topicId: 't-med', topicName: '中医药政策', issueDate: '2026-11-10', updatedAt: at(1, 8, 0), count: null },
+    { id: 'a2', kind: 'news', topicId: 't-ai', topicName: 'AI 行业动态', issueDate: '2026-11-09', updatedAt: at(2, 7, 0), count: 3 },
+    { id: 'x', kind: 'task', updatedAt: at(0, 9, 0) },
+  ]
+  const groups = newsGroups(items, NOW)
+  assert.deepEqual(groups.map((g) => g.label), ['AI 行业', '中医药政策'])
+  assert.deepEqual(groups[0].rows.map((r) => [r.id, r.title, r.meta[0]]), [['a1', '今天 11-11', '6 条'], ['a2', '11-09', '3 条']])
+  assert.equal(groups[1].rows[0].title, '昨天 11-10')
+  assert.deepEqual(listParams({ kind: 'news', topic: 't-ai' }), { query: '', kind: 'news', topic: 't-ai' })
+  assert.deepEqual(listParams({ kind: 'task', topic: 't-ai' }), { query: '', kind: 'task' }, '不是筛新闻时不带主题')
 })

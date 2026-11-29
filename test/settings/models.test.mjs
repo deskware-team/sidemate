@@ -1,25 +1,47 @@
 // 「模型」页的行数据和三个动作：临时目录 + 假加密，照 test/models/keys.test.mjs 那一套。
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { addCustom, defaults, loadCatalog, saveCatalog, setDefault, updateEntry } from '../../app/models/catalog.mjs'
-import { createConsent } from '../../app/models/consent.mjs'
 import { modelFiles } from '../../app/models/files.mjs'
 import { createKeyring } from '../../app/models/keys.mjs'
 import {
   BROKEN_DEFAULT_TEXT,
-  addKiloEntry,
   chooseDefault,
-  guideAction,
   modelRows,
   removeCustom,
   removeKey,
-  removeKilo,
   rowsWarning,
+  saveDeepseekKey,
   setConcurrency,
 } from '../../app/settings/models.mjs'
+
+test('DeepSeek 钥匙框的「保存」：不先测，测没测通都存；最后一次测试没通回一句「没测通，先存下了」；空着才拦（11-29）', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sidemate-settings-dskey-'))
+  try {
+    const keyring = createKeyring({ root, crypto: xor() })
+    assert.deepEqual(saveDeepseekKey(keyring, '  '), { ok: false, message: '密钥未填写' })
+    assert.equal(keyring.has('deepseek'), false)
+    assert.deepEqual(saveDeepseekKey(keyring, ` ${KEY_DEEPSEEK} `), { ok: true, message: '' })
+    assert.equal(keyring.read('deepseek'), KEY_DEEPSEEK)
+    assert.deepEqual(saveDeepseekKey(keyring, KEY_CUSTOM, { tested: 'failed' }), { ok: true, message: '没测通，先存下了' })
+    assert.equal(keyring.read('deepseek'), KEY_CUSTOM, '没测通也换上了')
+    assert.deepEqual(saveDeepseekKey(keyring, KEY_DEEPSEEK, { tested: 'ok' }), { ok: true, message: '' })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+  // 页面上那一排：「测试」走只测不存的探针，「保存」带上最后一次测试的结果（钥匙改过就不算）
+  const page = readFileSync(new URL('../../app/settings/page.js', import.meta.url), 'utf8')
+  const form = page.slice(page.indexOf('function keyForm'), page.indexOf('function openCustom'))
+  assert.match(form, /button\(t\('common\.test'\)\)/)
+  assert.match(form, /button\(t\('common\.save'\)\)/)
+  assert.match(form, /window\.settings\.deepseekProbe\(key\)/)
+  assert.match(form, /last && last\.key === input\.value/)
+  assert.match(form, /window\.settings\.deepseekSave\(input\.value, \{ tested \}\)/)
+  assert.equal(form.includes('testSave'), false, '不再有「测试并保存」')
+})
 
 // 假钥匙不以 sk- 开头
 const KEY_DEEPSEEK = 'demo-key-deepseek-value'
@@ -51,9 +73,9 @@ const CUSTOM_TWO = {
 }
 const CUSTOM_ZHIPU = { preset: 'zhipu' }
 
-// 搭一个临时桌伴根：清单、同意、次数、钥匙都落在里面，view 跟页面用的同一种形状
+// 搭一个临时桌伴根：清单、钥匙都落在里面，view 跟页面用的同一种形状
 function stage(options = {}) {
-  const { deepseekKey = true, custom = null, customKey = false, agreed = false, defaultEntry = null } = options
+  const { deepseekKey = true, custom = null, customKey = false, defaultEntry = null } = options
   const root = mkdtempSync(join(tmpdir(), 'sidemate-settings-models-'))
   const files = modelFiles(root)
   const keyring = createKeyring({ root, crypto: xor() })
@@ -75,10 +97,8 @@ function stage(options = {}) {
   saveCatalog(files.catalog, written)
   if (deepseekKey) keyring.save('deepseek', KEY_DEEPSEEK)
   if (customId && customKey) keyring.save(customId, KEY_CUSTOM)
-  if (agreed) createConsent({ file: files.consent }).agree({ terms: true, crossBorder: true })
   const view = {
     hasKey: (id) => keyring.has(id),
-    consent: createConsent({ file: files.consent }).status(),
   }
   return {
     root,
@@ -95,7 +115,7 @@ function rowOf(rows, id) {
 }
 
 test('钥匙解不开：那一行写去设置·模型里重新填一次，圆点不能选', () => {
-  const s = stage({ deepseekKey: true, custom: CUSTOM_ZHIPU, customKey: true, agreed: true })
+  const s = stage({ deepseekKey: true, custom: CUSTOM_ZHIPU, customKey: true })
   try {
     const rows = modelRows({
       catalog: loadCatalog(s.files.catalog),
@@ -116,22 +136,11 @@ test('钥匙解不开：那一行写去设置·模型里重新填一次，圆点
   }
 })
 
-test('没同意、没钥匙时三类行的小字，圆点都不能选', () => {
-  const s = stage({ deepseekKey: false, custom: CUSTOM_TWO, customKey: false, agreed: false })
+test('没钥匙时两类行的小字，圆点都不能选', () => {
+  const s = stage({ deepseekKey: false, custom: CUSTOM_TWO, customKey: false })
   try {
     const rows = modelRows({ catalog: loadCatalog(s.files.catalog), ...s.view })
-    const kilo = rowOf(rows, 'kilo')
-    assert.equal(kilo.note, '')
-    assert.equal(kilo.canBeDefault, false)
-    assert.equal(kilo.whyNot, '必须阅读并同意使用须知')
-    assert.deepEqual(kilo.buttons, [
-      { id: 'guide', label: '使用须知' },
-      { id: 'remove', label: '删除' },
-    ])
-    assert.deepEqual(kilo.tags, [])
-    // 并发上限：Kilo 默认 1，能改
-    assert.equal(kilo.concurrency, 1)
-    assert.equal(kilo.canSetConcurrency, true)
+    assert.deepEqual(rows.map((row) => row.kind), ['deepseek', 'custom'])
     const deepseek = rowOf(rows, 'deepseek')
     assert.equal(deepseek.note, '未填写密钥')
     assert.equal(deepseek.canBeDefault, false)
@@ -152,15 +161,10 @@ test('没同意、没钥匙时三类行的小字，圆点都不能选', () => {
   }
 })
 
-test('同意过、有钥匙时小字换成状态，圆点能选，按钮齐全', () => {
-  const s = stage({ deepseekKey: true, custom: CUSTOM_ZHIPU, customKey: true, agreed: true })
+test('有钥匙时小字换成状态，圆点能选，按钮齐全', () => {
+  const s = stage({ deepseekKey: true, custom: CUSTOM_ZHIPU, customKey: true })
   try {
     const rows = modelRows({ catalog: loadCatalog(s.files.catalog), ...s.view })
-    const kilo = rowOf(rows, 'kilo')
-    // Kilo 那行不写额度小字
-    assert.equal(kilo.note, '')
-    assert.equal(kilo.canBeDefault, true)
-    assert.equal(kilo.whyNot, null)
     const deepseek = rowOf(rows, 'deepseek')
     assert.equal(deepseek.note, 'sk-xx***xxxx')
     assert.equal(deepseek.canBeDefault, true)
@@ -181,13 +185,13 @@ test('同意过、有钥匙时小字换成状态，圆点能选，按钮齐全',
   }
 })
 
-test('没同意不能把 Kilo 选成默认，写盘不动', () => {
-  const s = stage({ agreed: false })
+test('没钥匙不能把 DeepSeek 选成默认，写盘不动', () => {
+  const s = stage({ deepseekKey: false, custom: CUSTOM_TWO, customKey: true, defaultEntry: 'custom' })
   try {
-    const back = chooseDefault(s.files, 'kilo', s.view)
+    const back = chooseDefault(s.files, 'deepseek', s.view)
     assert.equal(back.ok, false)
-    assert.equal(back.message, '必须阅读并同意使用须知')
-    assert.equal(loadCatalog(s.files.catalog).default.entry, 'deepseek')
+    assert.equal(back.message, '需填入密钥')
+    assert.equal(loadCatalog(s.files.catalog).default.entry, 'custom')
   } finally {
     s.done()
   }
@@ -206,7 +210,7 @@ test('没钥匙不能把自定义条目选成默认', () => {
 })
 
 test('chooseDefault 写盘：模型取该条目第一个，档位留空', () => {
-  const s = stage({ agreed: true, custom: CUSTOM_TWO, customKey: true })
+  const s = stage({ custom: CUSTOM_TWO, customKey: true })
   try {
     const back = chooseDefault(s.files, s.customId, s.view)
     assert.equal(back.ok, true)
@@ -218,10 +222,10 @@ test('chooseDefault 写盘：模型取该条目第一个，档位留空', () => 
     assert.equal(rowOf(back.rows, s.customId).isDefault, true)
     assert.equal(rowOf(back.rows, 'deepseek').isDefault, false)
     assert.equal(back.warning, null)
-    chooseDefault(s.files, 'kilo', s.view)
+    chooseDefault(s.files, 'deepseek', s.view)
     assert.deepEqual(loadCatalog(s.files.catalog).default, {
-      entry: 'kilo',
-      model: 'kilo-auto/free',
+      entry: 'deepseek',
+      model: 'deepseek-flash',
       effort: null,
     })
   } finally {
@@ -302,47 +306,8 @@ test('removeKey 删的不是默认条目时顶上不提醒', () => {
   }
 })
 
-test('guideAction：没同意过先弹同意弹窗', () => {
-  const s = stage({ agreed: false })
-  try {
-    const rows = modelRows({ catalog: loadCatalog(s.files.catalog), ...s.view })
-    assert.equal(guideAction(rowOf(rows, 'free')), 'consent')
-  } finally {
-    s.done()
-  }
-})
-
-test('guideAction：同意过的是当前这一版，直接看条款全文', () => {
-  const s = stage({ agreed: true })
-  try {
-    const rows = modelRows({ catalog: loadCatalog(s.files.catalog), ...s.view })
-    assert.equal(guideAction(rowOf(rows, 'kilo')), 'doc')
-  } finally {
-    s.done()
-  }
-})
-
-test('guideAction：同意的是以前那一版条款，还是先弹同意弹窗', () => {
-  const s = stage({ agreed: false })
-  try {
-    // 写一份以前的版本的同意记录，当前这一版还没同意
-    createConsent({ file: s.files.consent, version: '0.9' }).agree({
-      terms: true,
-      crossBorder: true,
-    })
-    const status = createConsent({ file: s.files.consent }).status()
-    assert.equal(status.agreed, false)
-    assert.equal(status.stale, true)
-    const view = { ...s.view, consent: status }
-    const rows = modelRows({ catalog: loadCatalog(s.files.catalog), ...view })
-    assert.equal(guideAction(rowOf(rows, 'free')), 'consent')
-  } finally {
-    s.done()
-  }
-})
-
 test('rows 里没有钥匙原文', () => {
-  const s = stage({ deepseekKey: true, custom: CUSTOM_ZHIPU, customKey: true, agreed: true })
+  const s = stage({ deepseekKey: true, custom: CUSTOM_ZHIPU, customKey: true })
   try {
     for (const back of [
       modelRows({ catalog: loadCatalog(s.files.catalog), ...s.view }),
@@ -353,31 +318,6 @@ test('rows 里没有钥匙原文', () => {
       assert.equal(text.includes(KEY_DEEPSEEK), false)
       assert.equal(text.includes(KEY_CUSTOM), false)
     }
-  } finally {
-    s.done()
-  }
-})
-
-test('删 Kilo：条目删掉，两个同意一起撤回', () => {
-  const s = stage({ agreed: true })
-  try {
-    const back = removeKilo(s.files, s.view)
-    assert.equal(back.ok, true)
-    assert.equal(loadCatalog(s.files.catalog).entries.some((row) => row.id === 'kilo'), false)
-    const consent = createConsent({ file: s.files.consent }).status()
-    assert.equal(consent.agreed, false)
-    // 加回来以后要重新同意
-    const added = addKiloEntry(s.files, s.view)
-    assert.equal(added.ok, true)
-    const entry = loadCatalog(s.files.catalog).entries.find((row) => row.id === 'kilo')
-    assert.equal(entry.baseUrl, 'https://ai-gateway.kilo.ai/api/v1')
-    assert.equal(createConsent({ file: s.files.consent }).status().agreed, false)
-    const rows = modelRows({
-      catalog: loadCatalog(s.files.catalog),
-      hasKey: s.view.hasKey,
-      consent: createConsent({ file: s.files.consent }).status(),
-    })
-    assert.equal(rowOf(rows, 'kilo').canBeDefault, false)
   } finally {
     s.done()
   }
@@ -406,7 +346,7 @@ test('自定义那一行：底下几个模型各有一个名字，另有「加�
       { id: 'glm-4.6', name: 'GLM-4.6', contextWindow: 200000, maxTokens: 8192 },
     ],
   })
-  const rows = modelRows({ catalog: withTwo.catalog, hasKey: () => true, consent: { agreed: true } })
+  const rows = modelRows({ catalog: withTwo.catalog, hasKey: () => true })
   const row = rows.find((one) => one.id === 'c-zhipu')
   assert.deepEqual(row.models.map((one) => one.id), ['glm-4.7-flash', 'glm-4.6'])
   assert.deepEqual(row.models.map((one) => one.name), ['GLM-4.7-Flash', 'GLM-4.6'])
@@ -415,14 +355,32 @@ test('自定义那一行：底下几个模型各有一个名字，另有「加�
 })
 
 test('并发上限：每个条目都能改，DeepSeek 默认不限', () => {
-  const rows = modelRows({ catalog: defaults(), hasKey: () => true, consent: { agreed: true } })
+  const rows = modelRows({ catalog: defaults(), hasKey: () => true })
   const deepseek = rowOf(rows, 'deepseek')
   assert.equal(deepseek.concurrency, 0)
   assert.equal(deepseek.canSetConcurrency, true)
-  const kilo = rowOf(rows, 'kilo')
-  assert.equal(kilo.concurrency, 1)
   // 智谱那把密钥默认 1
   const catalog = addCustom(defaults(), { preset: 'zhipu' }).catalog
-  const zhipu = rowOf(modelRows({ catalog, hasKey: () => true, consent: { agreed: true } }), 'c-zhipu')
+  const zhipu = rowOf(modelRows({ catalog, hasKey: () => true }), 'c-zhipu')
   assert.equal(zhipu.concurrency, 1)
+  assert.equal(zhipu.canSetConcurrency, true)
+})
+
+test('：三块固定次序；通行证登录了才有那一行，不是自定义、不能删、不能改请求数，只有「去用户页」', async () => {
+  const { normalizeEntry } = await import('../../app/models/catalog.mjs')
+  const { sidepassEntry } = await import('../../app/models/sidepass.mjs')
+  const base = defaults()
+  const custom = addCustom(base, { name: '我的 Qwen', protocol: 'openai', baseUrl: 'https://x.example/v1', models: [{ id: 'qwen-max' }] })
+  const catalog = { ...custom.catalog, entries: [normalizeEntry(sidepassEntry('桌伴通行证')), ...custom.catalog.entries] }
+  const out = modelRows({ catalog, hasKey: () => false })
+  assert.equal(out.some((r) => r.kind === 'sidepass'), false, '没登录：没有通行证那一行')
+  const rows = modelRows({ catalog, hasKey: () => true, passQuota: { usedPercent: 37, until: 1798302992 } })
+  assert.deepEqual(rows.map((r) => r.kind), ['deepseek', 'sidepass', 'custom'])
+  const pass = rows[1]
+  assert.deepEqual(pass.buttons.map((b) => b.id), ['go-user'])
+  assert.equal(pass.canSetConcurrency, false)
+  assert.equal(pass.concurrency, 10)
+  assert.equal(pass.tags.includes('自定义'), false)
+  assert.deepEqual(pass.models, [])
+  assert.match(pass.note, /本周已用 37%/)
 })

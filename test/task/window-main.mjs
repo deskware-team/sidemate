@@ -710,7 +710,7 @@ async function main() {
     await settle()
     return acts.slice(before).map((one) => one.action)
   }
-  const openBtn = `document.querySelector(${JSON.stringify(`.card[data-path="${CARD}"] .btns button`)})`
+  const openBtn = `document.querySelector(${JSON.stringify(`.card[data-path="${CARD}"] .btns button:last-child`)})` // 卡上第二个钮「另存为」（第一个是预览）
   checks.openClicks = await pushClick('连推-做完了', scene5(), openBtn)
   checks.stopClicks = await pushClick('连推-干活中', working, 'document.querySelector("#stop")')
 

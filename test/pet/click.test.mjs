@@ -63,6 +63,33 @@ test('拖文件到小岛：照旧打开任务窗，文件带进去', () => {
   assert.deepEqual(calls, [['open', { paths: ['C:/材料/周报.docx'] }], ['clearAsk']])
 })
 
+test('浏览器、微信里拖来的图没有路径：带着字节打开任务窗', () => {
+  const calls = []
+  const image = { bytes: new Uint8Array([1, 2]), mime: 'image/png' }
+  const ok = petDrop({
+    openTask: (detail) => calls.push(['open', detail]),
+    clearAsk: () => calls.push(['clearAsk']),
+    paths: [],
+    images: [image],
+  })
+  assert.equal(ok, true)
+  assert.deepEqual(calls, [['open', { paths: [], images: [image] }], ['clearAsk']])
+})
+
+test('splitDropped：有路径的交路径，没路径的图读成字节，没路径又不是图的跳过', async () => {
+  const { splitDropped } = await import('../../app/task/dropped.mjs')
+  const file = (name, type, path) => ({ name, type, path, arrayBuffer: async () => new Uint8Array([7, 8]).buffer })
+  const got = await splitDropped([
+    file('周报.docx', '', 'C:/材料/周报.docx'),
+    file('截图.png', 'image/png', ''),
+    file('附件.eml', 'message/rfc822', ''),
+  ], (one) => one.path)
+  assert.deepEqual(got.paths, ['C:/材料/周报.docx'])
+  assert.equal(got.images.length, 1)
+  assert.equal(got.images[0].mime, 'image/png')
+  assert.deepEqual([...got.images[0].bytes], [7, 8])
+})
+
 test('没拖到文件：不打开任务窗', () => {
   const calls = []
   const ok = petDrop({

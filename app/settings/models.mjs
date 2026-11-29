@@ -1,24 +1,21 @@
 // 「模型」页的纯函数：每行显示什么，加上选默认、删钥匙、删条目三个动作。
 // 不碰 electron，node --test 直接测。钥匙原文只留在 keyring，rows 和返回值里都不带。
 
-import { addKilo, defaults, loadCatalog, removeEntry, removeModel as removeModelFromCatalog, saveCatalog, setDefault, updateEntry } from '../models/catalog.mjs'
-import { createConsent } from '../models/consent.mjs'
-import { KILO_ENTRY_ID } from '../models/kilo.mjs'
+import { defaults, loadCatalog, removeEntry, removeModel as removeModelFromCatalog, saveCatalog, setDefault, updateEntry } from '../models/catalog.mjs'
+import { SIDEPASS_CONCURRENCY, isSidepass, passNote } from '../models/sidepass.mjs'
 import { t } from '../copy/copy.mjs'
 
-// 默认那条选不了（没同意、没钥匙）时，页面顶上提醒这一句
+// 默认那条选不了（没钥匙）时，页面顶上提醒这一句
 export const BROKEN_DEFAULT_TEXT = t('modelPage.warn')
 
 // 圆点不能选时鼠标停上去的说明
-const WHY_NOT_CONSENT = t('modelPage.needConsent')
 const WHY_NOT_KEY = t('modelPage.needKey')
 
 // 存着的钥匙读不出来时，那一行上写的话
 const KEY_BROKEN_TEXT = t('modelPage.keyBroken')
 
 // 条目的小字：DeepSeek 看钥匙，自定义看格式和模型数（几段之间用「，」，设置里的行不用「· 」隔开）
-function noteOf(entry, kind, { withKey, agreed, consentVersion, broken, maskedKey }) {
-  if (kind === 'kilo') return ''
+function noteOf(entry, kind, { withKey, broken, maskedKey }) {
   if (broken) return KEY_BROKEN_TEXT
   if (kind === 'deepseek') return withKey ? (maskedKey || t('modelPage.maskedKey')) : t('modelPage.noKey')
   const label = entry.protocol === 'anthropic' ? t('modelPage.formatAnthropic') : t('modelPage.formatOpenai')
@@ -28,27 +25,38 @@ function noteOf(entry, kind, { withKey, agreed, consentVersion, broken, maskedKe
   return parts.join('，')
 }
 
+// 三块固定的次序（11-27，跟首次运行一样）：DeepSeek、桌伴通行证，再是自己配置的
+const ORDER = { deepseek: 0, sidepass: 1, custom: 2 }
+
 // 每行的数据：id、kind、name、note、tags（名字旁的小标）、withKey、isDefault、canBeDefault、whyNot、buttons。
-// hasKey 是函数，consent 是同意状态。
-export function modelRows({ catalog, hasKey, consent, brokenKey, maskedKey } = {}) {
+// hasKey 是函数，passQuota 是通行证上一次问到的本周已用（可以没有）。
+export function modelRows({ catalog, hasKey, brokenKey, maskedKey, passQuota = null } = {}) {
   const base = catalog && Array.isArray(catalog.entries) ? catalog : defaults()
   const has = typeof hasKey === 'function' ? hasKey : () => false
   const isBroken = typeof brokenKey === 'function' ? brokenKey : () => false
-  const agreed = consent?.agreed === true
-  const consentVersion = consent?.version ?? null
   const rows = []
   for (const entry of base.entries) {
     if (!entry) continue
-    const kind = entry.id === KILO_ENTRY_ID ? 'kilo' : entry.kind === 'deepseek' ? 'deepseek' : 'custom'
-    const withKey = kind === 'kilo' ? true : has(entry.id) === true
-    const broken = kind !== 'kilo' && isBroken(entry.id) === true
-    const canBeDefault = kind === 'kilo' ? agreed : withKey && !broken
+    const kind = entry.kind === 'deepseek' ? 'deepseek' : isSidepass(entry) ? 'sidepass' : 'custom'
+    const withKey = has(entry.id) === true
+    // 桌伴通行证：登录了才有这一行；登录、退出都在「用户」页，这一行只有「去用户页」
+    if (kind === 'sidepass') {
+      if (!withKey) continue
+      const isDefault = base.default?.entry === entry.id
+      rows.push({
+        id: entry.id, kind, name: entry.name || entry.id,
+        note: passNote(passQuota),
+        tags: isDefault ? [t('modelPage.tagDefault')] : [],
+        withKey: true, broken: false, isDefault, canBeDefault: true, whyNot: null,
+        concurrency: SIDEPASS_CONCURRENCY, canSetConcurrency: false, models: [],
+        buttons: [{ id: 'go-user', label: t('modelPage.goUser') }],
+      })
+      continue
+    }
+    const broken = isBroken(entry.id) === true
+    const canBeDefault = withKey && !broken
     const isDefault = base.default?.entry === entry.id
     const buttons = []
-    if (kind === 'kilo') {
-      buttons.push({ id: 'guide', label: t('modelPage.kiloGuide') })
-      buttons.push({ id: 'remove', label: t('modelPage.remove') })
-    }
     if (kind === 'deepseek' && withKey) {
       buttons.push({ id: 'change-key', label: t('modelPage.changeKey') })
       buttons.push({ id: 'remove-key', label: t('modelPage.removeKey') })
@@ -63,16 +71,15 @@ export function modelRows({ catalog, hasKey, consent, brokenKey, maskedKey } = {
     rows.push({
       id: entry.id,
       kind,
-      agreed,
       name: entry.name || entry.id,
-      note: noteOf(entry, kind, { withKey, agreed, consentVersion, broken, maskedKey: typeof maskedKey === 'function' ? maskedKey(entry.id) : maskedKey }),
+      note: noteOf(entry, kind, { withKey, broken, maskedKey: typeof maskedKey === 'function' ? maskedKey(entry.id) : maskedKey }),
       tags,
       withKey,
       broken,
       isDefault,
       canBeDefault,
-      whyNot: canBeDefault ? null : broken ? KEY_BROKEN_TEXT : kind === 'kilo' ? WHY_NOT_CONSENT : WHY_NOT_KEY,
-      // 这一条线路同一时间最多几个请求：0 表示不限。每个条目都能改。
+      whyNot: canBeDefault ? null : broken ? KEY_BROKEN_TEXT : WHY_NOT_KEY,
+      // 这一条线路同一时间最多几个请求：0 表示不限，都能改。
       concurrency: Number.isInteger(entry.concurrency) && entry.concurrency > 0 ? entry.concurrency : 0,
       canSetConcurrency: true,
       // 这一把钥匙底下的模型：界面上一个一个列出来，各自带一个「改」
@@ -82,13 +89,8 @@ export function modelRows({ catalog, hasKey, consent, brokenKey, maskedKey } = {
       buttons,
     })
   }
-  return rows
-}
-
-// 「看说明」点了该干什么：没同意过（或同意的是以前那一版条款）先弹同意弹窗，
-// 同意过就直接看「关于」页里的条款全文。row 是模型页那一行的数据。
-export function guideAction(row) {
-  return row?.agreed === true ? 'doc' : 'consent'
+  // 次序：三块固定，同一类里照清单原来的先后
+  return rows.map((row, i) => ({ row, i })).sort((a, b) => (ORDER[a.row.kind] - ORDER[b.row.kind]) || (a.i - b.i)).map((x) => x.row)
 }
 
 // 默认那一行选不了时提醒一句，能选就返回 null
@@ -97,14 +99,14 @@ export function rowsWarning(rows) {
   return row && !row.canBeDefault ? BROKEN_DEFAULT_TEXT : null
 }
 
-// 动作返回的 rows 要跟页面刚画的一样：hasKey、同意状态缺哪样就现读哪样。
+// 动作返回的 rows 要跟页面刚画的一样：hasKey 缺了就现读。
 // removeKey / removeCustom 自带 keyring；chooseDefault 不碰钥匙，hasKey 由 view 传进来。
 function viewOf(files, keyring, view) {
   const given = view && typeof view === 'object' ? view : {}
   return {
     hasKey:
       typeof given.hasKey === 'function' ? given.hasKey : (id) => keyring?.has(id) === true,
-    consent: given.consent ?? createConsent({ file: files.consent }).status(),
+    passQuota: given.passQuota ?? null,
   }
 }
 
@@ -113,7 +115,7 @@ function answer(ok, message, catalog, view) {
   return { ok, message, rows, warning: rowsWarning(rows) }
 }
 
-// 选默认：圆点只挑条目，模型用该条目第一个，档位留空。选不了的（没同意、没钥匙）不写盘。
+// 选默认：圆点只挑条目，模型用该条目第一个，档位留空。选不了的（没钥匙）不写盘。
 export function chooseDefault(files, id, view = {}) {
   const fresh = viewOf(files, null, view)
   const catalog = loadCatalog(files.catalog)
@@ -128,6 +130,17 @@ export function chooseDefault(files, id, view = {}) {
   }
   saveCatalog(files.catalog, picked.catalog)
   return answer(true, '', picked.catalog, fresh)
+}
+
+// DeepSeek 钥匙框的「保存」：不再先测，测没测通都存（空着才拦）；tested 是页面上最后一次「测试」的结果，
+// 'failed' 就在模型页上面写一句「没测通，先存下了」。要不要重起 dsh 由设置窗那边先问过。
+// 回 { ok, message }，模型页那一包由设置窗那边照常拼。
+export function saveDeepseekKey(keyring, key, { tested = '' } = {}) {
+  const text = String(key ?? '').trim()
+  if (!text) return { ok: false, message: t('probe.empty') }
+  const saved = keyring.save('deepseek', text)
+  if (!saved || saved.ok !== true) return { ok: false, message: saved?.message || t('common.saveFailed') }
+  return { ok: true, message: tested === 'failed' ? t('common.savedUnverified') : '' }
 }
 
 // 删一把钥匙：条目留在清单里，那一行变回「还没填钥匙」；删的是默认条目时顶上提醒。
@@ -147,27 +160,6 @@ export function removeCustom(files, keyring, id, view = {}) {
   keyring.remove(id)
   saveCatalog(files.catalog, removed.catalog)
   return answer(true, '', removed.catalog, fresh)
-}
-
-// 删 Kilo：条目删掉，同时把用户对使用须知的两个同意撤回来（再加回来要重新同意）。
-export function removeKilo(files, view = {}) {
-  const fresh = viewOf(files, null, view)
-  const catalog = loadCatalog(files.catalog)
-  const removed = removeEntry(catalog, KILO_ENTRY_ID)
-  if (!removed.ok) return answer(false, removed.errors[0], catalog, fresh)
-  saveCatalog(files.catalog, removed.catalog)
-  createConsent({ file: files.consent }).withdraw()
-  return answer(true, '', removed.catalog, { ...fresh, consent: createConsent({ file: files.consent }).status() })
-}
-
-// 加回 Kilo：地址和模型照代码常量写。
-export function addKiloEntry(files, view = {}) {
-  const fresh = viewOf(files, null, view)
-  const catalog = loadCatalog(files.catalog)
-  const added = addKilo(catalog)
-  if (!added.ok) return answer(false, added.errors[0], catalog, fresh)
-  saveCatalog(files.catalog, added.catalog)
-  return answer(true, '', added.catalog, fresh)
 }
 
 // 删一个模型（条目留着，钥匙也留着）：这个模型没了。

@@ -18,10 +18,12 @@ export function petClick({ toggle, clearAsk, press, news = false, openNews = nul
   return what
 }
 
-export function petDrop({ openTask, clearAsk, paths }) {
+// 拖到小岛上松手：有路径的文件交路径；浏览器、微信里拖出来的图没路径，带着字节交过去存成「贴的图-N」
+export function petDrop({ openTask, clearAsk, paths, images }) {
   const list = Array.isArray(paths) ? paths : []
-  if (!list.length) return false
-  openTask({ paths: list })
+  const pics = Array.isArray(images) ? images : []
+  if (!list.length && !pics.length) return false
+  openTask(pics.length ? { paths: list, images: pics } : { paths: list })
   clearAsk?.()
   return true
 }

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import test, { after } from 'node:test'
-import { probeMcp } from '../../app/abilities/mcp.mjs'
+import { probeMcp } from '../../app/abilities/mcp-probe.mjs'
 
 const KEY = 'kt-mcp-http-sample'
 const servers = []

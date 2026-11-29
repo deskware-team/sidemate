@@ -49,7 +49,6 @@ function routesFor(url, timeoutMs) {
         },
       ],
     },
-    { consented: true },
   )
   let out = yaml.replace('        api: "anthropic-messages"', `        api: "anthropic-messages"\n${FAST}`)
   if (timeoutMs) out = out.replace('        api: "anthropic-messages"', `        api: "anthropic-messages"\n        streamIdleTimeoutMs: ${timeoutMs}`)
@@ -178,7 +177,6 @@ describe('五种故障', { concurrency: 1 }, () => {
               },
             ],
           },
-          { consented: true },
         )
         const end = await runTask(taskOptions({
           taskId: `zhipu-${code}`,

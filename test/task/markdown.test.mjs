@@ -214,3 +214,13 @@ test('开链接：主进程那边只认 http(s)，带空白和控制字符的一
   assert.equal(httpUrl(''), null)
   assert.equal(httpUrl(null), null)
 })
+
+test('chart：折线图、柱状图能有负数（气温、涨跌）；饼图有负数还是退回代码块', () => {
+  // 11-27 在会话里看到原样露出来的那段：最低气温有 -1，以前整张图被退回成代码块
+  const json = '{"type":"line","title":"北京未来一周最高/最低气温","unit":"℃","categories":["11/28","11/29","11/30","12/1","12/2","12/3"],"series":[{"name":"最高气温","data":[11,11,14,11,9,6]},{"name":"最低气温","data":[-1,0,0,-1,0,-1]}],"source":"中国天气网 北京7天预报（2026-11-27 18:00 更新）"}'
+  const [line] = markdownBlocks('```chart\n' + json + '\n```')
+  assert.equal(line.type, 'chart')
+  assert.deepEqual(line.spec.series[1].data, [-1, 0, 0, -1, 0, -1])
+  assert.equal(markdownBlocks('```chart\n{"type":"bar","categories":["甲","乙"],"series":[{"data":[3,-2]}]}\n```')[0].type, 'chart')
+  assert.equal(markdownBlocks('```chart\n{"type":"pie","categories":["甲","乙"],"series":[{"data":[3,-2]}]}\n```')[0].type, 'code')
+})

@@ -1,5 +1,5 @@
 // 小岛右键菜单的模板（不碰 Electron，好单测）。
-// 新闻订阅 › · 新任务 · 最近 › · 设置 · 置顶 ·（分隔）· 退出
+// 新闻订阅 › · 新任务 · 设置 · 置顶 ·（分隔）· 退出（11-28：「最近」去掉了，找以前的对话走任务窗的历史）
 // 「新闻订阅」排最前，模板由壳现算传进来。
 //
 // 「置顶」是勾选项：勾上小岛一直压在别的窗口上面，不勾就跟普通窗口一样会被盖住。
@@ -17,7 +17,6 @@ export function trayMenuTemplate(options = {}) {
 
 export function petMenuTemplate(options = {}) {
   const {
-    recent = null,
     news = null,
     onTop = true,
     onToggleOnTop = () => {},
@@ -28,7 +27,6 @@ export function petMenuTemplate(options = {}) {
   const items = []
   if (news) items.push(news)
   items.push({ label: t('menu.newTask'), click: onNewTask })
-  if (recent) items.push(recent)
   items.push(
     { label: t('menu.settings'), click: onSettings },
     { type: 'checkbox', label: t('menu.onTop'), checked: !!onTop, click: (item) => onToggleOnTop(item && typeof item.checked === 'boolean' ? item.checked : !onTop) },

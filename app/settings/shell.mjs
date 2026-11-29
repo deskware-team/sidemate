@@ -1,21 +1,27 @@
 // 设置窗：720×560、左边目录、右边内容区。左边目录是「模型」「能力」「新闻」「用量」「显示」「关于」。
 // 窗口写法跟 app/byok/shell.mjs 一致：preload、contextIsolation、sandbox，只开一个，已开就 show + focus。
-import { app, BrowserWindow, ipcMain, Menu, dialog, safeStorage, screen, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ipcMain, Menu, dialog, safeStorage, screen, shell } from 'electron'
 import { t } from '../copy/copy.mjs'
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { bindUsageStore, usageView } from '../usage/index.mjs'
+import { bindUsageStore, createUsageStore, usageView } from '../usage/index.mjs'
 import { loadCatalog, removeEntry, removeModel as removeModelFrom, saveCatalog, stripSecrets } from '../models/catalog.mjs'
-import { addKilo } from '../models/catalog.mjs'
 import { setDefault } from '../models/catalog.mjs'
-import { createConsent } from '../models/consent.mjs'
 import { createKeyring, keyBroken, maskKey } from '../models/keys.mjs'
 import { GUIDES, isGuideUrl } from '../models/guides.mjs'
-import { KILO_ENTRY_ID } from '../models/kilo.mjs'
 import { probeDeepseek, probeEndpoint } from '../models/probe.mjs'
 import { createVault } from '../byok/vault.mjs'
 import { busy as tasksBusy, daemonState, interrupt as interruptTasks, planChange, refreshConfig, restart as restartDaemon, waitHotReload } from '../models/restart-service.mjs'
+import { SIDEPASS_ENTRY_ID, isSidepass, normalizeCode, searchRoute } from '../models/sidepass.mjs'
+import { checkCode, logoutSidepass, saveSidepass, withSidepass, withoutSidepass } from '../models/sidepass-login.mjs'
+import { deviceIdentity, fetchConfig, fetchQuota, forgetQuota, lastQuota, passHeaders, wechatPoll, wechatStart } from '../models/sidepass-account.mjs'
+import { createDailySync } from '../main/daily-sync.mjs'
+
+// 桌伴通行证须知的版本（跟首次运行那边 app/byok/shell.mjs 一致；改了须知要一起加版本，用户得重新同意）
+const SIDEPASS_TERMS_VERSION = '1.0'
+// 输码没成的几种说法（跟首次运行那边同一套字）
+const CODE_ERRORS = { bad: 'firstRun.codeError_bad', expired: 'firstRun.codeError_expired', limit: 'firstRun.codeError_limit', removed: 'firstRun.codeError_removed', bound: 'firstRun.codeError_bound', net: 'firstRun.codeError_net', other: 'firstRun.codeError_other' }
 import { refreshKeyQueue } from '../task/queue.mjs'
 import { loginItemOpen, readLoginItem, setLoginItem } from '../main/login-item.mjs'
 import { appPaths, appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
@@ -24,9 +30,9 @@ import { openKeyring } from '../models/system-crypto.mjs'
 import { generate as generateNews, nameTopic, openIssue } from '../news/bridge.mjs'
 import { onStatusChange as onNewsStatus } from '../news/status.mjs'
 import { iconPath } from '../assets/icon.mjs'
-import { DOCS, SITE_URL, SOURCE_URL, consentLine, docPath, isSourceUrl } from './about.mjs'
-import { addKiloEntry, chooseDefault, guideAction, modelRows, removeCustom, removeKey, removeKilo, removeModel, rowsWarning, setConcurrency } from './models.mjs'
-import { dialogPayload, probeInput, testAndSave } from './custom.mjs'
+import { DOCS, MAIL, SITE_URL, SOURCE_URL, docPath, isSourceUrl } from './about.mjs'
+import { chooseDefault, modelRows, removeCustom, removeKey, removeModel, rowsWarning, saveDeepseekKey, setConcurrency } from './models.mjs'
+import { dialogPayload, probeInput, saveForm } from './custom.mjs'
 import {
   loadNewsPrefs,
   needsName,
@@ -41,6 +47,7 @@ import {
 import {
   abilitiesPaths,
   abilitiesView as buildAbilitiesView,
+  abilityCounts,
   allowedRepoUrl,
   importUserSkill,
   mcpDialogPayload,
@@ -52,10 +59,12 @@ import {
   setMcpEnabled,
   setSkillEnabled,
 } from './abilities.mjs'
-import { loadMcp, parsePasted } from '../abilities/mcp.mjs'
-import { openFreeConsent } from '../consent/shell.mjs'
+import { loadMcp } from '../abilities/mcp.mjs'
+import { parsePasted } from '../abilities/mcp-paste.mjs'
 import { applyZoomWindow, currentDisplay, onDisplay, setIslandScale, setFontScale } from '../main/display.mjs'
 import { zoomWindowSize } from '../main/zoom.mjs'
+import { stack } from '../main/stack.mjs'
+import { taskbarIcon } from '../main/app-id.mjs'
 
 const dir = dirname(fileURLToPath(import.meta.url))
 let win = null
@@ -67,6 +76,24 @@ const BASE_SIZE = { width: 720, height: 592 }
 
 // 新闻那一页要重画：开始生成、排队、跑完、名字起好了都推一声，页面收到就重新要一遍这一页。
 // payload 里带着跑完那次的结果（{ id, ok, message }），页面用它写卡片下面那句交代或红字。
+// 每天同步一次（检查更新 + 统计，app/main/daily-sync.mjs）：主进程起的定时和「关于」页用同一个
+let syncer = null
+// 问额度两次至少隔多久（传输策略，每天同步时服务器带回来的；默认 1 分钟）
+const quotaGap = () => { try { return dailySync().policy().quotaMinutes * 60_000 } catch { return 60_000 } }
+export function dailySync() {
+  if (!syncer) {
+    const vault = () => createVault({ root: appRoot() })
+    syncer = createDailySync({
+      file: dataPaths().sync, version: app.getVersion(),
+      checkUpdates: () => vault().checkUpdates(), shareStats: () => vault().shareStats(),
+      records: () => createUsageStore({ file: dataPaths().usage }).read(), device: () => deviceIdentity(dataPaths().device),
+      // 分享统计数据里带上装了几个技能、配了几个外部工具服务（只有个数）
+      abilities: () => abilityCounts(buildAbilitiesView(abilitiesPaths())),
+    })
+  }
+  return syncer
+}
+
 export function newsNotify(payload = {}) {
   if (win && !win.isDestroyed()) win.webContents.send('settings:news-changed', payload)
 }
@@ -130,32 +157,42 @@ function windowOptions() {
   }
 }
 
+// 上次看到哪一页（11-28：右键「设置」打开上次关窗时那一页，不是永远「模型」）。
+// 跟任务窗高度一样放 Electron 的 profile 目录；读不出来就从「用量」开始（11-29 拆成用量和通行证两页，user 是通行证页）
+const PAGE_IDS = ['usage', 'models', 'caps', 'news', 'display', 'about', 'user']
+const pageFile = () => join(app.getPath('userData'), 'settings-page.json')
+function lastPage() {
+  try {
+    const page = JSON.parse(readFileSync(pageFile(), 'utf8'))?.page
+    return PAGE_IDS.includes(page) ? page : 'usage'
+  } catch {
+    return 'usage'
+  }
+}
+function rememberPage(page) {
+  if (!PAGE_IDS.includes(page)) return
+  try { writeFileSync(pageFile(), `${JSON.stringify({ page })}\n`) } catch { /* 记不下就下次从「用量」开始 */ }
+}
+
 function open(page) {
   if (win && !win.isDestroyed()) {
+    // 开着的窗：点名要哪一页（通知点进「关于」、新闻菜单进「新闻」）就切过去；没点名就停在原处
+    if (page) win.webContents.send('settings:go', page)
     win.show()
     win.focus()
     return
   }
+  page = page || lastPage()
   win = new BrowserWindow(windowOptions())
+  // 设置窗在任务窗（聊天窗）上一层（app/main/stack.mjs）
+  stack.addFront(win)
+  taskbarIcon(win)
   // 字号跟着设置走；Ctrl 滚轮那路缩放关掉，只认四档
   applyZoomWindow(win, { ...BASE_SIZE, scale: currentDisplay().fontScale })
   // 尺寸定下来以后摆到屏幕正中
   win.center()
   win.once('ready-to-show', () => win.show())
   win.loadFile(join(dir, 'page.html'), { query: { page } })
-}
-
-// 同意记录和模型清单都在用户桌伴根目录下，路径从 files.mjs 拿
-function consentStore() {
-  return createConsent({ file: modelFiles().consent })
-}
-
-function defaultIsFree() {
-  return loadCatalog(modelFiles().catalog).default?.entry === KILO_ENTRY_ID
-}
-
-function consentText() {
-  return consentLine(consentStore().status(), { defaultIsFree: defaultIsFree() })
 }
 
 function readDoc(name) {
@@ -211,6 +248,8 @@ async function afterSave(plan) {
 function bind() {
   if (bound) return
   bound = true
+  // 切到哪一页记下来，下次没点名就开这一页
+  ipcMain.on('settings:page-seen', (_event, page) => rememberPage(String(page ?? '')))
   // 字号档位变了（设置页、任务窗 Ctrl 加减都算）：开着的设置窗立刻变
   onDisplay(({ fontScale }) => applyZoomWindow(win, { ...BASE_SIZE, scale: fontScale }))
   // 显示页那两组档位：读当前值、点了存下去（开着的窗都跟着变）
@@ -226,20 +265,16 @@ function bind() {
   ipcMain.handle('settings:about', () => ({
     version: app.getVersion(),
     docs: DOCS,
-    line: consentText(),
     site: SITE_URL,
   }))
   ipcMain.handle('settings:doc', (_event, name) => readDoc(name))
-  ipcMain.handle('settings:withdraw', () => {
-    consentStore().withdraw()
-    return consentText()
-  })
   ipcMain.handle('settings:open-source', () => {
     if (isSourceUrl(SOURCE_URL)) shell.openExternal(SOURCE_URL)
   })
   ipcMain.handle('settings:open-site', () => {
     if (typeof SITE_URL === 'string' && SITE_URL) shell.openExternal(SITE_URL)
   })
+  ipcMain.handle('settings:copy-mail', () => { clipboard.writeText(MAIL); return true })
   // 开机启动：开关显示系统里实际的状态（任务管理器里禁了就是关）；不是打包版就看偏好
   function loginItemView() {
     const pref = createVault({ root: appRoot() }).openAtLogin()
@@ -255,7 +290,7 @@ function bind() {
     setLoginItem(app, { openAtLogin: want, execPath: process.execPath })
     return loginItemView()
   })
-  // 模型页：每次都现读清单、同意和钥匙状态，页面只管摆上去
+  // 模型页：每次都现读清单和钥匙状态，页面只管摆上去
   function modelsView() {
     const files = modelFiles()
     return {
@@ -265,7 +300,8 @@ function bind() {
       brokenKey: (id) => keyBroken(modelKeyring(), id),
       // 存着的密钥在界面上只露头尾四个
       maskedKey: (id) => maskKey(modelKeyring().read(id)),
-      consent: consentStore().status(),
+      // 桌伴通行证那一行的小字：上一次问到的本周已用（用户页每次打开会问一遍）
+      passQuota: lastQuota(),
     }
   }
   function modelsAnswer(ok, message) {
@@ -273,19 +309,12 @@ function bind() {
     return { ok, message, rows, warning: rowsWarning(rows) }
   }
   ipcMain.handle('settings:models', () => modelsAnswer(true, ''))
-  // Kilo 那行的「使用须知」：没同意过先弹同意弹窗，同意过了直接看条款全文。
-  // 弹窗结束后回一份最新的模型页数据，让页面重画那一行。
-  ipcMain.handle('settings:kilo-consent', async () => {
-    const kilo = modelRows(modelsView()).find((row) => row.id === KILO_ENTRY_ID)
-    const action = guideAction(kilo)
-    if (action === 'doc') {
-      return { ...modelsAnswer(true, ''), action, agreed: true }
-    }
-    const parent = win && !win.isDestroyed() ? win : undefined
-    await openFreeConsent({ parent })
-    const answer = modelsAnswer(true, '')
-    const agreed = answer.rows.some((row) => row.id === KILO_ENTRY_ID && row.agreed === true)
-    return { ...answer, action, agreed }
+  // 模型页打开时问一次通行证的本周已用（11-28：看剩余额度时才问）：没登录通行证回 null，问到了回新的一份模型页
+  ipcMain.handle('settings:models-quota', async () => {
+    const ring = modelKeyring()
+    if (!(loadCatalog(modelFiles().catalog).entries || []).some(isSidepass) || !ring.has(SIDEPASS_ENTRY_ID)) return null
+    const back = await fetchQuota({ key: ring.read(SIDEPASS_ENTRY_ID), device: deviceIdentity(dataPaths().device), version: app.getVersion(), minGapMs: quotaGap() })
+    return back.ok ? modelsAnswer(true, '') : null
   })
   ipcMain.handle('settings:choose-default', async (_event, id, options) => {
     const files = modelFiles()
@@ -305,18 +334,22 @@ function bind() {
     }
     return chooseDefault(files, id, modelsView())
   })
-  // 先测钥匙，通了才存；钥匙原文只到这里，不回传页面、不进日志
+  // DeepSeek 钥匙框的「测试」：只测不存；钥匙原文只到这里，不回传页面、不进日志
+  ipcMain.handle('settings:deepseek-probe', async (_event, key) => {
+    const probed = await probeDeepseek({ key: String(key ?? '') })
+    return { ok: probed.ok === true, message: String(probed.message ?? '') }
+  })
+  // 「保存」：测没测通都存（空着不行）；options.tested 是页面上最后一次测试的结果，没通就回一句灰字
   ipcMain.handle('settings:deepseek-save', async (_event, key, options) => {
-    const text = String(key ?? '')
-    const probed = await probeDeepseek({ key: text })
-    if (!probed.ok) return modelsAnswer(false, probed.message)
+    const text = String(key ?? '').trim()
+    if (!text) return modelsAnswer(false, t('probe.empty'))
     // 钥匙换了：常驻的 dsh 进程只在起的时候读一次环境变量，得重起
     const guard = askBefore({ keys: { deepseek: text } }, confirmed(options))
     if (guard.ask) return { ...modelsAnswer(true, ''), ask: guard.ask }
-    const saved = modelKeyring().save('deepseek', text)
+    const saved = saveDeepseekKey(modelKeyring(), text, { tested: options?.tested })
     if (!saved.ok) return modelsAnswer(false, saved.message)
     const after = await afterSave(guard.plan)
-    return { ...modelsAnswer(true, probed.message), ...(after.ask ? { ask: after.ask } : {}) }
+    return { ...modelsAnswer(true, saved.message), ...(after.ask ? { ask: after.ask } : {}) }
   })
   ipcMain.handle('settings:remove-key', async (_event, id, options) => {
     const guard = askBefore({ keys: { [String(id)]: null } }, confirmed(options))
@@ -348,28 +381,6 @@ function bind() {
     const after = await afterSave(guard.plan)
     return { ...back, ...(after.ask ? { ask: after.ask } : {}) }
   })
-  // 删 Kilo：条目和用户对使用须知的两个同意一起撤掉
-  ipcMain.handle('settings:remove-kilo', async (_event, options) => {
-    const files = modelFiles()
-    const removed = removeEntry(loadCatalog(files.catalog), KILO_ENTRY_ID)
-    if (!removed.ok) return modelsAnswer(false, removed.errors[0])
-    const guard = askBefore({ catalog: removed.catalog, consented: false, deleting: true }, confirmed(options))
-    if (guard.ask) return { ...modelsAnswer(true, ''), ask: guard.ask }
-    const back = removeKilo(files, modelsView())
-    const after = await afterSave(guard.plan)
-    return { ...back, ...(after.ask ? { ask: after.ask } : {}) }
-  })
-  // 加回 Kilo：地址和模型照代码常量写
-  ipcMain.handle('settings:add-kilo', async (_event, options) => {
-    const files = modelFiles()
-    const added = addKiloTo(loadCatalog(files.catalog))
-    if (!added.ok) return modelsAnswer(false, added.errors[0])
-    const guard = askBefore({ catalog: added.catalog }, confirmed(options))
-    if (guard.ask) return { ...modelsAnswer(true, ''), ask: guard.ask }
-    const back = addKiloEntry(files, modelsView())
-    const after = await afterSave(guard.plan)
-    return { ...back, ...(after.ask ? { ask: after.ask } : {}) }
-  })
   // 改一把密钥的并发上限：0 表示不限
   ipcMain.handle('settings:concurrency', (_event, id, value) => {
     const back = setConcurrency(modelFiles(), id, value, modelsView())
@@ -382,6 +393,119 @@ function bind() {
     interruptTasks(null)
     restartDaemon()
     return modelsAnswer(true, '')
+  })
+
+  // ───── 用户页：桌伴通行证 ─────
+  // 登录、退出都是「先存，再看要不要重起 dsh」：钥匙变了常驻的 dsh 得重起才认；有任务在跑就留一句话，
+  // 页面接着调 settings:user-apply 拿走它去问用户（stage: after，点了才重起）。微信扫码的凭据只给一次，所以不能「取消就不存」。
+  let pendingAsk = null
+  const device = () => deviceIdentity(dataPaths().device)
+  async function userView() {
+    const files = modelFiles()
+    const ring = modelKeyring()
+    const logged = (loadCatalog(files.catalog).entries || []).some(isSidepass) && ring.has(SIDEPASS_ENTRY_ID)
+    // 没登录：「微信扫码登录」那个按钮听服务器开关的，问不到就不显示
+    if (!logged) { forgetQuota(); return { loggedIn: false, wechat: (await fetchConfig()).wechatLogin } }
+    const key = ring.read(SIDEPASS_ENTRY_ID)
+    const login = String(key || '').startsWith('sm-') ? 'wechat' : 'code'
+    // 额度和微信扫码开关一次问（11-28：开这一页问一次，不自己刷新）
+    const back = await fetchQuota({ key, device: device(), version: app.getVersion(), minGapMs: quotaGap() })
+    if (!back.ok) log('pass-quota', { kind: back.kind })
+    // 体验码登录的：小程序上线了（同一个开关）就介绍小程序，让他把码兑换进微信账号（11-28）
+    return { loggedIn: true, login, quota: back.ok ? back.quota : null, error: back.ok ? null : back.kind, wechat: back.ok ? back.quota.wechatLogin === true : undefined }
+  }
+  async function passChanged(plan) {
+    forgetQuota()
+    if (plan.action === 'ask') {
+      pendingAsk = { kind: plan.ask, text: plan.ask === 'delete' ? t('modelPage.deleteAsk') : t('modelPage.restartAsk'), stage: 'after' }
+      return
+    }
+    const after = await afterSave(plan)
+    pendingAsk = after.ask || null
+  }
+  async function passLogin(key) {
+    const files = modelFiles()
+    const ring = modelKeyring()
+    const name = t('firstRun.passTitle')
+    const next = withSidepass(loadCatalog(files.catalog), { name, keyring: ring })
+    const { plan } = planChange(files, ring, { catalog: next, keys: { [SIDEPASS_ENTRY_ID]: key } })
+    const saved = saveSidepass({ files, keyring: ring, key, name })
+    if (!saved.ok) return { ok: false, message: t(CODE_ERRORS.other) }
+    await passChanged(plan)
+    return { ok: true }
+  }
+  ipcMain.handle('settings:user', () => userView())
+  ipcMain.handle('settings:user-terms', () => {
+    let text = ''
+    try { text = readFileSync(join(dir, '..', 'legal', 'sidepass-terms.md'), 'utf8') } catch { text = '' }
+    let agreed = false
+    try { agreed = JSON.parse(readFileSync(join(appRoot(), 'sidepass-consent.json'), 'utf8'))?.version === SIDEPASS_TERMS_VERSION } catch { agreed = false }
+    return { text, agreed }
+  })
+  // 同意须知：跟首次运行记在同一个文件（版本、时间），不上传
+  ipcMain.handle('settings:user-agree', () => {
+    try { writeFileSync(join(appRoot(), 'sidepass-consent.json'), `${JSON.stringify({ version: SIDEPASS_TERMS_VERSION, agreedAt: new Date().toISOString() }, null, 2)}\n`) } catch { /* 写不进下次再问 */ }
+    return { ok: true }
+  })
+  ipcMain.handle('settings:user-code', async (_event, code) => {
+    const checked = await checkCode(code, { headers: passHeaders({ device: device(), version: app.getVersion() }) })
+    if (!checked.ok) return noted('pass-code', { ok: false, message: t(CODE_ERRORS[checked.kind] || CODE_ERRORS.other) }, { kind: checked.kind })
+    return passLogin(normalizeCode(code))
+  })
+  // 「管理我的电脑」那张小程序码（随包的固定码，打开小程序首页）
+  ipcMain.handle('settings:user-wxacode', () => {
+    try { return `data:image/png;base64,${readFileSync(join(dir, '..', 'assets', 'wxacode.png')).toString('base64')}` } catch { return '' }
+  })
+  ipcMain.handle('settings:user-wechat-start', async (_event, options) => {
+    // 体验码登录着点「绑到微信」：把这台电脑上的码带过去，小程序那边绑好时一起放进微信账号（只带 sk- 开头的体验码）
+    const now = modelKeyring().read(SIDEPASS_ENTRY_ID)
+    const carry = options?.carry === true && String(now || '').startsWith('sk-') ? now : ''
+    const back = await wechatStart({ device: device(), version: app.getVersion(), carry })
+    if (!back.ok) return noted('pass-wechat', back, { kind: back.kind })
+    // 小程序码拿不到（个人主体小程序还没认证，服务器回 null）：用随包那张固定的小程序码，扫进去手动输设备码
+    let fallbackQr = ''
+    try { fallbackQr = `data:image/png;base64,${readFileSync(join(dir, '..', 'assets', 'wxacode.png')).toString('base64')}` } catch { fallbackQr = '' }
+    return { ...back, fallbackQr }
+  })
+  ipcMain.handle('settings:user-wechat-poll', async (_event, poll) => {
+    const back = await wechatPoll({ poll })
+    if (back.status !== 'bound') return { status: back.status }
+    const saved = await passLogin(back.key)
+    return { status: saved.ok ? 'bound' : 'other' }
+  })
+  ipcMain.handle('settings:user-apply', async () => {
+    const ask = pendingAsk
+    pendingAsk = null
+    return { ok: true, user: await userView(), ...(ask ? { ask } : {}) }
+  })
+  ipcMain.handle('settings:user-logout', async () => {
+    const files = modelFiles()
+    const ring = modelKeyring()
+    const { plan } = planChange(files, ring, { catalog: withoutSidepass(loadCatalog(files.catalog)), keys: { [SIDEPASS_ENTRY_ID]: null }, deleting: true })
+    logoutSidepass({ files, keyring: ring })
+    await passChanged(plan)
+    const ask = pendingAsk
+    pendingAsk = null
+    return { ok: true, user: await userView(), ...(ask ? { ask } : {}) }
+  })
+  // 「关于」页检查更新那张卡：现在的状态、马上问一次（开着分享统计数据的，统计一起报）、两个开关、去官网。
+  // 回的每一份都带上「同意分享统计数据」开没开（11-29：这个开关挪到这张卡里，默认开）
+  const updateView = (v) => ({ ...v, share: createVault({ root: appRoot() }).shareStats() })
+  ipcMain.handle('settings:update', () => updateView(dailySync().view()))
+  ipcMain.handle('settings:update-check', async () => updateView(await dailySync().run({ force: true })))
+  ipcMain.handle('settings:update-auto', async (_event, on) => {
+    createVault({ root: appRoot() }).setCheckUpdates(on !== false)
+    return updateView(on !== false ? await dailySync().run() : dailySync().view())
+  })
+  // 同意分享统计数据：存开关；打开了马上发一次（跟每天同步是同一个请求）
+  ipcMain.handle('settings:user-share', async (_event, on) => {
+    createVault({ root: appRoot() }).setShareStats(on === true)
+    if (on === true) void dailySync().run({ force: true, wantLatest: false })
+    return updateView(dailySync().view())
+  })
+  ipcMain.handle('settings:update-get', () => {
+    const url = dailySync().view().latest?.url
+    shell.openExternal(typeof url === 'string' && /^https:\/\/deskware\.cn\//.test(url) ? url : SITE_URL)
   })
   // 密钥获取教程：只放行 guides.mjs 表里的官方地址；传 zhipu 就开智谱那篇
   ipcMain.handle('settings:open-guide', (_event, which) => {
@@ -398,13 +522,13 @@ function bind() {
     return payload && typeof payload === 'object' ? { ...payload, hasKey } : payload
   })
   ipcMain.handle('settings:probe', async (_event, form) => probeEndpoint(probeInput(form, modelKeyring())))
-  // 「加一个自定义模型」弹窗：存之前算一下这次改动要不要重起 dsh，
-  // 有人正在跑就先问用户一句（问过了就照旧存）
+  // 「加一个自定义模型」弹窗的「保存」：不再先测，测没测通都存（options.tested 没通就回一句灰字）；
+  // 存之前算一下这次改动要不要重起 dsh，有人正在跑就先问用户一句（问过了就照旧存）
   ipcMain.handle('settings:save-custom', async (_event, form, options) => {
     const isConfirmed = confirmed(options)
     let plan = null
-    const back = await testAndSave(modelFiles(), modelKeyring(), form, {
-      probe: probeEndpoint,
+    const back = await saveForm(modelFiles(), modelKeyring(), form, {
+      tested: options?.tested === 'failed' ? 'failed' : '',
       guard: async (change) => {
         const got = planChange(modelFiles(), modelKeyring(), change)
         plan = got.plan
@@ -427,6 +551,16 @@ function bind() {
     }
   }
   // 有没有开着的外部工具服务：搜索工具靠它
+  // 联网搜索现在走哪家：跟着默认模型（能力页右边那句字）；读不出就当搜不了
+  function currentSearchRoute() {
+    try {
+      const ring = openKeyring()
+      return searchRoute({ catalog: loadCatalog(modelFiles().catalog), hasKey: (id) => ring.has(id) })
+    } catch {
+      return null
+    }
+  }
+
   function hasSearchTool() {
     try {
       return loadMcp(abilitiesPaths().mcpFile).some((one) => one && one.enabled !== false)
@@ -434,9 +568,9 @@ function bind() {
       return false
     }
   }
-  // 新闻页：能不能生成只看有没有 DeepSeek 密钥（新闻只认它自带的联网搜索）
+  // 新闻页：能不能生成看现在联网搜索走不走得通（通行证或 DeepSeek 密钥）
   function newsPage(extra = {}) {
-    const view = buildNewsView(newsFile(), { hasKey: hasDeepseekKey(), hasSearchTool: hasSearchTool() })
+    const view = buildNewsView(newsFile(), { search: currentSearchRoute(), hasKey: hasDeepseekKey(), hasSearchTool: hasSearchTool() })
     return { ...view, ...extra }
   }
   ipcMain.handle('settings:news-list', () => newsPage())
@@ -489,6 +623,7 @@ function bind() {
     return {
       ...buildAbilitiesView(abilitiesPaths(), {
         hasKey: hasDeepseekKey(),
+        searchRoute: currentSearchRoute(),
         records: usageStore ? usageStore.read() : [],
       }),
       ...extra,
@@ -560,9 +695,9 @@ function bind() {
     if (back.problems.length) log('mcp-paste-problems', { detail: back.problems.map((one) => one.detail).join('; ') })
     return back
   })
-  // 「测一下」：钥匙原文只在这一下 IPC 和探针里，不回页面、不进日志
+  // 「测试」：只测不存；钥匙原文只在这一下 IPC 和探针里，不回页面、不进日志
   ipcMain.handle('settings:abilities-probe', async (_event, form) => {
-    const back = await probeForm(form, modelKeyring())
+    const back = await probeForm(abilitiesPaths().mcpFile, form, modelKeyring())
     if (back.ok !== true) log('mcp-probe-failed', { kind: back.kind || '', code: back.code || '', status: back.status || 0 })
     return {
       ok: back.ok === true,
@@ -570,6 +705,7 @@ function bind() {
       message: String(back.message ?? ''),
     }
   })
+  // 「保存」：测没测通都存，test 是页面上最后一次测试的结果（没测过是 null）
   ipcMain.handle('settings:abilities-mcp-save', (_event, form, test) => {
     const back = noted('mcp-save-failed', saveMcpForm(abilitiesPaths().mcpFile, form, test, modelKeyring()))
     return { ...back, view: abilitiesPage() }
@@ -594,7 +730,8 @@ function bind() {
   })
 }
 
-export function openSettings(page = 'models') {
+// page 不给（右键菜单、托盘）：打开上次看的那一页
+export function openSettings(page = '') {
   bind()
-  open(page)
+  open(PAGE_IDS.includes(page) ? page : '')
 }

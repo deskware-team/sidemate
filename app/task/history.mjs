@@ -5,7 +5,7 @@
 // 这里只管存和取、搜索；按天分组、时间标签这些给界面看的在 ./history-view.mjs。
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { countPaperItems } from '../news/entry.mjs'
 import { PAPER_FILE } from '../news/topics.mjs'
@@ -270,9 +270,9 @@ export function createHistory({ tasksDir, newsDir, now = Date.now } = {}) {
       return readRecord(good)
     },
 
-    // 列最近的对话，从新到旧；能搜、能筛。
+    // 列最近的对话，从新到旧；能搜、能筛。新闻还能只看一个主题（topic：主题 id，11-28 右键「更多」）。
     // 扫任务文件夹和新闻的每一期：用户删了任务文件夹，这条就没了。
-    list({ query = '', kind = null, folder = null } = {}) {
+    list({ query = '', kind = null, folder = null, topic = null } = {}) {
       const q = String(query ?? '').trim().toLowerCase()
       const items = []
       for (const folderPath of folders()) {
@@ -280,6 +280,9 @@ export function createHistory({ tasksDir, newsDir, now = Date.now } = {}) {
         if (!record) continue
         if (kind !== null && record.kind !== kind) continue
         if (folder !== null && record.folder !== folder) continue
+        // 新闻那一期在 <news>/<主题id>/<日期>：主题 id 就是上一层文件夹的名字
+        const topicId = record.kind === 'news' && record.folder ? basename(dirname(String(record.folder))) : ''
+        if (topic !== null && topicId !== topic) continue
         if (q && !matchQuery(record, q)) continue
         items.push({
           id: record.id,
@@ -287,6 +290,11 @@ export function createHistory({ tasksDir, newsDir, now = Date.now } = {}) {
           folder: record.folder,
           folderName: record.folderName,
           kind: record.kind,
+          // 新闻：哪个主题（id 和那一期生成时的名字），全部对话页按主题分组用
+          topicId,
+          topicName: record.kind === 'news' ? String(record.folderName || '') : '',
+          // 那一期是哪天（文件夹名 YYYY-MM-DD）
+          issueDate: topicId && /^\d{4}-\d{2}-\d{2}$/.test(basename(String(record.folder))) ? basename(String(record.folder)) : '',
           updatedAt: record.updatedAt,
           fileCount: record.files.length,
           // 新闻订阅那行右边要写「N 条」：数那份 新闻.md 里的条目（算法在 news/entry.mjs 的 countPaperItems）。

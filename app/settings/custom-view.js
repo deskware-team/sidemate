@@ -245,6 +245,9 @@ export function openCustomDialog(payload, { onSaved } = {}) {
     }
   }
 
+  // 最后一次「测试」测的是哪份（格式、地址、钥匙、模型 ID）、通没通：保存时这份没改过才算数
+  let lastTest = null
+  const probeMark = (form) => JSON.stringify([form.protocol, form.baseUrl, form.key, form.model.id])
   const testButton = el('button', { class: 'ghost', type: 'button', text: t('custom.test'), onclick: runTest })
   async function runTest() {
     if (state.busy) return
@@ -252,8 +255,10 @@ export function openCustomDialog(payload, { onSaved } = {}) {
     testButton.disabled = true
     say(t('custom.testing'))
     state.form = collectForm()
+    const mark = probeMark(state.form)
     try {
       const back = await window.settings.probe(state.form)
+      lastTest = { mark, ok: back?.ok === true }
       say(back?.message || (back?.ok ? t('common.probeOk') : ''), back?.ok === true)
     } finally {
       state.busy = false
@@ -262,14 +267,16 @@ export function openCustomDialog(payload, { onSaved } = {}) {
     }
   }
 
-  const saveButton = el('button', { class: 'primary', type: 'button', text: t('common.testSave'), onclick: runSave })
+  // 「保存」：不再先测，测没测通都存；最后一次测试没通，模型页上面写一句「没测通，先存下了」
+  const saveButton = el('button', { class: 'primary', type: 'button', text: t('common.save'), onclick: runSave })
   async function runSave() {
     if (saveButton.disabled || state.busy) return
     state.busy = true
     saveButton.disabled = true
-    say(t('custom.testing'))
+    say('')
+    const tested = lastTest && lastTest.mark === probeMark(collectForm()) ? (lastTest.ok ? 'ok' : 'failed') : ''
     try {
-      const back = await withAsk(await window.settings.saveCustom(collectForm()), (confirmed) => window.settings.saveCustom(collectForm(), { confirmed }))
+      const back = await withAsk(await window.settings.saveCustom(collectForm(), { tested }), (confirmed) => window.settings.saveCustom(collectForm(), { confirmed, tested }))
       if (!back || !back.ok) {
         say(back?.message || t('stops.saveFailed'))
         return

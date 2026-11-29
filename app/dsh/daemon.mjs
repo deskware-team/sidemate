@@ -438,9 +438,10 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
     try {
       return await openWith(servers)
     } catch (error) {
-      // dsh 拒了这份外部工具服务配置（报错里有 mcpServers）：这一轮不带它再试一次，
-      // 跑得起来就跑，跑不起来照原样报错。只重试这一次，别的错不当成配置问题。
-      if (servers.length === 0 || !/mcpServers/.test(String(error?.message || ''))) throw error
+      // 带着外部工具服务没开成：配置 dsh 不认（报错里有 mcpServers），或者哪个服务连不上、钥匙不对
+      // （dsh 只回一句 Internal error，说不出是哪个）。这一轮不带它们再试一次，跑得起来就跑；
+      // 还跑不起来就是别的毛病，照第二次的报错走。只重试这一次。
+      if (servers.length === 0) throw error
       const opened = await openWith([])
       return { ...opened, mcpDropped: true }
     }

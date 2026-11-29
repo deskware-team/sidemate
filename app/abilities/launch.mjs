@@ -23,9 +23,10 @@ export function abilityFiles({ repo, deskRoot } = {}) {
   }
 }
 
-// 联网搜索和读网页的开关存在 ability.json 的 tools 字段里，
-// 「允许访问本地网络」那个开关也在那儿（默认关）。
-// 没有这个字段、字段缺了、文件坏了都当搜索和读网页开着、本机网络关着（跟没记过开关一样）。
+// 读网页的开关存在 ability.json 的 tools 字段里，「允许访问本地网络」那个开关也在那儿（默认关）。
+// 联网搜索 0.4.1 起没有开关了（11-27）：有 DeepSeek 密钥或登了通行证就能搜，走哪家跟着默认模型
+// （app/models/sidepass.mjs 的 searchRoute）；以前存下的 search: false 不再认。
+// 没有这个字段、字段缺了、文件坏了都当读网页开着、本机网络关着（跟没记过开关一样）。
 // 读不出文件时叫一下 onError（带一句不带钥匙的日志），但不让任务起不来。
 export function readTools(file, onError) {
   const out = { search: true, fetch: true, localNet: false }
@@ -34,7 +35,6 @@ export function readTools(file, onError) {
     const data = JSON.parse(readFileSync(file, 'utf8'))
     const tools = data && typeof data === 'object' ? data.tools : null
     if (!tools || typeof tools !== 'object') return out
-    if (typeof tools.search === 'boolean') out.search = tools.search
     if (typeof tools.fetch === 'boolean') out.fetch = tools.fetch
     if (typeof tools.localNet === 'boolean') out.localNet = tools.localNet
     return out
@@ -91,7 +91,8 @@ export function abilitiesForTask({ files, keyring, log } = {}) {
     say(`abilities mcp skipped: ${String(error?.message || error)}`)
   }
   try {
-    const tools = readTools(files?.stateFile, (error) => say(`abilities web skipped: ${String(error?.message || error)}`))
+    // 没有 ability.json 是常事（没动过开关，照默认）：不记；读坏了才记一行
+    const tools = readTools(files?.stateFile, (error) => { if (error?.code !== 'ENOENT') say(`abilities web skipped: ${String(error?.message || error)}`) })
     const text = webPatchYaml({ search: tools.search, fetch: tools.fetch })
     if (text !== '') patchTexts.push(text)
     // 「允许访问本地网络」默认关：关着就挂上拦本机/局域网的插件（app/dsh/local-net.mjs），

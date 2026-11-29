@@ -1,18 +1,13 @@
 // 首次运行第二步「先选一个模型」的纯逻辑：哪一步、按钮能不能点、成了以后设哪个默认。
 // 不引 electron，node --test 直接测；钥匙原文只在参数里过一趟，不进返回值。
 
-import { addKilo, loadCatalog, saveCatalog, setDefault } from '../models/catalog.mjs'
-import { KILO_ENTRY_ID, KILO_MODEL_ID } from '../models/kilo.mjs'
+import { loadCatalog, saveCatalog, setDefault } from '../models/catalog.mjs'
 import { t } from '../copy/copy.mjs'
-import { applyPreset, blankForm, testAndSave } from '../settings/custom.mjs'
+import { applyPreset, blankForm, missingText, quickForm, saveForm, testAndSave } from '../settings/custom.mjs'
 
-// 成了以后设的默认：DeepSeek 和 Kilo 是内置的两条，固定写死
+// 成了以后设的默认：DeepSeek 是内置的那条，固定写死
 export function deepseekChoice() {
   return { entry: 'deepseek', model: 'deepseek-flash', effort: null }
-}
-
-export function kiloChoice() {
-  return { entry: KILO_ENTRY_ID, model: KILO_MODEL_ID, effort: null }
 }
 
 // 智谱新条目里那个默认模型：GLM-4.7-Flash 会调工具，老的 GLM-4-Flash 只会编正文
@@ -42,24 +37,6 @@ export function canSubmit(key, busy) {
 // 智谱的表单：预设填好地址和模型，再带上钥匙
 export function zhipuForm(key) {
   return { ...applyPreset(blankForm(), 'zhipu'), key: String(key ?? '').trim() }
-}
-
-// Kilo 那条条目：删过再加回来，地址和模型照代码常量写
-export function ensureKilo(files) {
-  const catalog = loadCatalog(files.catalog)
-  const added = addKilo(catalog)
-  if (!added.ok) return { ok: false, message: added.errors[0] || t('common.saveFailed') }
-  saveCatalog(files.catalog, added.catalog)
-  return { ok: true }
-}
-
-// Kilo：同意过了就把条目加回清单，再把默认换过去
-export function saveKilo(files) {
-  const added = ensureKilo(files)
-  if (!added.ok) return added
-  const applied = applyDefault(files, kiloChoice())
-  if (!applied.ok) return applied
-  return { ok: true }
 }
 
 // 智谱成了以后设的默认：测试并保存把新条目排在清单最后，模型用 glm-4.7-flash
@@ -113,6 +90,46 @@ export async function saveZhipu({ files, keyring, key, test = testAndSave, probe
   const applied = applyDefault(files, zhipuChoice(back.rows))
   if (!applied.ok) return applied
   return { ok: true, message: '' }
+}
+
+// 自己配置的那几格缺了什么：缺地址、缺模型 ID 这些先说（测试和保存都先看这个）
+function customMissing(form) {
+  if (!form.baseUrl) return t('firstRun.customNeedUrl')
+  return missingText(form) || (form.key ? '' : t('custom.keyRequired'))
+}
+
+// 自己配置的「测试」：只测不存，跟设置窗的「测试」同一个探针
+export async function probeCustom({ input, probe } = {}) {
+  const form = quickForm(input)
+  const missing = customMissing(form)
+  if (missing) return { ok: false, message: missing }
+  try {
+    const back = await probe({ protocol: form.protocol, baseUrl: form.baseUrl, key: form.key, model: form.model.id })
+    return { ok: back?.ok === true, message: String(back?.message ?? '') || (back?.ok === true ? t('common.probeOk') : t('probe.failFirst')) }
+  } catch {
+    return { ok: false, message: t('probe.failFirst') }
+  }
+}
+
+// 自己配置（直接在首次运行里填，不再叫人去设置窗）：缺了什么先说；
+// 「保存」不再先测，测没测通都存（跟设置窗同一套 saveForm），存好把默认设到新条目的这个模型，接着往下走。
+// tested 是页面上最后一次「测试」的结果：'failed' 就回一句「没测通，先存下了」。页面字段拼表单在 settings/custom.mjs 的 quickForm
+export async function saveCustom({ files, keyring, input, tested = '', save = saveForm } = {}) {
+  const form = quickForm(input)
+  const missing = customMissing(form)
+  if (missing) return { ok: false, message: missing }
+  let back
+  try {
+    back = await save(files, keyring, form, { tested })
+  } catch {
+    return { ok: false, message: t('common.saveFailed') }
+  }
+  if (!back || back.ok !== true) return { ok: false, message: (back && back.message) || t('common.saveFailed') }
+  const rows = Array.isArray(back.rows) ? back.rows : []
+  const row = rows.length ? rows[rows.length - 1] : null
+  const applied = applyDefault(files, { entry: row && typeof row.id === 'string' ? row.id : '', model: form.model.id, effort: null })
+  if (!applied.ok) return applied
+  return { ok: true, message: back.message || '' }
 }
 
 // 教程小页的数据：标题、开头、编号步骤（带链接的那步才有 url）、结尾

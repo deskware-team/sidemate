@@ -49,7 +49,6 @@ function routesFor(url) {
         },
       ],
     },
-    { consented: true },
   )
   return yaml.replace('        api: "anthropic-messages"', `        api: "anthropic-messages"\n${FAST}`)
 }

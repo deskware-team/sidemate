@@ -1,7 +1,5 @@
 import { choiceValue, noDeepseekYaml, routesYaml, singleRequestYaml } from '../dsh/models.mjs'
 import { loadCatalog } from './catalog.mjs'
-import { KILO_KIND } from './kilo.mjs'
-import { createConsent } from './consent.mjs'
 import { keyBroken } from './keys.mjs'
 import { t } from '../copy/copy.mjs'
 
@@ -9,6 +7,12 @@ import { t } from '../copy/copy.mjs'
 // message 是填好的那句（新闻那边、日志里用）
 function refuse(reason, code, stop, vars) {
   return { ok: false, reason, code, stop, ...(vars ? { vars } : {}), message: t(`stops.${stop}`, vars) }
+}
+
+// 线路的类别：通行证那条也是 custom 形状，按 id 认出来
+export function routeKind(entry) {
+  if (entry?.id === 'sidepass' && entry?.pass === true) return 'sidepass'
+  return entry?.kind === 'deepseek' ? 'deepseek' : 'custom'
 }
 
 // 找不到条目或模型（Si103）
@@ -47,9 +51,8 @@ export function hasKeyOf(keyring) {
 
 // 干活前先算清楚：用哪个模型、能不能用、要交给 dsh 什么。
 // 算不通就回一句人话，钥匙原文不出现在返回值和话里。
-export function resolveModel({ choice, files, keyring, now = Date.now } = {}) {
+export function resolveModel({ choice, files, keyring } = {}) {
   const catalog = loadCatalog(files?.catalog)
-  const consent = createConsent({ file: files?.consent, now }).status()
   const fallback = catalog.default && typeof catalog.default === 'object' ? catalog.default : {}
 
   const entryId = choice?.entry ?? fallback.entry
@@ -66,10 +69,6 @@ export function resolveModel({ choice, files, keyring, now = Date.now } = {}) {
       ? fallback.effort ?? null
       : null
 
-  if (entry.kind === KILO_KIND) {
-    if (consent.agreed !== true) return refuse('consent', 'Si102', 'consent')
-  }
-
   if (entry.kind === 'deepseek') {
     if (keyBroken(keyring, 'deepseek')) return refuse('key', 'Si101', 'keyBroken')
     if (!readDeepseekKey(keyring)) return refuse('key', 'Si101', 'noKey', { vendor: entry.name || 'DeepSeek' })
@@ -84,7 +83,7 @@ export function resolveModel({ choice, files, keyring, now = Date.now } = {}) {
   const apiKey = readDeepseekKey(keyring)
   // 自定义模型的钥匙只带这一轮选的那一家：一轮一个 dsh 进程，中途不换模型，别家的钥匙用不上。
   const env = entry.kind === 'custom' && keyring && typeof keyring.env === 'function' ? keyring.env([entry.id]) : {}
-  const patchTexts = [routesYaml(catalog, { consented: consent.agreed === true })]
+  const patchTexts = [routesYaml(catalog)]
   // DeepSeek 路线（dsh 内置的 llm-deepseek）没钥匙时挂一份手写目录，别去官方列目录。
   // 重试策略不归桌伴管了：照 dsh 自己的默认。
   if (!apiKey) patchTexts.push(noDeepseekYaml())
@@ -101,5 +100,7 @@ export function resolveModel({ choice, files, keyring, now = Date.now } = {}) {
     entry: entry.id,
     modelId: model.id,
     vendor: entry.name,
+    // 走的哪一类线路（用量记录、分享统计数据按这个分）：sidepass / deepseek / custom
+    route: routeKind(entry),
   }
 }

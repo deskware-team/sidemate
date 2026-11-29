@@ -10,6 +10,8 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { previewFile } from '../dsh/index.mjs'
 import { iconPath } from '../assets/icon.mjs'
+import { stack } from '../main/stack.mjs'
+import { taskbarIcon } from '../main/app-id.mjs'
 import { dataPaths, ensureDataDir } from '../paths.mjs'
 import { t } from '../copy/copy.mjs'
 import { listFolder } from './list.mjs'
@@ -258,6 +260,9 @@ export function openPreview(path) {
     return
   }
   win = new BrowserWindow(windowOptions())
+  // 预览窗在任务窗（聊天窗）上一层（app/main/stack.mjs）
+  stack.addFront(win)
+  taskbarIcon(win)
   win.once('ready-to-show', () => win.show())
   win.on('closed', () => { win = null })
   win.loadFile(join(dir, 'page.html'), { query: { path: file } })

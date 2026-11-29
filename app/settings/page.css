@@ -83,25 +83,30 @@ ul.card {
   background: var(--face); border: 1px solid var(--line); border-radius: var(--r-card);
 }
 
-/* 左边目录 148px：内边距 16/12/24/12，项与项隔 2px，当前项白底圆角、字重 500 */
+/* 左边目录 148px：内边距 16/12/24/12，项与项隔 2px，当前项白底圆角、字重 500。
+   11-29：字在这一列里居中，三个字宽的格子里分散对齐（「用量」跟「通行证」一样宽，两头对齐） */
 #menu {
   flex: none; width: 148px; box-sizing: border-box;
   display: flex; flex-direction: column; gap: 2px; padding: 16px 12px 24px;
 }
 #menu .item {
-  margin: 0; padding: 7px 0 7px 12px; border: 0; border-radius: var(--r-item);
+  margin: 0; padding: 7px 0; border: 0; border-radius: var(--r-item);
   background: transparent; color: var(--sub);
-  font-size: var(--fs-row); font-weight: 400; line-height: 17px; text-align: left; cursor: pointer;
+  font-size: var(--fs-row); font-weight: 400; line-height: 17px; text-align: center; cursor: pointer;
   min-height: 32px;  /* 目录项点击区至少 32 高：字的位置不动，多出来的 1px 落在下边 */
 }
+#menu .item span { display: inline-block; width: 3em; text-align: justify; text-align-last: justify; }
 #menu .item:hover { color: var(--ink); }
 #menu .item.active { background: var(--face); color: var(--ink); font-weight: 500; }
+/* 「关于」和「通行证」之间那道横线 */
+#menu .menu-line { margin: 8px 12px; border: 0; border-top: 1px solid var(--line); }
 
-/* 右边内容区：内边距 16/28/28/28，超出自己滚 */
+/* 右边内容区：内边距 16/28/28/28，超出自己滚。滚动条的 12px 一直留着（scrollbar-gutter），
+   右边距相应少 12px：有没有滚动条，内容都不左右跳 */
 #content {
   flex: 1; box-sizing: border-box; min-width: 0;
   display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden;
-  padding: 16px 28px 28px;
+  padding: 16px 16px 28px 28px; scrollbar-gutter: stable;
 }
 .page { flex: 1 0 auto; }
 #page-models { display: flex; flex-direction: column; gap: 16px; }
@@ -141,6 +146,8 @@ ul.card {
 /* 这一把密钥底下的模型：模型名各占一个链接，点了就是改那个模型 */
 #models-list .models { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; }
 #models-list .models .link { margin: 0; padding: 0; font-size: var(--fs-small); line-height: 17px; }
+/* 模型名和它后面的「删除」之间空一点，别粘成「DeepSeek Flash删除」（11-27 截图） */
+#models-list .models > span { display: inline-flex; align-items: baseline; gap: 8px; }
 /* 名字那行是个 label，点了它就等于点了左边的单选框 */
 #models-list .name { margin: 0; cursor: pointer; }
 #models-list .name.off { cursor: default; }
@@ -154,12 +161,13 @@ ul.card {
 }
 .tag.dark { background: var(--ink); color: var(--bg); }
 
-/* DeepSeek 的钥匙框：占满一行，没钥匙直接展开，有钥匙点了「换钥匙」才展开 */
+/* DeepSeek 的钥匙框：占满一行，没钥匙直接展开，有钥匙点了「换钥匙」才展开。
+   跟名字那一列对齐（单选圈 16 + 间距 12，跟下面「同时请求数」一样缩进）；框放宽，提示字不被截（11-27 截图） */
 #models-list .keyform {
-  flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
-  padding-top: 2px;
+  flex-basis: 100%; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+  padding: 2px 0 0 28px;
 }
-#models-list .keyform input { width: 16em; flex: none; margin: 0; padding: 5px 10px; font-size: var(--fs-small); }
+#models-list .keyform input { flex: 1 1 16em; min-width: 14em; max-width: 22em; margin: 0; padding: 5px 10px; font-size: var(--fs-small); }
 #models-list .keyform .result { font-size: var(--fs-small); line-height: 19px; color: var(--sub); min-height: 1.2em; }
 
 /* 同时请求数：自己占一行，跟名字那一列对齐（单选圈 16 + 间距 12）；小字标签 + 一个小数字框，跟白底小按钮一样高 */
@@ -218,11 +226,7 @@ ul.card {
   font-size: var(--fs-row); font-weight: 500; line-height: 17px; cursor: pointer;
 }
 #doc-list .doc:hover { color: var(--accent); background: var(--bg); }
-#doc-list .status { flex: none; font-size: var(--fs-small); line-height: 14px; color: var(--sub); }
-/* 状态字是这一行最后一个时，右边留出卡片的白边 */
-#doc-list .status:last-child { margin-right: 16px; }
-/* 「›」摆在按钮的最右边（按钮右边留了位子）：点它也算点这一行；
-   Kilo 那行按钮后面还跟着状态字和「撤回同意」，「›」跟着按钮走，不压在它们上面 */
+/* 「›」摆在按钮的最右边（按钮右边留了位子）：点它也算点这一行 */
 #doc-list .chev {
   position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
   font-size: var(--fs-row); line-height: 17px; color: var(--sub);
@@ -234,9 +238,6 @@ ul.card {
 #site-list .ext .t { flex: 1; min-width: 0; font-size: var(--fs-row); font-weight: 500; line-height: 17px; color: var(--ink); }
 #site-list .ext:hover { background: var(--bg); }
 #site-list .ext:hover .t { color: var(--accent); }
-/* 列表里那个「撤回同意」：字的位置不动，撑开的点击区顶到卡片右边 */
-#doc-list .withdraw { margin-right: 16px; }
-#doc-list .withdraw::after { right: -16px; }
 #site-list .ext .u { flex: none; font-size: var(--fs-small); line-height: 14px; color: var(--sub); }
 #site-list .ext .a { flex: none; font-size: var(--fs-row); line-height: 17px; color: var(--sub); }
 
@@ -270,9 +271,6 @@ ul.card {
 #doc-back:hover { color: var(--ink); }
 #doc-view .head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #doc-title { margin: 0; font-size: var(--fs-page); font-weight: 500; line-height: 22px; color: var(--ink); }
-#doc-consent { display: flex; align-items: center; gap: 10px; }
-#doc-consent .status { font-size: var(--fs-small); line-height: 14px; color: var(--sub); }
-#doc-consent .withdraw { height: 26px; padding: 5px 12px; }
 #doc-text {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; box-sizing: border-box; margin: 0;
   padding: 14px 16px; background: var(--face); border: 1px solid var(--line); border-radius: var(--r-card);
@@ -294,10 +292,17 @@ ul.card {
 #doc-text.md code { font-size: 11px; padding: 0 3px; border-radius: var(--r-tag); background: var(--bg); word-break: break-all; }
 #doc-text.md hr { margin: 14px 0; border: 0; border-top: 1px solid var(--line); }
 
-/* 能力页：比窗高，右边内容区自己滚，滚动条 4px */
-#content::-webkit-scrollbar { width: 4px; }
-#content::-webkit-scrollbar-thumb { background: var(--line); border-radius: 2px; }
-#content::-webkit-scrollbar-track { background: transparent; }
+/* 内嵌滚动条（11-27）：右边内容区、条款全文、弹窗、下拉清单自己滚的时候，滚动条不贴窗边，
+   离边空 4px，两头离开圆角和标题栏；看得见的还是那根 4px 细条，鼠标放上去深一点 */
+#content::-webkit-scrollbar, #doc-text::-webkit-scrollbar, .dialog .dialog-body::-webkit-scrollbar, .dialog .mlist::-webkit-scrollbar { width: 12px; }
+#content::-webkit-scrollbar-track, #doc-text::-webkit-scrollbar-track, .dialog .dialog-body::-webkit-scrollbar-track, .dialog .mlist::-webkit-scrollbar-track { background: transparent; margin: 10px 0; }
+#content::-webkit-scrollbar-button, #doc-text::-webkit-scrollbar-button, .dialog .dialog-body::-webkit-scrollbar-button, .dialog .mlist::-webkit-scrollbar-button { display: none; height: 0; }
+#content::-webkit-scrollbar-thumb, #doc-text::-webkit-scrollbar-thumb, .dialog .dialog-body::-webkit-scrollbar-thumb, .dialog .mlist::-webkit-scrollbar-thumb {
+  background: rgba(34, 32, 28, 0.18); border: 4px solid transparent; border-radius: 6px; background-clip: padding-box; min-height: 32px;
+}
+#content::-webkit-scrollbar-thumb:hover, #doc-text::-webkit-scrollbar-thumb:hover, .dialog .dialog-body::-webkit-scrollbar-thumb:hover, .dialog .mlist::-webkit-scrollbar-thumb:hover {
+  background: rgba(34, 32, 28, 0.36); background-clip: padding-box;
+}
 #page-caps { display: flex; flex-direction: column; gap: 14px; }
 #page-caps .ab-h {
   margin: 0; font-size: var(--fs-row); font-weight: 500; line-height: 17px;
@@ -326,6 +331,9 @@ ul.card {
   cursor: pointer; vertical-align: baseline;
 }
 #page-caps .side { display: flex; align-items: center; gap: 12px; }
+/* 没有开关的那一行（联网搜索）右边那句状态：正常是次一级的字，搜不了时淡一点 */
+#page-caps .side .state { font-size: var(--fs-small); color: var(--sub); white-space: nowrap; }
+#page-caps .side .state.muted { color: var(--ink-faint); }
 #page-caps .switch.off { opacity: 0.5; }
 #page-caps .switch.off input { cursor: default; }
 /* 推荐那种小标：白底 1px 红边红字（自带 / 我加的 还是纸底那一梯） */
@@ -341,12 +349,14 @@ ul.card {
 /* 粘贴那一页的问题和提示 */
 .dialog .pasteresult { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .dialog .pasteresult p { margin: 0; color: var(--accent); font-size: var(--fs-small); line-height: 19px; }
-/* 钥匙放法那一排：名字 150 宽，值占剩下；两个小标签 11px */
+.dialog .pasteresult p.ok { color: var(--sub); }
+/* 请求头、环境变量一排一个：名字 150 宽，值占剩下，最右「删除」跟输入框底边对齐；两个小标签 11px */
 .dialog .keyrow { display: flex; gap: 8px; margin-top: 8px; }
 .dialog .keyrow .keyname { width: 150px; flex: none; margin: 0; }
 .dialog .keyrow .keyvalue { flex: 1; min-width: 0; margin: 0; }
+.dialog .keyrow .textlink { flex: none; align-self: flex-end; margin-bottom: -1px; }
+.dialog .textlink.addrow { margin-top: 0; }
 .dialog .klabel { display: block; margin: 0 0 4px; font-size: var(--fs-tag); line-height: 13px; color: var(--sub); }
-/* 尾一排：左边「＋ 再加一个请求头」灰着，右边一句说明 */
 /* 测了以后的白卡：通了勾一下写有几个工具；没通写红字原因 */
 .dialog .probe {
   padding: 10px 12px; background: var(--face); border: 1px solid var(--line); border-radius: var(--r-card);
@@ -416,8 +426,7 @@ ul.card {
 /* 想看什么空着：按钮和整份开关灰样子（还能点，点了写那一句） */
 button.btn.off { opacity: 0.5; cursor: default; }
 #page-news .switch.off { opacity: 0.5; }
-/* 整页的设置：一条线，两个设置项 */
-.news-line { width: 100%; height: 1px; margin: 0; border: 0; background: var(--line); }
+/* 整页的设置：两个设置项（11-28 起放在「提醒和权限」那张卡里，见 news.css） */
 .pref-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .pref-label { font-size: 13px; line-height: 16px; color: var(--ink); }
 /* 开关旁边那行字：点了等于点右边的开关（上下留一点再抵回去，样子不动） */
@@ -490,9 +499,6 @@ button.btn.off { opacity: 0.5; cursor: default; }
   /* 底下留一点空：最后一行控件撑出来的点击区（透明的 ::after）不会被滚动区的边切掉 */
   padding-bottom: 8px;
 }
-.dialog .dialog-body::-webkit-scrollbar { width: 4px; }
-.dialog .dialog-body::-webkit-scrollbar-thumb { background: var(--line); border-radius: 2px; }
-.dialog .dialog-body::-webkit-scrollbar-track { background: transparent; }
 /* 内容滚起来时，按钮排上方画一条 1px 的线；线画在缝里，按钮不挪窝 */
 .dialog.scrolled .actions { position: relative; }
 .dialog.scrolled .actions::before {
@@ -725,12 +731,12 @@ button.btn.off { opacity: 0.5; cursor: default; }
    --hit 是往外撑多少（离控件的边线算），--bw 是控件自己的边线宽
    （::after 是按内边距盒子摆的，边线要算进去，不然少撑一点）。 */
 button.btn, .seg .seg-btn, .dialog .segbtn, .dialog .ghost, .dialog .primary,
-.dialog .mini, .dialog .chip, .dialog .gear, #doc-consent .withdraw {
+.dialog .mini, .dialog .chip, .dialog .gear {
   position: relative; --bw: 0px;
 }
 button.btn::after, .seg .seg-btn::after, .dialog .segbtn::after,
 .dialog .ghost::after, .dialog .primary::after, .dialog .mini::after,
-.dialog .chip::after, .dialog .gear::after, #doc-consent .withdraw::after {
+.dialog .chip::after, .dialog .gear::after {
   content: ""; position: absolute; left: 0; right: 0;
   top: calc(-1 * (var(--hit, 0px) + var(--bw)));
   bottom: calc(-1 * (var(--hit, 0px) + var(--bw)));
@@ -738,7 +744,6 @@ button.btn::after, .seg .seg-btn::after, .dialog .segbtn::after,
 /* 齿轮是正方的，左右也撑出去 */
 .dialog .gear::after { left: calc(-1 * var(--hit, 0px)); right: calc(-1 * var(--hit, 0px)); }
 button.btn { --hit: 4px; --bw: 1px; }        /* 24 高 → 32 */
-#doc-consent .withdraw { --hit: 3px; --bw: 1px; }  /* 26 高 → 32 */
 .seg .seg-btn { --hit: 2px; --bw: 1px; }    /* 28 高 → 32 */
 .dialog .primary { --hit: 2px; }             /* 28 高 → 32 */
 .dialog .ghost { --hit: 1px; --bw: 1px; }   /* 30 高 → 32 */
@@ -746,3 +751,70 @@ button.btn { --hit: 4px; --bw: 1px; }        /* 24 高 → 32 */
 .dialog .mini { --hit: 5px; --bw: 1px; }    /* 22 高 → 32 */
 .dialog .chip { --hit: 6px; --bw: 1px; }    /* 20 高 → 32 */
 .dialog .gear { --hit: 3px; }               /* 26×26 → 32×32 */
+
+/* ───── 用户页：桌伴通行证 ───── */
+#page-user, #page-usage { display: flex; flex-direction: column; gap: 14px; }
+#page-user .ab-h, #page-usage .ab-h { margin: 8px 0 0; font-size: var(--fs-row); font-weight: 500; line-height: 17px; color: var(--ink); }
+#user-pass { display: flex; flex-direction: column; gap: 12px; }
+/* 白卡片（div / label 版，ul.card 那条只管列表） */
+#page-user .card, #page-usage .card { margin: 0; padding: 14px 16px; background: var(--face); border: 1px solid var(--line); border-radius: var(--r-card); }
+/* 墨色主钮：「微信扫码登录」「同意，继续」这一类 */
+button.btn.dark { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+button.btn.dark:hover { border-color: var(--ink); opacity: .9; }
+
+.pass-card { display: flex; flex-direction: column; gap: 8px; }
+.pass-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pass-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--fs-row); font-weight: 500; line-height: 21px; color: var(--ink); }
+.pass-intro { margin: 0; font-size: var(--fs-small); line-height: 19px; color: var(--sub); }
+.pass-card > button.link { align-self: flex-start; font-size: var(--fs-small); }
+.pass-actions { display: flex; gap: 8px; margin-top: 4px; }
+.pass-actions button.btn { height: 28px; padding: 5px 14px; }
+.pass-error { margin: 0; font-size: var(--fs-small); line-height: 19px; color: var(--accent); }
+/* 本周已用：大数字 + 条 + 小字 */
+.pass-big { display: flex; align-items: baseline; gap: 8px; }
+.pass-big .pct { font-size: 30px; font-weight: 700; line-height: 36px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.pass-big .lbl { font-size: var(--fs-small); color: var(--sub); }
+.pass-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.pass-bar i { display: block; height: 6px; border-radius: 3px; background: var(--ink); }
+.pass-meta { margin: 0; font-size: var(--fs-small); line-height: 19px; color: var(--sub); }
+/* 本周额度用完了、体验码到期了：那一行小字红色 */
+.pass-meta.warn { color: var(--accent); }
+/* 权益、电脑：一行一条，左名字右小字，行间细线 */
+.pass-rows { list-style: none; margin: 4px 0 0; padding: 0; }
+.pass-rows li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: var(--fs-small); line-height: 19px; }
+.pass-rows li:first-child { border-top: 0; }
+.pass-rows .nm { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pass-rows .rt { flex: none; color: var(--sub); }
+.pass-rows .self { color: var(--sub); }
+.pass-rows li.empty { color: var(--ink-faint); }
+.pass-sub { margin: 0; font-size: var(--fs-row); font-weight: 500; line-height: 21px; color: var(--ink); }
+.pass-note { margin: 4px 0 0; font-size: var(--fs-small); line-height: 19px; color: var(--ink-faint); }
+/* 体验码登录的：左边小程序码，右边两句话（11-28） */
+.pass-mini { display: flex; align-items: center; gap: 16px; }
+.pass-mini-qr { flex: none; width: 96px; height: 96px; border-radius: 8px; background: var(--face); border: 1px solid var(--line); object-fit: contain; }
+.pass-mini-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.pass-mini .pass-note { margin: 0; }
+/* 同意分享统计数据：左两行字，右开关（照「开机时自动打开桌伴」那张卡） */
+/* 「用量」页那一块 */
+#page-usage .usage-card h3 { margin: 12px 0 4px; font-size: var(--fs-row); font-weight: 500; line-height: 21px; }
+
+/* 弹窗：须知全文（固定高度、能滚）、输码、微信扫码 */
+.pass-dialog .pass-terms { height: 220px; overflow-y: auto; box-sizing: border-box; padding: 12px 14px; background: var(--face); border: 1px solid var(--line); border-radius: var(--r-card); font-size: var(--fs-small); line-height: 20px; }
+.pass-dialog .pass-terms::-webkit-scrollbar { width: 12px; }
+.pass-dialog .pass-terms::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
+.pass-dialog .pass-terms::-webkit-scrollbar-button { display: none; height: 0; }
+.pass-dialog .pass-terms::-webkit-scrollbar-thumb { background: rgba(34, 32, 28, 0.18); border: 4px solid transparent; border-radius: 6px; background-clip: padding-box; min-height: 28px; }
+.pass-dialog .pass-hint { font-size: var(--fs-small); color: var(--ink-faint); }
+.pass-dialog .pass-check { display: flex; align-items: center; gap: 8px; font-size: var(--fs-small); color: var(--ink); cursor: pointer; }
+.pass-dialog .pass-input { box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-item); background: var(--face); font: inherit; font-size: var(--fs-small); }
+.pass-dialog .pass-input:focus { outline: none; border-color: var(--sub); }
+.pass-dialog .pass-msg { min-height: 19px; font-size: var(--fs-small); line-height: 19px; color: var(--accent); }
+.pass-dialog .actions button.btn { height: 28px; padding: 5px 14px; }
+.wx-wrap { display: flex; gap: 20px; align-items: center; }
+.wx-qr { flex: none; width: 160px; height: 160px; border-radius: 8px; background: var(--face); border: 1px solid var(--line); object-fit: contain; }
+.wx-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.wx-steps { margin: 0 0 8px; padding-left: 18px; font-size: var(--fs-small); line-height: 20px; color: var(--ink); }
+.wx-label { font-size: var(--fs-small); color: var(--sub); }
+.wx-code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 26px; font-weight: 600; letter-spacing: 2px; line-height: 34px; color: var(--ink); }
+.wx-meta { font-size: var(--fs-small); color: var(--ink-faint); }
+.wx-status { min-height: 19px; font-size: var(--fs-small); line-height: 19px; color: var(--sub); }

@@ -1,7 +1,7 @@
 // 新闻入口的纯逻辑：日子标签、条数、已读、未读、「新闻订阅」菜单模板。全程只碰临时目录。
 
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -75,11 +75,18 @@ test('数不出来：两节都没有就不给数（菜单里不写条数）', ()
   assert.equal(countPaperItems('## 今天\n\n一句里带 **粗体** 的话\n'), 0)
 })
 
-test('已读文件：读出来只留 合法id: 合法日期', () => {
+test('已读文件：读出来只留 合法id: 合法日期（老文件只记日子：那天整天算看过）', () => {
   const dir = tempDir()
   const file = join(dir, '新闻-已读.json')
-  writeFileSync(file, JSON.stringify({ 't-ai': '2026-11-10', bad: '不是日期', 't-x': 123, '': '2026-11-10' }), 'utf8')
-  assert.deepEqual(readNewsRead(file), { 't-ai': '2026-11-10' })
+  writeFileSync(file, JSON.stringify({
+    't-ai': '2026-11-10',
+    't-new': { date: '2026-11-11', at: 1000 },
+    bad: '不是日期',
+    't-x': 123,
+    't-y': { date: '坏的', at: 1 },
+    '': '2026-11-10',
+  }), 'utf8')
+  assert.deepEqual(readNewsRead(file), { 't-ai': { date: '2026-11-10', at: Infinity }, 't-new': { date: '2026-11-11', at: 1000 } })
   // 坏了的文件当什么都没看过
   writeFileSync(file, '{oops', 'utf8')
   assert.deepEqual(readNewsRead(file), {})
@@ -87,19 +94,61 @@ test('已读文件：读出来只留 合法id: 合法日期', () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('已读文件：看过一份就把那个主题推到那一天', () => {
+test('已读文件：看过一份就把那个主题推到那一天、那一刻；老的只记日子的照旧写日子', () => {
   const dir = tempDir()
   const file = join(dir, '新闻-已读.json')
-  markNewsRead(file, 't-ai', '2026-11-11')
-  markNewsRead(file, 't-med', '2026-11-10')
-  assert.deepEqual(readNewsRead(file), { 't-ai': '2026-11-11', 't-med': '2026-11-10' })
+  writeFileSync(file, JSON.stringify({ 't-old': '2026-11-01' }), 'utf8')
+  markNewsRead(file, 't-ai', '2026-11-11', 5000)
+  markNewsRead(file, 't-med', '2026-11-10', 6000)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
+    't-old': '2026-11-01',
+    't-ai': { date: '2026-11-11', at: 5000 },
+    't-med': { date: '2026-11-10', at: 6000 },
+  })
   // 再看旧的一份：日期不往回退由调用方管，这里只按写的来
-  markNewsRead(file, 't-ai', '2026-11-09')
-  assert.equal(readNewsRead(file)['t-ai'], '2026-11-09')
+  markNewsRead(file, 't-ai', '2026-11-09', 7000)
+  assert.deepEqual(readNewsRead(file)['t-ai'], { date: '2026-11-09', at: 7000 })
   // 日期不合法就不动
   markNewsRead(file, 't-ai', '11-11')
-  assert.equal(readNewsRead(file)['t-ai'], '2026-11-09')
+  assert.equal(readNewsRead(file)['t-ai'].date, '2026-11-09')
+  // 不给时刻就记现在
+  const before = Date.now()
+  markNewsRead(file, 't-now', '2026-11-12')
+  assert.ok(readNewsRead(file)['t-now'].at >= before)
   rmSync(dir, { recursive: true, force: true })
+})
+
+test('未读：空的、没生成成的那期不算没看，也不亮红点', () => {
+  const papers = {
+    '2026-11-12': { at: 300, items: 0 },
+    '2026-11-11': null,
+    '2026-11-10': { at: 100, items: 2 },
+  }
+  const paperOf = (date) => papers[date]
+  const dates = ['2026-11-12', '2026-11-11', '2026-11-10']
+  // 10 号那期看过了：后面空的、没生成成的都不算新的
+  assert.equal(unreadDate(dates, { date: '2026-11-10', at: 150 }, paperOf), null)
+  // 10 号那期没看过：红点给它，不给空的那份
+  assert.equal(unreadDate(dates, { date: '2026-11-09', at: 0 }, paperOf), '2026-11-10')
+  assert.equal(unreadDate(dates, undefined, paperOf), '2026-11-10')
+  // 只有空的：什么都不算
+  assert.equal(unreadDate(['2026-11-12'], undefined, paperOf), null)
+})
+
+test('未读：同一天又出了一期，比看的时候晚就算新的', () => {
+  const paperOf = () => ({ at: 2000, items: 3 })
+  // 看第一期在 1000，第二期 2000 写成：又算没看
+  assert.equal(unreadDate(['2026-11-12'], { date: '2026-11-12', at: 1000 }, paperOf), '2026-11-12')
+  // 看过第二期（3000）：不算了
+  assert.equal(unreadDate(['2026-11-12'], { date: '2026-11-12', at: 3000 }, paperOf), null)
+  // 老文件只记了那一天：那天整天都算看过
+  assert.equal(unreadDate(['2026-11-12'], '2026-11-12', paperOf), null)
+  // 主题层面也一样
+  const topics = [{ id: 't-ai', name: 'AI 行业' }]
+  const read = { 't-ai': { date: '2026-11-12', at: 1000 } }
+  assert.deepEqual(unreadTopics({ topics, datesOf: () => ['2026-11-12'], read, paperOf: (topic, date) => paperOf(date) }), [
+    { topicId: 't-ai', name: 'AI 行业', date: '2026-11-12' },
+  ])
 })
 
 test('未读：有比「最后看过」新的期就有未读', () => {
@@ -141,8 +190,9 @@ test('菜单：一个主题都没有时只有「添加主题…」', () => {
   assert.deepEqual(calls, ['manage'])
 })
 
-test('菜单：每个主题一项，有未读的标「● 新」，子菜单按天（只写日子，不写条数）', () => {
+test('菜单（11-28）：每个主题一项，有未读的标红点（dot，不写「● 新」），最后是「管理订阅…」；主题里按天（只写日子，不写条数）', () => {
   const opened = []
+  const managed = []
   const items = newsMenuTemplate({
     topics: [
       { id: 't-ai', name: 'AI 行业' },
@@ -152,47 +202,89 @@ test('菜单：每个主题一项，有未读的标「● 新」，子菜单按�
     read: { 't-ai': '2026-11-10', 't-med': '2026-11-11' },
     today: '2026-11-11',
     onOpenIssue: (topicId, date) => opened.push([topicId, date]),
+    onManage: () => managed.push(1),
   })
-  assert.deepEqual(items.map((one) => one.label), ['AI 行业 ● 新', '中医药政策'])
+  assert.deepEqual(items.slice(0, 2).map((one) => [one.label, one.dot]), [['AI 行业', true], ['中医药政策', false]])
+  assert.equal(items[2].type, 'separator')
+  assert.equal(items[3].label, '管理订阅…')
+  items[3].click()
+  assert.deepEqual(managed, [1])
   const days = items[0].submenu
-  assert.deepEqual(days.slice(0, 3).map((one) => one.label), ['今天 11-11', '昨天 11-10', '11-09'])
-  // 子菜单最后：分隔 + 管理订阅…
-  assert.equal(days[days.length - 2].type, 'separator')
-  assert.equal(days[days.length - 1].label, '管理订阅…')
-  // 点一天：打开那一天的新闻对话
+  assert.deepEqual(days.map((one) => one.label), ['今天 11-11', '昨天 11-10', '11-09'], '不到 5 期没有「更多…」，也不再有管理订阅')
   days[0].click()
   assert.deepEqual(opened, [['t-ai', '2026-11-11']])
 })
 
-test('菜单：一份都没有的主题子菜单里一项灰的「无新闻」，后面照旧能管订阅', () => {
+test('菜单：一份都没有的主题子菜单里只有一项灰的「无新闻」', () => {
   const items = newsMenuTemplate({
     topics: [{ id: 't-new', name: '新主题' }],
     datesOf: () => [],
     read: {},
     today: '2026-11-11',
   })
-  const submenu = items[0].submenu
-  assert.equal(submenu[0].label, '无新闻')
-  assert.equal(submenu[0].enabled, false)
-  assert.equal(submenu[2].label, '管理订阅…')
-  assert.equal(submenu[1].type, 'separator')
+  assert.deepEqual(items[0].submenu, [{ label: '无新闻', enabled: false }])
+  assert.equal(items[0].dot, false)
 })
 
-test('菜单：日子最多列最近 7 天', () => {
+test('菜单（11-28）：每个主题最多列最近 5 期，更早的还有就加「更多…」，点了交给 onMore(主题 id)', () => {
   const dates = Array.from({ length: 9 }, (_, i) => `2026-11-${String(11 - i).padStart(2, '0')}`)
+  const more = []
   const items = newsMenuTemplate({
     topics: [{ id: 't-ai', name: 'AI 行业' }],
     datesOf: () => dates,
     read: {},
     today: '2026-11-11',
+    onMore: (id) => more.push(id),
   })
-  const days = items[0].submenu.slice(0, MENU_DAYS)
-  assert.equal(days.length, MENU_DAYS)
-  assert.equal(days[0].label, '今天 11-11')
-  assert.equal(days[1].label, '昨天 11-10')
-  assert.equal(days[6].label, '11-05')
+  assert.equal(MENU_DAYS, 5)
+  const sub = items[0].submenu
+  assert.deepEqual(sub.slice(0, MENU_DAYS).map((one) => one.label), ['今天 11-11', '昨天 11-10', '11-09', '11-08', '11-07'])
+  assert.equal(sub[MENU_DAYS].type, 'separator')
+  assert.equal(sub[MENU_DAYS + 1].label, '更多…')
+  sub[MENU_DAYS + 1].click()
+  assert.deepEqual(more, ['t-ai'])
+  // 正好 5 期：没有「更多…」
+  const five = newsMenuTemplate({ topics: [{ id: 't-ai', name: 'AI 行业' }], datesOf: () => dates.slice(0, 5), today: '2026-11-11' })
+  assert.equal(five[0].submenu.length, 5)
 })
 
+test('菜单：正在生成的主题名字后面写「生成中」，这时不亮红点', () => {
+  const items = newsMenuTemplate({ topics: [{ id: 't-ai', name: 'AI 行业' }], datesOf: () => ['2026-11-11'], read: {}, today: '2026-11-11', busyId: 't-ai' })
+  assert.deepEqual([items[0].label, items[0].dot], ['AI 行业 生成中', false])
+})
+
+test('菜单：正在生成的那一天灰着写「生成中…」，点不开半成品；别的天照旧能点', () => {
+  const opened = []
+  const items = newsMenuTemplate({
+    topics: [{ id: 't-ai', name: 'AI 行业' }, { id: 't-med', name: '中医药政策' }],
+    datesOf: () => ['2026-11-11', '2026-11-10'],
+    read: {},
+    today: '2026-11-11',
+    busyId: 't-ai',
+    busyDate: '2026-11-11',
+    onOpenIssue: (topicId, date) => opened.push([topicId, date]),
+  })
+  const days = items[0].submenu
+  assert.deepEqual(days[0], { label: '今天 11-11 生成中…', enabled: false })
+  days[1].click()
+  assert.deepEqual(opened, [['t-ai', '2026-11-10']])
+  // 不在生成的主题：同一天照旧能点
+  assert.equal(items[1].submenu[0].label, '今天 11-11')
+  assert.equal(typeof items[1].submenu[0].click, 'function')
+})
+
+test('菜单：红点照那一期那页算，空的那期不亮', () => {
+  const items = newsMenuTemplate({
+    topics: [{ id: 't-ai', name: 'AI 行业' }],
+    datesOf: () => ['2026-11-11'],
+    paperOf: () => ({ at: 100, items: 0 }),
+    read: {},
+    today: '2026-11-11',
+  })
+  assert.equal(items[0].dot, false)
+  // 空的那期照旧列着、能点（点开看到「今日无新内容」）
+  assert.equal(typeof items[0].submenu[0].click, 'function')
+})
 test('菜单：错过的那几天也在列表里，写明「未生成：桌伴未运行」', () => {
   const items = newsMenuTemplate({
     topics: [{ id: 't-ai', name: 'AI 行业' }],

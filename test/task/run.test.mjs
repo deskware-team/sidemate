@@ -36,7 +36,7 @@ function harness(over = {}) {
       ? (choice) => over.model(choice, seen)
       : (choice) => (over.noModel
         ? { ok: false, reason: 'key', code: 'Si101', stop: 'noKey', vars: { vendor: 'DeepSeek' }, message: '还没填 DeepSeek 的密钥' }
-        : { ok: true, apiKey: 'test-key', env: { SIDEMATE_KEY_TEST: 'v' }, patchTexts: ['routes'], model: { value: 'deepseek/chat', effort: null }, vendor: '测试通道', free: false }),
+        : { ok: true, apiKey: 'test-key', env: { SIDEMATE_KEY_TEST: 'v' }, patchTexts: ['routes'], model: { value: 'deepseek/chat', effort: null }, vendor: '测试通道' }),
     extensions: ['.docx', '.xlsx', '.pptx', '.pdf', '.csv', '.md', '.txt'],
     // 中途加材料（接着说时贴的）：跟开工那一遍一样拷进工作区（假的：同名拷到工作区根，但真拷文件）
     copyMaterials: over.copyMaterials
@@ -82,6 +82,8 @@ function harness(over = {}) {
     clearWorkspace: over.clearWorkspace
       ? (dir) => over.clearWorkspace(dir, seen)
       : (dir) => { seen.clear.push(dir) },
+    // 现在的模型看不看得了图（不给就当不知道：不带「看不了图」那一句）
+    ...(over.visionOf ? { visionOf: over.visionOf } : {}),
     runTask: (options) => {
       const handle = (over.runTask || defaultRun)(options, seen, { disk, doneRun })
       seen.run.push(options)
@@ -408,16 +410,16 @@ test('k 模型算不通一上来就说，不拷文件', async () => {
 
 test('k2 模型算不通：照它给的码和停工那句说，不 prepare 不 runTask', async () => {
   const h = harness({
-    model: () => ({ ok: false, reason: 'consent', code: 'Si102', stop: 'consent', message: '必须阅读并同意使用须知' }),
+    model: () => ({ ok: false, reason: 'missing', code: 'Si103', stop: 'missing', message: '模型不可用' }),
   })
   h.runner.act({ type: 'send', text: '干活' })
   await settled(h.runner, 'error')
   const v = h.runner.view()
-  assert.equal(v.flow[v.flow.length - 1].text, '必须阅读并同意使用须知')
-  // 没同意使用须知：给「使用须知」那个钮（点了弹须知窗），不是「去设置」
-  assert.deepEqual(v.flow[v.flow.length - 1].buttons.map((b) => b.action), ['consent', 'retry'])
-  assert.equal(v.banner.buttons[0].action, 'consent')
-  assert.equal(v.banner.buttons[0].round, 1)
+  assert.equal(v.flow[v.flow.length - 1].text, '模型不可用')
+  assert.equal(v.banner.code, 'Si103')
+  // 清单里找不到这个模型：给「去设置」，再给「重试」
+  assert.deepEqual(v.flow[v.flow.length - 1].buttons.map((b) => b.action), ['settings', 'retry'])
+  assert.equal(v.banner.buttons[0].action, 'settings')
   assert.equal(h.seen.run.length, 0)
   assert.equal(h.seen.prepare.length, 0)
 })
@@ -1049,7 +1051,7 @@ test('打开新闻对话：接着问带指路那行、产出交到 新闻/<主�
   assert.equal(h.seen.prepare.length, 0, '不重新拷文件')
   // 指路那行是桌伴自己加的：说清楚这不是用户说的，界面上照旧不显示
   assert.equal(h.seen.run[0].prompt, `${copy('deskHint')}${copy('newsHint', { file: copy('report.file') })}\n转成 Word`, '给模型的话带指路那行')
-  assert.equal(h.seen.run[0].prompt, '（桌伴提示，不是用户说的）这份新闻的全文在工作区的「新闻.md」里\n转成 Word')
+  assert.equal(h.seen.run[0].prompt, '（桌伴提示，不是用户说的）这份新闻的全文在工作区的「新闻.md」里。转成 Word 时，来源行里的 [标题](链接) 原样写进同一段，桌伴会把它变成能点的链接\n转成 Word')
   const v = h.runner.view()
   assert.equal(v.flow.some((one) => one.kind === 'user' && one.text === '转成 Word'), true)
   assert.equal(v.flow.some((one) => one.text.includes('「新闻.md」里')), false)
@@ -1074,6 +1076,15 @@ test('打开新闻对话：接着问带指路那行、产出交到 新闻/<主�
   assert.ok(!h.seen.log.some(([event]) => event === 'settle' || event === 'clear-failed'),
     `不该再有 settle / clear-failed：${JSON.stringify(h.seen.log)}`)
   assert.equal(h.runner.view().top.historyId, '', '新任务后不再高亮哪一条')
+})
+
+test('从小岛拖来的没路径的图：存成贴的图，当拖进来的材料', () => {
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('拖来的图')])
+  const h = harness()
+  h.runner.opened({ paths: [], images: [{ bytes: new Uint8Array(png), mime: 'image/png' }] })
+  const v = h.runner.view()
+  assert.deepEqual(v.tags.map((one) => one.name), ['贴的图-1.png'])
+  assert.equal(readFileSync(join(pasteDir(join(h.root, '桌伴')), '贴的图-1.png')).equals(png), true)
 })
 
 // 贴的图和长文字：主进程存成文件、当材料加小签；贴的图-1.png / 贴的文字-1.md 落在 桌伴/贴的/日期 下
@@ -1249,4 +1260,19 @@ test('外部工具服务的配置 dsh 不认：说一行灰字，这一轮照跑
   const note = v.flow.find((one) => one.kind === 'note')
   assert.ok(note, '要有一行灰字')
   assert.equal(note.text, copy('St411'))
+})
+
+test('11-28 e2e：模型看不了图时，任务第一句前面悄悄说一声，接着说不再重复；看得了图就不说', async () => {
+  const blind = harness({ visionOf: () => false })
+  blind.runner.act({ type: 'send', text: '写个通知' })
+  await settled(blind.runner, 'done')
+  assert.equal(blind.seen.run[0].prompt, `${copy('deskHint')}${copy('noVisionHint')}\n写个通知`)
+  assert.match(blind.seen.run[0].prompt, /不要调 office_render 和 read_image/)
+  blind.runner.act({ type: 'send', text: '再补一段' })
+  await settled(blind.runner, 'done')
+  assert.equal(blind.seen.run[1].prompt, '再补一段')
+  const sighted = harness({ visionOf: () => true })
+  sighted.runner.act({ type: 'send', text: '写个通知' })
+  await settled(sighted.runner, 'done')
+  assert.equal(sighted.seen.run[0].prompt, '写个通知')
 })

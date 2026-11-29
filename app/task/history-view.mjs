@@ -134,6 +134,37 @@ export function pageGroups(items, now = Date.now()) {
   }))
 }
 
+// 「全部对话」页筛新闻订阅时（11-28：按主题 + 时间分）：一个主题一组，组名是主题名（取最新那一期的名字），
+// 组按最近出的那一期排；组里一期一行，标题写哪天（今天 11-28 / 昨天 11-27 / 11-26），右边写「N 条」或时间
+export function newsGroups(items, now = Date.now()) {
+  const list = (Array.isArray(items) ? items : [])
+    .filter((one) => one && typeof one === 'object' && one.kind === 'news' && Number.isFinite(Number(one.updatedAt)))
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+  const groups = new Map()
+  for (const one of list) {
+    const key = String(one.topicId || one.topicName || one.title || '')
+    if (!groups.has(key)) groups.set(key, { label: String(one.topicName || one.title || ''), rows: [] })
+    groups.get(key).rows.push({
+      id: String(one.id ?? ''),
+      title: one.issueDate ? issueLabel(one.issueDate, now) : String(one.title ?? ''),
+      status: markerStatus(one),
+      meta: [newsMeta(one, now)],
+    })
+  }
+  return [...groups.values()]
+}
+
+// 那一期哪天：今天 11-28、昨天 11-27、11-26（跨年写全）
+function issueLabel(date, now) {
+  const [y, m, d] = String(date).split('-').map(Number)
+  const day = new Date(y, m - 1, d)
+  const nowDate = new Date(now)
+  const short = `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+  if (sameDay(day, nowDate)) return `${t('history.today')} ${short}`
+  if (sameDay(day, yesterdayOf(nowDate))) return `${t('history.yesterday')} ${short}`
+  return y === nowDate.getFullYear() ? short : String(date)
+}
+
 // 行里的状态标记：只认 running 和 unread，别的当没有
 function markerStatus(one) {
   const status = String(one?.status ?? '')
@@ -150,10 +181,13 @@ function newsMeta(one, now) {
 
 // 拿列表用的参数：输入框的尾巴去掉，不认的类型都当不限
 // 搜索已经能匹配文件夹名（见 history.mjs 的 matchQuery），不用再按文件夹筛
-export function listParams({ query = '', kind = '' } = {}) {
+export function listParams({ query = '', kind = '', topic = '' } = {}) {
+  const k = kind === 'task' || kind === 'news' ? kind : null
   return {
     query: String(query ?? '').trim(),
-    kind: kind === 'task' || kind === 'news' ? kind : null,
+    kind: k,
+    // 只看一个新闻主题（右键「更多」带过来的）：只在筛新闻订阅时管用
+    ...(k === 'news' && topic ? { topic: String(topic) } : {}),
   }
 }
 

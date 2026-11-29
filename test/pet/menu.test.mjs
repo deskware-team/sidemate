@@ -52,10 +52,11 @@ test('右键小岛：菜单弹得出、项也齐；左键还点得动；托盘�
     // 没有未捕获异常：showMenu 里少 import 一个函数，这里会记到 ReferenceError
     assert.deepEqual(uncaught, [])
 
-    // 右键弹过一次菜单，五样都在（label 以 petMenuTemplate 实际的为准）
+    // 右键弹过一次菜单，四样都在、没有「最近」（11-28；label 以 petMenuTemplate 实际的为准）
     assert.equal(popups.length, 1, `popup 叫了 ${popups.length} 次`)
     const labels = popups[0].map((item) => item.label || item.type)
-    for (const want of ['新闻订阅', '新任务', '最近', '设置', '退出']) {
+    assert.equal(labels.includes('最近'), false)
+    for (const want of ['新闻订阅', '新任务', '设置', '退出']) {
       assert.ok(labels.includes(want), `菜单里没有「${want}」：${labels.join('、')}`)
     }
 

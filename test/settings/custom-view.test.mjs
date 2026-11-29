@@ -251,3 +251,75 @@ test('自定义模型弹窗：加一个模型时条目的名字和地址是定�
     delete global.document
   }
 })
+
+test('自定义模型弹窗：「测试」只测不存，「保存」不再先测；最后一次测试没通照样存，并告诉主进程没测通（11-29）', async () => {
+  const doc = makeDocument()
+  global.document = doc
+  const probed = []
+  const saves = []
+  global.window = {
+    settings: {
+      probe: async (form) => { probed.push(form); return { ok: false, message: '密钥无效 · Si401 错误' } },
+      saveCustom: async (form, options) => { saves.push({ form, options }); return { ok: true, rows: [], message: options?.tested === 'failed' ? '没测通，先存下了' : '' } },
+    },
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+  try {
+    let saved = null
+    openCustomDialog(PAYLOAD, { onSaved: (view) => { saved = view } })
+    const overlay = doc.body.children[0]
+    const inputs = []
+    const walk = (node) => {
+      if (node.tagName === 'INPUT') inputs.push(node)
+      for (const child of node.children) walk(child)
+    }
+    walk(overlay)
+    const [name, base, key, id, ctx, max] = inputs
+    name.value = '我的模型'
+    base.value = 'https://x.example/v1'
+    key.value = 'demo-key-value'
+    id.value = 'm1'
+    ctx.value = '128000'
+    max.value = '8192'
+    for (const one of [id, ctx, max]) one.dispatch('input')
+    assert.equal(findByText(overlay, '测试并保存'), null, '不再有「测试并保存」')
+    const save = findByText(overlay, '保存')
+    assert.equal(save.disabled, false, '标准三项齐了就能保存，不用先测')
+    findByText(overlay, '测试').click()
+    await tick()
+    assert.equal(probed.length, 1)
+    assert.equal(saves.length, 0, '测试不存')
+    save.click()
+    await tick()
+    assert.equal(probed.length, 1, '保存不再测一遍')
+    assert.equal(saves.length, 1)
+    assert.equal(saves[0].options.tested, 'failed')
+    assert.equal(saved.message, '没测通，先存下了')
+    assert.equal(doc.body.children.length, 0, '存好关掉弹窗')
+    // 测完又改了钥匙再存：测的结果不算数
+    openCustomDialog(PAYLOAD, {})
+    const again = doc.body.children[0]
+    const more = []
+    const walk2 = (node) => {
+      if (node.tagName === 'INPUT') more.push(node)
+      for (const child of node.children) walk2(child)
+    }
+    walk2(again)
+    const [, base2, key2, id2, ctx2, max2] = more
+    base2.value = 'https://x.example/v1'
+    key2.value = 'a'
+    id2.value = 'm1'
+    ctx2.value = '128000'
+    max2.value = '8192'
+    for (const one of [id2, ctx2, max2]) one.dispatch('input')
+    findByText(again, '测试').click()
+    await tick()
+    key2.value = 'b'
+    findByText(again, '保存').click()
+    await tick()
+    assert.equal(saves[1].options.tested, '')
+  } finally {
+    delete global.document
+    delete global.window
+  }
+})

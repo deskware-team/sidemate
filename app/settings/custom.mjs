@@ -1,14 +1,13 @@
 // 「加一个自定义模型」弹窗的纯逻辑：表单怎么校验、预设怎么填字段、
-// 「测试并保存」怎么走。不引 electron，node --test 直接测。
-// 钥匙原文只在 testAndSave 和 probeInput 内部用一下，不进返回值、不进 rows。
+// 「测试」测什么、「保存」怎么存（测没测通都能存）。不引 electron，node --test 直接测。
+// 钥匙原文只在 saveForm、testAndSave 和 probeInput 内部用一下，不进返回值、不进 rows。
 
 import { EFFORTS, EFFORT_LABELS, PRESETS, THINKING_FORMATS, addCustom, loadCatalog, normalizeModel, saveCatalog, updateEntry } from '../models/catalog.mjs'
-import { createConsent } from '../models/consent.mjs'
 import { modelRows } from './models.mjs'
 import { t } from '../copy/copy.mjs'
 import { errorLine, errorLineText } from '../copy/line.mjs'
 
-// 没填模型 ID 时保存按钮的说明，也是 testAndSave 的回话
+// 没填模型 ID 时保存按钮的说明，也是 saveForm 的回话
 export const NO_MODEL_TEXT = t('custom.needId')
 export const NO_KEY_TEXT = t('custom.keyRequired')
 
@@ -39,6 +38,20 @@ export function blankForm() {
     baseUrl: '',
     key: '',
     model: blankModel(),
+  }
+}
+
+// 首次运行「自己配置」那几格拼成这份表单：名字不填就用模型 ID；上下文、最大输出给的不是正整数就当没填
+export function quickForm(input = {}) {
+  const num = (v) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? n : null }
+  const id = String(input.modelId ?? '').trim()
+  return {
+    ...blankForm(),
+    name: String(input.name ?? '').trim() || id,
+    protocol: input.protocol === 'anthropic' ? 'anthropic' : 'openai',
+    baseUrl: String(input.baseUrl ?? '').trim(),
+    key: String(input.key ?? '').trim(),
+    model: { ...blankModel(), id, name: id, contextWindow: num(input.contextWindow), maxTokens: num(input.maxOutput) },
   }
 }
 
@@ -225,7 +238,6 @@ export function dialogPayload(catalog, id, options) {
 function viewOf(files, keyring) {
   return {
     hasKey: (id) => keyring?.has(id) === true,
-    consent: createConsent({ file: files.consent }).status(),
   }
 }
 
@@ -257,23 +269,15 @@ export function catalogAfter(catalog, form) {
   return { ok: true, catalog: added.catalog }
 }
 
-// 「测试并保存」：先用这个模型测，通了才写；存钥匙先于写清单，免得留下没钥匙的半截条目。
-// 改已有的钥匙框空着就用原来的钥匙测，也只有填了新钥匙才换。
-// guard：存之前问一句「这次改动要不要重起 dsh」（问过了就照旧存）。
+// 「测试并保存」：先用这个模型测，通了才写（只剩首次运行里的智谱那条路还这样走）。
 export async function testAndSave(files, keyring, form, { probe, guard } = {}) {
   const base = formOf(form)
-  const view = viewOf(files, keyring)
-  // detail：清单校验哪条没过（英文短句），设置窗记进日志，界面只说那一类
-  const fail = (message, detail = '') => ({ ok: false, message, detail, rows: modelRows({ catalog: loadCatalog(files.catalog), ...view }) })
-
+  const fail = (message) => ({ ok: false, message, detail: '', rows: modelRows({ catalog: loadCatalog(files.catalog), ...viewOf(files, keyring) }) })
   const missing = missingText(base)
   if (missing) return fail(missing)
-
   const input = formToEntry(base)
-  const newKey = String(base.key ?? '').trim()
-  const key = newKey || storedKey(keyring, base.id)
+  const key = String(base.key ?? '').trim() || storedKey(keyring, base.id)
   if (!key) return fail(NO_KEY_TEXT)
-
   if (typeof probe !== 'function') return fail(t('custom.probeMissing'))
   let probed
   try {
@@ -286,11 +290,31 @@ export async function testAndSave(files, keyring, form, { probe, guard } = {}) {
   if (!probed || probed.ok !== true) {
     const kind = probed && probed.kind
     if (!SAVEABLE_KINDS.has(kind)) return fail((probed && probed.message) || PROBE_FAIL_LINE)
-    const key = SAVED_NOTES[kind] || SAVED_NOTES.other
-    note = key === 'custom.savedWithError'
-      ? t(key, { error: (probed && (probed.raw || probed.message)) || '' })
-      : t(key)
+    const which = SAVED_NOTES[kind] || SAVED_NOTES.other
+    note = which === 'custom.savedWithError'
+      ? t(which, { error: (probed && (probed.raw || probed.message)) || '' })
+      : t(which)
   }
+  return saveForm(files, keyring, base, { guard, note })
+}
+
+// 「保存」：填了什么存什么，不再先测（模型 ID、上下文、最大输出、密钥这几样没填才拦）；
+// 存钥匙先于写清单，免得留下没钥匙的半截条目。改已有的钥匙框空着就沿用原来的钥匙，填了新钥匙才换。
+// tested 是页面上最后一次「测试」的结果：'failed' 就回一句「没测通，先存下了」（灰字）。
+// guard：存之前问一句「这次改动要不要重起 dsh」（问过了就照旧存）。
+export async function saveForm(files, keyring, form, { guard, tested = '', note = '' } = {}) {
+  const base = formOf(form)
+  const view = viewOf(files, keyring)
+  // detail：清单校验哪条没过（英文短句），设置窗记进日志，界面只说那一类
+  const fail = (message, detail = '') => ({ ok: false, message, detail, rows: modelRows({ catalog: loadCatalog(files.catalog), ...view }) })
+
+  const missing = missingText(base)
+  if (missing) return fail(missing)
+
+  const newKey = String(base.key ?? '').trim()
+  const key = newKey || storedKey(keyring, base.id)
+  if (!key) return fail(NO_KEY_TEXT)
+  if (!note && tested === 'failed') note = t('common.savedUnverified')
 
   const catalog = loadCatalog(files.catalog)
   // 改完的清单先算出来（还不写盘）：要不要重起 dsh 要拿它跟现在的比

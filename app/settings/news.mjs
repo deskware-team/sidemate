@@ -312,14 +312,14 @@ export function newsView(file, options = {}) {
       date: todayString(new Date(Number(now))),
     })
   }
-  // 能不能订：模型能联网搜才成——只认 DeepSeek 自带的联网搜索。规则跟生成那头同一份。
-  const ready = newsReady({ hasSearchKey: options.hasKey === true })
+  // 能不能生成：现在有联网搜索（通行证或 DeepSeek，options.search）才成
+  const ready = newsReady({ search: options.search })
   return {
     topics,
     canAdd: topics.length < MAX_TOPICS,
     max: MAX_TOPICS,
-    // 没有 DeepSeek 密钥、也没有开着的搜索工具：页面上方提醒一句
-    notice: options.hasKey === true || options.hasSearchTool === true ? '' : t('newsPage.noSearch'),
+    // 没有联网搜索、也没有开着的搜索工具：页面上方提醒一句（登着通行证的不提，11-29）
+    notice: ready.ok || options.hasSearchTool === true ? '' : t('newsPage.noSearch'),
     hasKey: options.hasKey === true,
     hasSearchTool: options.hasSearchTool === true,
     ready: ready.ok,

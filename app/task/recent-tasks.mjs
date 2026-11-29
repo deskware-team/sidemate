@@ -1,4 +1,4 @@
-// 只读扫出还有产出的旧任务；也保存宠右键「最近的文件夹」的纯菜单模板。
+// 只读扫出还有产出的旧任务（任务窗那头用；小岛右键「最近」11-28 起去掉了）。
 // 任务都在程序数据目录的 tasks\ 下，文件夹名是 14 位数字（年月日时分+两位随机数）。
 // 成品留在任务文件夹根目录：根目录下有文件就算这个任务有产出。
 // 菜单里写「11-15 任务名」：日期从文件夹名里取，任务名从那条对话记录里取（不看文件夹名）。
@@ -6,7 +6,6 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { appPaths } from '../paths.mjs'
-import { t } from '../copy/copy.mjs'
 
 function outputEntry(fs, dir, name) {
   try {
@@ -59,22 +58,4 @@ export function recentTasks(root, fs = { readdirSync, statSync, readFileSync }) 
   }
   found.sort((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name, 'zh'))
   return found.slice(0, 5)
-}
-
-// 回调只从本函数拿到的条目闭包取路径，菜单本身不收外部路径。
-export function recentMenuTemplate(folders, tasks, allTasks, actions = {}) {
-  const submenu = []
-  for (const dir of folders) {
-    submenu.push({ label: dir.name, click: () => actions.openFolder?.(dir.dir) })
-  }
-  if (folders.length && tasks.length) submenu.push({ type: 'separator' })
-  for (const task of tasks) {
-    submenu.push({ label: task.name, click: () => actions.openTask?.(task.out) })
-  }
-  if (!folders.length && !tasks.length) submenu.push({ label: t('menu.recentEmpty'), enabled: false })
-  if (allTasks) {
-    if (submenu.length) submenu.push({ type: 'separator' })
-    submenu.push({ label: t('menu.allTasks'), click: () => actions.openAll?.(allTasks) })
-  }
-  return { label: t('menu.recent'), submenu }
 }

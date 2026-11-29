@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { loadCatalog, removeEntry, saveCatalog } from '../../app/models/catalog.mjs'
+import { addCustom, loadCatalog, saveCatalog } from '../../app/models/catalog.mjs'
 import { modelFiles } from '../../app/models/files.mjs'
 import { createKeyring } from '../../app/models/keys.mjs'
 import { probeDeepseek } from '../../app/models/probe.mjs'
@@ -14,8 +14,6 @@ import {
   canSubmit,
   deepseekChoice,
   firstStep,
-  kiloChoice,
-  saveKilo,
   guideView,
   needFirstRun,
   saveDeepseek,
@@ -80,9 +78,8 @@ test('a submit button needs a key and must not be busy', () => {
   assert.equal(canSubmit(`  ${DEEPSEEK_KEY}  `, true), false)
 })
 
-test('the fixed defaults point at the builtin entries', () => {
+test('the fixed default points at the builtin DeepSeek entry', () => {
   assert.deepEqual(deepseekChoice(), { entry: 'deepseek', model: 'deepseek-flash', effort: null })
-  assert.deepEqual(kiloChoice(), { entry: 'kilo', model: 'kilo-auto/free', effort: null })
 })
 
 test('the zhipu form carries the preset and the key', () => {
@@ -97,8 +94,8 @@ test('the zhipu form carries the preset and the key', () => {
 
 test('the zhipu default goes to the newly added last row', () => {
   const rows = [
-    { id: 'kilo', kind: 'kilo' },
     { id: 'deepseek', kind: 'deepseek' },
+    { id: 'custom', kind: 'custom' },
     { id: 'c-zhipu', kind: 'custom' },
   ]
   assert.deepEqual(zhipuChoice(rows), { entry: 'c-zhipu', model: 'glm-4.7-flash', effort: null })
@@ -109,10 +106,10 @@ test('the zhipu default goes to the newly added last row', () => {
 test('applyDefault writes the catalog only for a legal choice', () => {
   const one = stage()
   try {
-    // setDefault 只看条目和模型在不在清单里：内置两条都在，写得进去
-    const back = applyDefault(one.files, kiloChoice())
+    // setDefault 只看条目、模型在不在清单里，档位这个模型有没有：内置 DeepSeek 的「高」写得进去
+    const back = applyDefault(one.files, { ...deepseekChoice(), effort: 'high' })
     assert.equal(back.ok, true)
-    assert.deepEqual(defaultOf(one.files), { entry: 'kilo', model: 'kilo-auto/free', effort: null })
+    assert.deepEqual(defaultOf(one.files), { entry: 'deepseek', model: 'deepseek-flash', effort: 'high' })
     const missing = applyDefault(one.files, { entry: 'no-such', model: 'x', effort: null })
     assert.equal(missing.ok, false)
     // 批注把「没有这个条目」删了，只剩一句存不上
@@ -121,7 +118,7 @@ test('applyDefault writes the catalog only for a legal choice', () => {
     assert.equal(badModel.ok, false)
     assert.equal(badModel.message, '配置错误')
     // 写坏的那次不动盘上的文件
-    assert.deepEqual(defaultOf(one.files), { entry: 'kilo', model: 'kilo-auto/free', effort: null })
+    assert.deepEqual(defaultOf(one.files), { entry: 'deepseek', model: 'deepseek-flash', effort: 'high' })
   } finally {
     one.done()
   }
@@ -226,9 +223,12 @@ test('saveDeepseek with an empty key sends nothing and answers Si101', async () 
 test('saveDeepseek keeps the chosen default when the user had picked another entry', async () => {
   const one = stage()
   try {
-    // 先把默认换成 Kilo（清单里本来就有这条），再存 DeepSeek：默认要回到 deepseek
-    assert.equal(applyDefault(one.files, kiloChoice()).ok, true)
-    assert.equal(defaultOf(one.files).entry, 'kilo')
+    // 先加一条自定义、把默认换过去，再存 DeepSeek：默认要回到 deepseek
+    const added = addCustom(loadCatalog(one.files.catalog), { name: '自定', protocol: 'openai', baseUrl: 'https://a.example/v1', models: [{ id: 'm1' }] })
+    assert.equal(added.ok, true)
+    saveCatalog(one.files.catalog, added.catalog)
+    assert.equal(applyDefault(one.files, { entry: added.id, model: 'm1', effort: null }).ok, true)
+    assert.equal(defaultOf(one.files).entry, added.id)
     const back = await saveDeepseek({ files: one.files, keyring: one.keyring, key: DEEPSEEK_KEY, probe: async ({ key }) => ({ ok: true, message: '通了。' }) })
     assert.equal(back.ok, true)
     assert.deepEqual(defaultOf(one.files), { entry: 'deepseek', model: 'deepseek-flash', effort: null })
@@ -315,50 +315,59 @@ test('the files on disk never hold the key in the clear', async () => {
   }
 })
 
-test('saveKilo adds the entry back when it was deleted and sets the default', () => {
-  const one = stage()
-  try {
-    // 清单里删掉 Kilo：首次运行再选它，要把条目加回来
-    const catalog = loadCatalog(one.files.catalog)
-    const removed = removeEntry(catalog, 'kilo')
-    assert.equal(removed.ok, true)
-    saveCatalog(one.files.catalog, removed.catalog)
-    const back = saveKilo(one.files)
-    assert.equal(back.ok, true)
-    const entry = loadCatalog(one.files.catalog).entries.find((item) => item.id === 'kilo')
-    assert.equal(entry.baseUrl, 'https://ai-gateway.kilo.ai/api/v1')
-    assert.equal(entry.models[0].id, 'kilo-auto/free')
-    assert.deepEqual(defaultOf(one.files), { entry: 'kilo', model: 'kilo-auto/free', effort: null })
-  } finally {
-    one.done()
-  }
-})
-
-test('首次运行四个入口：DeepSeek 在上面，下面三个小框是智谱、自定义、Kilo', () => {
+test('首次运行三个入口：DeepSeek 在上面，下面两个小框是桌伴通行证、自己配置（智谱拿掉，0.4.1 下线的那条也拿掉）', () => {
   const html = readFileSync(new URL('../../app/byok/page.html', import.meta.url), 'utf8')
   // DeepSeek 那块在上面
-  assert.ok(html.indexOf('id="deepseek-key"') < html.indexOf('id="others"'), 'DeepSeek 要在三个小框上面')
-  // 下面三个小框
-  for (const id of ['to-zhipu', 'to-custom', 'to-kilo']) {
+  assert.ok(html.indexOf('id="deepseek-key"') < html.indexOf('id="others"'), 'DeepSeek 要在两个小框上面')
+  // 下面两个小框
+  for (const id of ['to-pass', 'to-custom']) {
     assert.ok(html.includes(`id="${id}"`), `缺少入口 ${id}`)
   }
-  // 三个小框的次序：智谱、自定义、Kilo
-  assert.ok(html.indexOf('id="to-zhipu"') < html.indexOf('id="to-custom"'))
-  assert.ok(html.indexOf('id="to-custom"') < html.indexOf('id="to-kilo"'))
+  assert.equal(html.includes('id="to-zhipu"'), false, '智谱入口拿掉了')
+  assert.equal(html.match(/class="other"/g).length, 2, '只剩两个小框')
+  // 两个小框的次序：桌伴通行证、自己配置
+  assert.ok(html.indexOf('id="to-pass"') < html.indexOf('id="to-custom"'))
 })
 
-test('首次运行的 Kilo：同意之后条目加回清单，默认换过去', () => {
+test('自己配置在首次运行里：缺地址、缺模型 ID 先说；「保存」不测、测没测通都存下，默认设到新条目的这个模型', async () => {
+  const { saveCustom } = await import('../../app/byok/first.mjs')
   const one = stage()
   try {
-    const back = saveKilo(one.files)
-    assert.equal(back.ok, true)
-    const entry = loadCatalog(one.files.catalog).entries.find((item) => item.id === 'kilo')
-    assert.equal(entry.baseUrl, 'https://ai-gateway.kilo.ai/api/v1')
-    assert.equal(entry.models[0].id, 'kilo-auto/free')
-    assert.equal(entry.models[0].contextWindow, 256000)
-    assert.equal(entry.models[0].maxTokens, 32000)
-    assert.deepEqual(defaultOf(one.files), { entry: 'kilo', model: 'kilo-auto/free', effort: null })
+    const input = { name: '我的 Qwen', protocol: 'openai', baseUrl: 'https://x.example/v1', key: 'demo-key-qwen-value', modelId: 'qwen-max', contextWindow: '128000', maxOutput: '8192' }
+    assert.equal((await saveCustom({ files: one.files, keyring: one.keyring, input: { ...input, baseUrl: ' ' } })).message, '请填写接口地址')
+    assert.equal((await saveCustom({ files: one.files, keyring: one.keyring, input: { ...input, modelId: '' } })).message, '请填写模型 ID')
+    assert.equal((await saveCustom({ files: one.files, keyring: one.keyring, input: { ...input, maxOutput: 'abc' } })).ok, false)
+    assert.equal((await saveCustom({ files: one.files, keyring: one.keyring, input: { ...input, key: ' ' } })).ok, false, '密钥空着还是拦')
+    // 没测过：照存，接着往下走，不多说话
+    const back = await saveCustom({ files: one.files, keyring: one.keyring, input })
+    assert.deepEqual(back, { ok: true, message: '' })
+    const entry = loadCatalog(one.files.catalog).entries.find((item) => item.kind === 'custom' && item.name === '我的 Qwen')
+    assert.ok(entry)
+    assert.equal(entry.models[0].id, 'qwen-max')
+    assert.equal(one.keyring.read(entry.id), 'demo-key-qwen-value')
+    assert.deepEqual(defaultOf(one.files), { entry: entry.id, model: 'qwen-max', effort: null })
+    // 最后一次测试没通：照样存下、默认换过去，第三页写一句「没测通，先存下了」
+    const unverified = await saveCustom({ files: one.files, keyring: one.keyring, input: { ...input, name: '没测通的', modelId: 'qwen-plus' }, tested: 'failed' })
+    assert.deepEqual(unverified, { ok: true, message: '没测通，先存下了' })
+    const second = loadCatalog(one.files.catalog).entries.find((item) => item.kind === 'custom' && item.name === '没测通的')
+    assert.deepEqual(defaultOf(one.files), { entry: second.id, model: 'qwen-plus', effort: null })
   } finally {
     one.done()
   }
+})
+
+test('自己配置的「测试」：只测不存，缺什么先说，测不通说原因', async () => {
+  const { probeCustom } = await import('../../app/byok/first.mjs')
+  const seen = []
+  const probe = async (args) => {
+    seen.push(args)
+    return args.key === 'good-key-value' ? { ok: true, message: '测试成功' } : { ok: false, kind: 'key', message: '密钥无效 · Si401 错误' }
+  }
+  const input = { protocol: 'anthropic', baseUrl: 'https://x.example/v1', key: 'good-key-value', modelId: 'm1', contextWindow: '128000', maxOutput: '8192' }
+  assert.deepEqual(await probeCustom({ input, probe }), { ok: true, message: '测试成功' })
+  assert.deepEqual(seen[0], { protocol: 'anthropic', baseUrl: 'https://x.example/v1', key: 'good-key-value', model: 'm1' })
+  assert.deepEqual(await probeCustom({ input: { ...input, key: 'bad-key-value' }, probe }), { ok: false, message: '密钥无效 · Si401 错误' })
+  assert.deepEqual(await probeCustom({ input: { ...input, baseUrl: '' }, probe }), { ok: false, message: '请填写接口地址' })
+  assert.equal(seen.length, 2, '缺地址不发请求')
+  assert.equal((await probeCustom({ input, probe: async () => { throw new Error('offline') } })).ok, false)
 })

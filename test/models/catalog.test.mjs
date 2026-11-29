@@ -8,7 +8,6 @@ import {
   EFFORT_LABELS,
   PRESETS,
   addCustom,
-  addKilo,
   defaults,
   entryDetail,
   limitOf,
@@ -22,6 +21,7 @@ import {
   usable,
   validateEntry,
 } from '../../app/models/catalog.mjs'
+import { sidepassEntry } from '../../app/models/sidepass.mjs'
 
 function scratch() {
   return mkdtempSync(join(tmpdir(), 'sidemate-models-'))
@@ -61,45 +61,23 @@ test('档位、标签和预设按定好的值导出', () => {
   ])
 })
 
-test('初始清单是 Kilo 和 DeepSeek 两条', () => {
+test('初始清单只有 DeepSeek 一条', () => {
   const catalog = defaults()
   assert.equal(catalog.version, 1)
   assert.deepEqual(catalog.default, { entry: 'deepseek', model: 'deepseek-flash', effort: null })
-  const [kilo, deepseek] = catalog.entries
-  assert.equal(kilo.id, 'kilo')
-  // kind 这一档是「这条线路不用密钥」的意思
-  assert.equal(kilo.kind, 'free')
-  assert.equal(kilo.name, 'Kilo 模型')
-  assert.equal(kilo.protocol, 'openai')
-  assert.equal(kilo.baseUrl, 'https://ai-gateway.kilo.ai/api/v1')
-  assert.equal(kilo.keyless, undefined)
-  assert.equal(kilo.concurrency, 1)
-  assert.deepEqual(kilo.models, [
-    {
-      id: 'kilo-auto/free',
-      name: 'Kilo 模型',
-      contextWindow: 256000,
-      maxTokens: 32000,
-      efforts: [],
-      effortValues: {},
-      vision: false,
-      thinkingFormat: null,
-      singleConcurrent: true,
-      auto: {},
-    },
-  ])
-  assert.equal(deepseek.id, 'deepseek')
+  assert.deepEqual(catalog.entries.map((entry) => entry.id), ['deepseek'])
+  const [deepseek] = catalog.entries
   assert.equal(deepseek.kind, 'deepseek')
   assert.equal(deepseek.protocol, 'anthropic')
   assert.equal(deepseek.baseUrl, 'https://api.deepseek.com/anthropic')
+  assert.equal(deepseek.concurrency, 0)
   assert.equal(deepseek.models[0].id, 'deepseek-flash')
   assert.equal(deepseek.models[0].vision, true)
-  assert.deepEqual(validateEntry(kilo), [])
   assert.deepEqual(validateEntry(deepseek), [])
 })
 
 test('内置 DeepSeek 带四档思考，没有 medium', () => {
-  const [, deepseek] = defaults().entries
+  const [deepseek] = defaults().entries
   assert.deepEqual(deepseek.models[0].efforts, ['off', 'low', 'high', 'max'])
   assert.equal(deepseek.models[0].efforts.includes('medium'), false)
 })
@@ -210,7 +188,7 @@ test('智谱预设补出 GLM-4.7-Flash', () => {
       auto: {},
     },
   ])
-  assert.equal(before.entries.length, 2)
+  assert.equal(before.entries.length, 1)
   assert.equal(before.entries.some((item) => item.id === 'c-zhipu'), false)
 })
 
@@ -252,7 +230,7 @@ test('校验不过就不进清单', () => {
   assert.ok(bad.errors.includes('至少添加一个模型'))
   assert.equal(bad.detail, 'baseUrl is not https; no models')
   assert.equal(bad.catalog, before)
-  assert.equal(before.entries.length, 2)
+  assert.equal(before.entries.length, 1)
 })
 
 test('updateEntry 改条目，坏补丁原样退回', () => {
@@ -274,43 +252,17 @@ test('updateEntry 改条目，坏补丁原样退回', () => {
   assert.equal(missing.detail, 'no entry: nope')
 })
 
-test('Kilo 删得掉，DeepSeek 删不掉', () => {
-  const removedKilo = removeEntry(defaults(), 'kilo')
-  assert.equal(removedKilo.ok, true)
-  assert.equal(removedKilo.catalog.entries.some((item) => item.id === 'kilo'), false)
+test('自定义删得掉，DeepSeek 删不掉', () => {
+  const added = addCustom(defaults(), customEntry())
+  const removed = removeEntry(added.catalog, 'custom')
+  assert.equal(removed.ok, true)
+  assert.equal(removed.catalog.entries.some((item) => item.id === 'custom'), false)
   assert.equal(removeEntry(defaults(), 'deepseek').ok, false)
   assert.equal(removeEntry(defaults(), 'nope').ok, false)
 })
 
-test('Kilo 删掉以后能加回来，地址和模型照常量写', () => {
-  const removed = removeEntry(defaults(), 'kilo')
-  const added = addKilo(removed.catalog)
-  assert.equal(added.ok, true)
-  const entry = added.catalog.entries.find((item) => item.id === 'kilo')
-  assert.equal(entry.baseUrl, 'https://ai-gateway.kilo.ai/api/v1')
-  assert.equal(entry.models[0].id, 'kilo-auto/free')
-  assert.equal(entry.models[0].contextWindow, 256000)
-  assert.equal(entry.models[0].maxTokens, 32000)
-  assert.equal(entry.concurrency, 1)
-})
-
-test('读清单不再补回 Kilo：删掉就是删掉了', () => {
-  const dir = scratch()
-  try {
-    const file = join(dir, 'models.json')
-    const removed = removeEntry(defaults(), 'kilo')
-    saveCatalog(file, removed.catalog)
-    const loaded = loadCatalog(file)
-    assert.equal(loaded.entries.some((item) => item.id === 'kilo'), false)
-    assert.equal(loaded.entries.some((item) => item.id === 'deepseek'), true)
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 test('每把密钥的并发上限：按条目取，0 是不限', () => {
   const base = defaults()
-  assert.equal(limitOf(base, 'kilo'), 1)
   assert.equal(limitOf(base, 'deepseek'), 0)
   assert.equal(limitOf(base, 'nope'), 0)
   const custom = addCustom(base, { preset: 'zhipu' })
@@ -362,9 +314,9 @@ test('删掉默认条目后默认回到 DeepSeek', () => {
 
 test('设默认要条目模型都在，档位要模型支持', () => {
   const base = defaults()
-  const toKilo = setDefault(base, { entry: 'kilo', model: 'kilo-auto/free', effort: null })
-  assert.equal(toKilo.ok, true)
-  assert.deepEqual(toKilo.catalog.default, { entry: 'kilo', model: 'kilo-auto/free', effort: null })
+  const toDeepseek = setDefault(base, { entry: 'deepseek', model: 'deepseek-flash', effort: null })
+  assert.equal(toDeepseek.ok, true)
+  assert.deepEqual(toDeepseek.catalog.default, { entry: 'deepseek', model: 'deepseek-flash', effort: null })
   assert.equal(setDefault(base, { entry: 'nope', model: 'm1', effort: null }).ok, false)
   assert.equal(setDefault(base, { entry: 'deepseek', model: 'nope', effort: null }).ok, false)
   assert.equal(setDefault(base, { entry: 'deepseek', model: 'deepseek-flash', effort: 'low' }).ok, true)
@@ -375,18 +327,18 @@ test('设默认要条目模型都在，档位要模型支持', () => {
   assert.deepEqual(picked.catalog.default, { entry: 'custom', model: 'm', effort: 'high' })
 })
 
-test('能选哪些：没同意没钥匙、只同意、有钥匙', () => {
+test('能选哪些：有钥匙的才算', () => {
   const base = defaults()
-  assert.deepEqual(usable(base, { hasKey: () => false, consented: false }), [])
-  assert.deepEqual(usable(base, { hasKey: () => false, consented: true }), [
-    { entry: 'kilo', model: 'kilo-auto/free', name: 'Kilo 模型', efforts: [] },
+  assert.deepEqual(usable(base, { hasKey: () => false }), [])
+  assert.deepEqual(usable(base, { hasKey: (id) => id === 'deepseek' }), [
+    { entry: 'deepseek', model: 'deepseek-flash', name: 'DeepSeek', efforts: ['off', 'low', 'high', 'max'] },
   ])
   const zhipu = addCustom(base, { preset: 'zhipu' }).catalog
-  assert.deepEqual(usable(zhipu, { hasKey: (id) => id === 'c-zhipu', consented: false }), [
+  assert.deepEqual(usable(zhipu, { hasKey: (id) => id === 'c-zhipu' }), [
     { entry: 'c-zhipu', model: 'glm-4.7-flash', name: 'GLM-4.7-Flash', efforts: [] },
   ])
-  assert.deepEqual(usable(zhipu, { hasKey: (id) => id === 'c-zhipu', consented: true }), [
-    { entry: 'kilo', model: 'kilo-auto/free', name: 'Kilo 模型', efforts: [] },
+  assert.deepEqual(usable(zhipu, { hasKey: () => true }), [
+    { entry: 'deepseek', model: 'deepseek-flash', name: 'DeepSeek', efforts: ['off', 'low', 'high', 'max'] },
     { entry: 'c-zhipu', model: 'glm-4.7-flash', name: 'GLM-4.7-Flash', efforts: [] },
   ])
   const local = {
@@ -404,8 +356,8 @@ test('能选哪些：没同意没钥匙、只同意、有钥匙', () => {
     ],
   }
   // 自定义条目都要钥匙：没有钥匙就选不了
-  assert.deepEqual(usable(local, { hasKey: () => false, consented: false }), [])
-  assert.deepEqual(usable(local, { hasKey: (id) => id === 'local', consented: false }), [
+  assert.deepEqual(usable(local, { hasKey: () => false }), [])
+  assert.deepEqual(usable(local, { hasKey: (id) => id === 'local' }), [
     { entry: 'local', model: 'llama', name: 'llama', efforts: [] },
   ])
 })
@@ -443,7 +395,7 @@ test('读入补上缺的内置条目并补齐模型', () => {
     const catalog = loadCatalog(file)
     assert.deepEqual(catalog.default, { entry: 'mine', model: 'm1', effort: null })
     assert.deepEqual(catalog.entries.map((entry) => entry.id), ['mine', 'deepseek'])
-    assert.deepEqual(catalog.entries[0].models, [
+    assert.deepEqual(catalog.entries.find((entry) => entry.id === 'mine').models, [
       {
         id: 'm1',
         name: 'm1',
@@ -491,22 +443,14 @@ test('带着钥匙的清单不写盘', () => {
   }
 })
 
-test('旧清单里的 keyless 字段读进来就丢，旧的免费通道那条换成 Kilo', () => {
+test('旧清单里的 keyless 字段读进来就丢', () => {
   const dir = scratch()
   try {
     const file = join(dir, '模型.json')
     writeFileSync(file, JSON.stringify({
       version: 1,
-      default: { entry: 'free', model: 'kilo-auto/free', effort: null },
+      default: { entry: 'c-old', model: 'm1', effort: null },
       entries: [
-        {
-          id: 'free',
-          kind: 'free',
-          name: 'Kilo 模型',
-          baseUrl: 'https://ai-gateway.kilo.ai/api/v1',
-          keyless: true,
-          models: [{ id: 'kilo-auto/free', name: 'Kilo 模型' }],
-        },
         {
           id: 'c-old',
           kind: 'custom',
@@ -519,15 +463,54 @@ test('旧清单里的 keyless 字段读进来就丢，旧的免费通道那条�
       ],
     }))
     const catalog = loadCatalog(file)
-    const kilo = catalog.entries.find((entry) => entry.id === 'kilo')
-    assert.ok(kilo, '旧的那条要换成 Kilo')
-    assert.equal(kilo.keyless, undefined, 'keyless 字段没有了')
-    assert.equal(kilo.baseUrl, 'https://ai-gateway.kilo.ai/api/v1')
     const old = catalog.entries.find((entry) => entry.id === 'c-old')
-    assert.equal(old.keyless, undefined, '别的条目身上的 keyless 也丢掉')
-    assert.equal(catalog.default.entry, 'kilo', '默认那条也跟着换成 Kilo')
-    assert.equal(catalog.default.model, 'kilo-auto/free')
+    assert.equal(old.keyless, undefined, '条目身上的 keyless 丢掉')
+    assert.deepEqual(catalog.default, { entry: 'c-old', model: 'm1', effort: null })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+// 0.4.1 下线的那条线路（旧清单里 kind 是 free；更早的 id 也叫 free）
+const RETIRED_ROUTES = [
+  { id: 'kilo', kind: 'free', name: 'Kilo 模型', protocol: 'openai', baseUrl: 'https://ai-gateway.kilo.ai/api/v1', models: [{ id: 'kilo-auto/free' }] },
+  { id: 'free', kind: 'free', name: 'Kilo 模型', baseUrl: 'https://ai-gateway.kilo.ai/api/v1', keyless: true, models: [{ id: 'kilo-auto/free' }] },
+]
+
+function loadOld(entries, def) {
+  const dir = scratch()
+  try {
+    const file = join(dir, 'models.json')
+    writeFileSync(file, JSON.stringify({ version: 1, default: def, entries }))
+    return loadCatalog(file)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test('下线的那条线路读清单时丢掉，别的条目和默认照旧', () => {
+  for (const retired of RETIRED_ROUTES) {
+    const catalog = loadOld(
+      [retired, customEntry({ id: 'mine' }), defaults().entries[0]],
+      { entry: 'mine', model: 'm1', effort: null },
+    )
+    assert.deepEqual(catalog.entries.map((entry) => entry.id), ['mine', 'deepseek'], retired.id)
+    assert.equal(catalog.entries.some((entry) => entry.kind === 'free'), false, retired.id)
+    assert.deepEqual(catalog.default, { entry: 'mine', model: 'm1', effort: null }, retired.id)
+  }
+})
+
+test('默认指着下线的那条：有通行证落到通行证，没有落到 DeepSeek', () => {
+  for (const retired of RETIRED_ROUTES) {
+    const def = { entry: retired.id, model: 'kilo-auto/free', effort: null }
+    const noPass = loadOld([retired], def)
+    assert.deepEqual(noPass.entries.map((entry) => entry.id), ['deepseek'], retired.id)
+    assert.deepEqual(noPass.default, { entry: 'deepseek', model: 'deepseek-flash', effort: null }, retired.id)
+    const withPass = loadOld([retired, sidepassEntry('桌伴通行证'), defaults().entries[0]], def)
+    assert.deepEqual(withPass.entries.map((entry) => entry.id), ['sidepass', 'deepseek'], retired.id)
+    assert.deepEqual(withPass.default, { entry: 'sidepass', model: 'deepseek-flash', effort: null }, retired.id)
+  }
+  // 名字叫 sidepass 但不是登录出来的那条（没有 pass: true）不算通行证
+  const fake = loadOld([RETIRED_ROUTES[0], customEntry({ id: 'sidepass' })], { entry: 'kilo', model: 'kilo-auto/free', effort: null })
+  assert.deepEqual(fake.default, { entry: 'deepseek', model: 'deepseek-flash', effort: null })
 })
