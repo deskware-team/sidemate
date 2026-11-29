@@ -56,8 +56,6 @@ DeepSeek Harness（本软件所基于的开源项目）
   额度、可用性及数据处理以各提供者的规定为准：
 
   - DeepSeek 开放平台（https://platform.deepseek.com）：用户自行配置 API key 后使用。
-  - Kilo AI 的模型网关（https://kilo.ai）：使用前须阅读并同意本软件内的
-    《Kilo 模型使用须知》，并遵守 Kilo AI 的服务条款与隐私政策。
   - 用户自行添加的自定义模型服务与 MCP 服务：由用户自行选择，按其提供者的条款使用。
   - GitHub（https://github.com）：仅在用户确认安装技能时，用于下载该技能。
 
@@ -65,7 +63,7 @@ DeepSeek Harness（本软件所基于的开源项目）
 
 商标声明
 
-  DeepSeek、DeepSeek Harness、Kilo、Electron、Node.js、Python 及其他组件和服务的
+  DeepSeek、DeepSeek Harness、Electron、Node.js、Python 及其他组件和服务的
   名称与标识归其各自权利人所有。本文件及桌伴提及上述名称，仅用于标明所使用的
   组件或所兼容的服务的来源，不表示上述权利人对桌伴的认可、赞助或授权。
 

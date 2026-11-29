@@ -41,12 +41,10 @@ export default {
     "noKeyAny": "密钥未填写",
     // 开工前：存着的密钥解不开；干活中模型服务说密钥不对（Si401）；设置·模型页那行小字、「测试」和 MCP「测试」说密钥不对也指到这句
     "keyBroken": "密钥无效",
-    // 开工前：选的是 Kilo 模型，使用须知还没点同意，或者改版了要重新同意
-    "consent": "@modelPage.needConsent",
     // 开工前：选的模型不在清单里了（被下架等）
     "missing": "模型不可用",
     // 设置·新闻页：没配 DeepSeek 密钥，生成不了新闻。「＋ 加一个主题」右边的小字也是这句
-    "newsSearch": "仅支持 DeepSeek 原生搜索",
+    "newsSearch": "要登录桌伴通行证或配好 DeepSeek 密钥，才能联网找新闻",
     // 设置·新闻页：今天那份新闻的文件夹建不起来
     "newsFolder": "路径不可用",
     // 设置·新闻页：一个能用的模型都没有
@@ -104,8 +102,6 @@ export default {
     // Si1xx 配置
     // 没填密钥（no api key）。存着的密钥解不开时用 keyBroken
     "Si101": { "level": "block", "stop": "noKey" },
-    // Kilo 模型使用须知还没同意，或者改版了要重新同意（consent required）
-    "Si102": { "level": "block", "stop": "consent" },
     // 选的模型不在清单里（model not in list）
     "Si103": { "level": "block", "stop": "missing" },
     // 新闻要联网搜，但没配 DeepSeek 密钥（news needs DeepSeek native search）

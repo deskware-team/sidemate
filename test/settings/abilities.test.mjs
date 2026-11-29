@@ -14,11 +14,6 @@ import {
   abilitiesPaths,
   abilitiesView,
   allowedRepoUrl,
-  authFromForm,
-  canSave,
-  defaultAuthName,
-  entryInput,
-  formFingerprint,
   importUserSkill,
   importedAtText,
   loadMcpStatus,
@@ -35,6 +30,7 @@ import {
   saveMcpForm,
   saveMcpStatus,
   saveTool,
+  serverFromForm,
   setMcpEnabled,
   setSkillEnabled,
   skillBadge,
@@ -168,6 +164,49 @@ test('自己拖进来的技能：没有 origin.json 就照旧写「导入于 MM-
     s.done()
   }
 })
+
+test('同名技能从文件夹、zip 各导一次：第二行写来自哪个文件夹、哪个压缩包，分得清', () => {
+  const s = stage()
+  try {
+    const folder = makeSkill(join(s.root, 'incoming'), '周报写法', '周报写法', '照老规矩写周报')
+    assert.equal(importUserSkill(s.userDir, folder, s.stateFile).ok, true)
+    // 同一个文件夹打成 zip（存储不压缩）再导一次
+    const body = readFileSync(join(folder, 'SKILL.md'))
+    const zip = join(s.root, 'incoming', '周报写法.zip')
+    writeFileSync(zip, storedZip('周报写法/SKILL.md', body))
+    assert.equal(importUserSkill(s.userDir, zip, s.stateFile).ok, true)
+    const view = abilitiesView(s, {})
+    const mine = view.skills.filter((one) => one.source === 'mine')
+    assert.deepEqual(mine.map((one) => one.name), ['周报写法', '周报写法'])
+    assert.match(mine[0].note, /^导入于 \d{2}-\d{2}，来自文件夹「周报写法」$/)
+    assert.match(mine[1].note, /^导入于 \d{2}-\d{2}，来自压缩包「周报写法\.zip」$/)
+  } finally {
+    s.done()
+  }
+})
+
+// 拼一个只有一个文件、不压缩的 zip（导入只认 stored 和 deflate）
+function storedZip(name, data) {
+  const file = Buffer.from(name, 'utf8')
+  const local = Buffer.alloc(30)
+  local.writeUInt32LE(0x04034b50, 0)
+  local.writeUInt16LE(20, 4)
+  local.writeUInt32LE(data.length, 18)
+  local.writeUInt32LE(data.length, 22)
+  local.writeUInt16LE(file.length, 26)
+  const central = Buffer.alloc(46)
+  central.writeUInt32LE(0x02014b50, 0)
+  central.writeUInt32LE(data.length, 20)
+  central.writeUInt32LE(data.length, 24)
+  central.writeUInt16LE(file.length, 28)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(1, 8)
+  end.writeUInt16LE(1, 10)
+  end.writeUInt32LE(46 + file.length, 12)
+  end.writeUInt32LE(30 + file.length + data.length, 16)
+  return Buffer.concat([local, file, data, central, file, end])
+}
 
 test('origin.json 不可信：地址不是 GitHub、字段类型不对，都当没有', () => {
   const s = stage()
@@ -374,38 +413,37 @@ test('这个月搜了几次：按自然月加起来', () => {
   assert.equal(monthSearches([], now), 0)
 })
 
-test('联网搜索两行：没配钥匙时灰掉并显示关，读网页不用钥匙', () => {
-  const rows = toolRows({ search: true, fetch: true }, { hasKey: false, searches: 126 })
-  assert.equal(rows[0].name, '联网搜索')
-  assert.deepEqual(rows[0].badges.map((one) => one.text), ['内置', '需填入 DeepSeek 密钥'])
-  assert.equal(rows[0].badges[1].kind, 'line')
-  assert.equal(rows[0].note, '本月搜索 126 次')
-  assert.equal(rows[0].disabled, true)
-  assert.equal(rows[0].enabled, false)
-  assert.equal(rows[1].name, '读取网页')
-  assert.equal(rows[1].note, '读取网页文字，无需密钥')
-  assert.equal(rows[1].disabled, false)
-  assert.equal(rows[1].enabled, true)
-  const withKey = toolRows({ search: false, fetch: true }, { hasKey: true, searches: 0 })
-  // 填了密钥：「需填入 DeepSeek 密钥」那块小标摘掉，只留「内置」
-  assert.deepEqual(withKey[0].badges.map((one) => one.text), ['内置'])
-  assert.equal(withKey[0].disabled, false)
-  assert.equal(withKey[0].enabled, false)
-  assert.equal(withKey[0].note, '本月搜索 0 次')
+test('联网搜索那一行没有开关，右边写走哪家；读网页照旧有开关、不用钥匙（11-27）', () => {
+  const none = toolRows({ search: true, fetch: true }, { searchRoute: null, searches: 126 })
+  assert.equal(none[0].name, '联网搜索')
+  assert.deepEqual(none[0].badges.map((one) => one.text), ['内置'])
+  assert.equal(none[0].note, '本月搜索 126 次')
+  assert.equal(none[0].toggle, false)
+  assert.equal(none[0].status, '需要配置 DeepSeek API 或登录桌伴通行证')
+  assert.equal(none[0].statusMuted, true)
+  assert.equal(none[1].name, '读取网页')
+  assert.equal(none[1].note, '读取网页文字，无需密钥')
+  assert.equal(none[1].disabled, false)
+  assert.equal(none[1].enabled, true)
+  // 以前存下的 search: false 不管用：照样写走哪家
+  const ds = toolRows({ search: false, fetch: true }, { searchRoute: 'deepseek', searches: 0 })
+  assert.equal(ds[0].status, '使用 DeepSeek API')
+  assert.equal(ds[0].statusMuted, false)
+  assert.equal(toolRows({}, { searchRoute: 'sidepass' })[0].status, '使用桌伴通行证')
 })
 
-test('服务第二行字：通了几个工具、没测、没连上', () => {
+test('服务第二行字：通了几个工具、没测、没测通还是存下了', () => {
   assert.equal(mcpNote({}, { ok: true, tools: 3, message: '', at: 1 }), '已连接 3 个工具')
   assert.equal(mcpNote({}, null), '未测试')
   assert.equal(mcpNote({}, undefined), '未测试')
-  assert.equal(mcpNote({}, { ok: false, tools: 0, message: '钥匙不对', at: 1 }), '连接失败：钥匙不对')
+  assert.equal(mcpNote({}, { ok: false, tools: 0, message: '密钥无效 · Si401 错误', at: 1 }), '没测通，先存下了')
 })
 
 test('服务行：我加的小标、改按钮和开关', () => {
   const rows = mcpRows(
     [
-      { id: 'mcp-one', name: '另一家搜索', url: 'https://a.example.test', enabled: true },
-      { id: 'mcp-two', name: '公司知识库', url: 'https://b.example.test', enabled: false },
+      { id: 'mcp-one', name: '另一家搜索', type: 'http', url: 'https://a.example.test', headers: {}, enabled: true },
+      { id: 'mcp-two', name: '公司知识库', type: 'http', url: 'https://b.example.test', headers: {}, enabled: false },
     ],
     { 'mcp-one': { ok: true, tools: 3, message: '', at: 1 } },
   )
@@ -416,12 +454,14 @@ test('服务行：我加的小标、改按钮和开关', () => {
   assert.equal(rows[1].note, '未测试')
 })
 
-test('mcpStatus：只动那一个字段，结果只留四个字段', () => {
+test('mcpStatus：只动那一个字段，结果只留四个字段；给 null 就清掉', () => {
   const s = stage()
   try {
     writeFileSync(s.stateFile, JSON.stringify({ skills: { 'mine:a': true }, tools: { fetch: false } }), 'utf8')
     saveMcpStatus(s.mcpFile, 'mcp-one', { ok: true, tools: 3, message: '连上了', at: 123 })
     assert.deepEqual(loadMcpStatus(s.mcpFile), { 'mcp-one': { ok: true, tools: 3, message: '连上了', at: 123 } })
+    saveMcpStatus(s.mcpFile, 'mcp-one', null)
+    assert.deepEqual(loadMcpStatus(s.mcpFile), {})
     const raw = JSON.parse(readFileSync(s.stateFile, 'utf8'))
     assert.deepEqual(raw.skills, { 'mine:a': true })
     assert.deepEqual(raw.tools, { fetch: false })
@@ -430,99 +470,53 @@ test('mcpStatus：只动那一个字段，结果只留四个字段', () => {
   }
 })
 
-test('弹窗表单跟条目互相换：放法总选中一个，名字预填默认名', () => {
-  assert.equal(defaultAuthName('header'), 'Authorization')
-  assert.equal(defaultAuthName('query'), 'key')
-  // 新建：默认「请求头」，名字预填 Authorization
+test('弹窗表单：新建给一排空着的 Authorization；改的时候一排排请求头只说存没存过值，不带值', () => {
   const empty = mcpForm(null)
   assert.equal(empty.id, '')
-  assert.equal(empty.authKind, 'header')
-  assert.equal(empty.authName, 'Authorization')
-  assert.equal(empty.hasSavedKey, false)
-  // 条目存的是网址参数：选网址参数，名字用它存的
-  const filled = mcpForm({ id: 'mcp-one', name: '另一家搜索', url: 'https://a.example.test/mcp', auth: { kind: 'header', name: 'Authorization' }, enabled: false }, { hasSavedKey: true })
-  assert.equal(filled.authKind, 'header')
-  assert.equal(filled.authName, 'Authorization')
-  assert.equal(filled.hasSavedKey, true)
+  assert.equal(empty.type, 'http')
+  assert.deepEqual(empty.headers, [{ name: 'Authorization', saved: false }])
+  assert.deepEqual(empty.env, [])
+  const entry = { id: 'mcp-one', name: '另一家搜索', type: 'http', url: 'https://a.example.test/mcp?key=', headers: { Authorization: '', 'X-Org': '' }, enabled: false }
+  const filled = mcpForm(entry, { type: 'http', url: 'https://a.example.test/mcp?key=kk', headers: { Authorization: 'Bearer kk', 'X-Org': '' } })
+  assert.equal(filled.url, 'https://a.example.test/mcp?key=', '网址里的钥匙打着码')
+  assert.deepEqual(filled.headers, [{ name: 'Authorization', saved: true }, { name: 'X-Org', saved: false }])
   assert.equal(filled.enabled, false)
-  // 条目存的是不用钥匙：也默认选请求头，名字预填 Authorization
-  const plain = mcpForm({ id: 'mcp-two', name: '公司知识库', url: 'https://b.example.test/mcp', auth: { kind: 'none', name: '' }, enabled: true })
-  assert.equal(plain.authKind, 'header')
-  assert.equal(plain.authName, 'Authorization')
-  // 存过的名字照用；没存名字的按放法预填
-  assert.equal(mcpForm({ auth: { kind: 'query', name: 'token' } }).authName, 'token')
-  assert.equal(mcpForm({ auth: { kind: 'query', name: '' } }).authName, 'key')
+  assert.equal(JSON.stringify(filled).includes('kk'), false, '表单里没有钥匙')
+  const local = mcpForm({ id: 'mcp-l', name: '本地', type: 'stdio', command: 'C:\\t\\s.exe', args: ['serve', '--fast'], env: { API_KEY: '' }, enabled: true }, { type: 'stdio', env: { API_KEY: 'x1' } })
+  assert.equal(local.type, 'stdio')
+  assert.equal(local.args, 'serve\n--fast')
+  assert.deepEqual(local.env, [{ name: 'API_KEY', saved: true }])
 })
 
-test('表单收成条目的 auth：值空着又没旧钥匙就当不用钥匙', () => {
-  const base = { id: '', name: '一', url: 'https://a.example.test/mcp', authKind: 'header', authName: 'Authorization', enabled: true }
-  assert.deepEqual(authFromForm({ ...base, secret: 'abc' }), { kind: 'header', name: 'Authorization' })
-  assert.deepEqual(authFromForm({ ...base, authKind: 'query', authName: ' token ', secret: 'abc' }), { kind: 'query', name: 'token' })
-  // 值空着、没有旧钥匙：存 none
-  assert.deepEqual(authFromForm({ ...base, secret: '' }), { kind: 'none', name: '' })
-  // 值空着但有旧钥匙：放法照选的来，沿用旧钥匙
-  assert.deepEqual(authFromForm({ ...base, secret: '', hasSavedKey: true }), { kind: 'header', name: 'Authorization' })
-  // 网址型写明 transport: 'http'：改条目时从本机程序换回网址型要靠它
-  assert.deepEqual(entryInput({ ...base, secret: 'abc', name: ' 另一家搜索 ', url: ' https://a.example.test/mcp ' }), {
-    name: '另一家搜索',
-    auth: { kind: 'header', name: 'Authorization' },
-    enabled: true,
-    transport: 'http',
-    url: 'https://a.example.test/mcp',
+test('表单收成完整的一份：空着名字的、值空着又没存过的那排不要；值空着就用存着的；网址没改就用存着的完整网址', () => {
+  const base = { id: '', name: ' 另一家搜索 ', type: 'http', url: ' https://a.example.test/mcp ', enabled: true }
+  assert.deepEqual(serverFromForm({ ...base, headers: [{ name: 'Authorization', value: ' Bearer abc ' }, { name: '', value: 'x' }, { name: 'X-Empty', value: '' }] }), {
+    name: '另一家搜索', enabled: true, type: 'http', url: 'https://a.example.test/mcp', headers: { Authorization: 'Bearer abc' },
+  })
+  // 名称没填：拿主机名、程序名
+  assert.equal(serverFromForm({ ...base, name: '', headers: [] }).name, 'a.example.test')
+  assert.equal(serverFromForm({ type: 'stdio', name: '', command: 'C:\\tools\\search.exe', args: '' }).name, 'search')
+  // 改的时候：值空着沿用旧值，网址还是打了码的那个就用旧的完整网址
+  const current = { id: 'mcp-one', name: '一', type: 'http', url: 'https://a.example.test/mcp?key=', headers: { Authorization: '', 'X-Org': '' }, enabled: true }
+  const secrets = { url: 'https://a.example.test/mcp?key=kk', headers: { Authorization: 'Bearer old', 'X-Org': 'side' } }
+  const kept = serverFromForm({ id: 'mcp-one', name: '一', type: 'http', url: 'https://a.example.test/mcp?key=', headers: [{ name: 'Authorization', value: '' }, { name: 'X-New', value: 'n' }] }, current, secrets)
+  assert.deepEqual(kept, { name: '一', enabled: true, type: 'http', url: 'https://a.example.test/mcp?key=kk', headers: { Authorization: 'Bearer old', 'X-New': 'n' } })
+  const changed = serverFromForm({ id: 'mcp-one', name: '一', type: 'http', url: 'https://b.example.test/mcp', headers: [{ name: 'Authorization', value: 'Bearer new' }] }, current, secrets)
+  assert.equal(changed.url, 'https://b.example.test/mcp')
+  assert.deepEqual(changed.headers, { Authorization: 'Bearer new' })
+  // 本机程序：参数一行一个，环境变量一排一个
+  assert.deepEqual(serverFromForm({ type: 'stdio', name: '本地', command: ' C:\\t\\s.exe ', args: 'serve\n\n --fast \n', env: [{ name: 'API_KEY', value: 'k' }, { name: 'REGION', value: 'cn' }] }), {
+    name: '本地', enabled: true, type: 'stdio', command: 'C:\\t\\s.exe', args: ['serve', '--fast'], env: { API_KEY: 'k', REGION: 'cn' },
   })
 })
 
-test('本机程序的表单：钥匙放进 envName 那个环境变量，参数一行一个，普通环境变量原样带着', () => {
-  const base = { id: '', name: ' 本地搜索 ', transport: 'stdio', command: ' C:\\tools\\search.exe ', args: 'serve\n\n --fast \n', envName: ' SEARCH_API_KEY ', env: { REGION: 'cn' }, enabled: true }
-  assert.deepEqual(authFromForm({ ...base, secret: 'abc' }), { kind: 'env', name: 'SEARCH_API_KEY' })
-  assert.deepEqual(authFromForm({ ...base, secret: '' }), { kind: 'none', name: '' })
-  assert.deepEqual(authFromForm({ ...base, secret: '', hasSavedKey: true }), { kind: 'env', name: 'SEARCH_API_KEY' })
-  assert.deepEqual(entryInput({ ...base, secret: 'abc' }), {
-    name: '本地搜索',
-    auth: { kind: 'env', name: 'SEARCH_API_KEY' },
-    enabled: true,
-    transport: 'stdio',
-    command: 'C:\\tools\\search.exe',
-    args: ['serve', '--fast'],
-    env: { REGION: 'cn' },
-  })
-  // 指纹：程序、参数、变量名、钥匙一改就要重测
-  const fp = formFingerprint({ ...base, secret: 'abc' })
-  assert.notEqual(fp, formFingerprint({ ...base, secret: 'abc', command: 'C:\\tools\\other.exe' }))
-  assert.notEqual(fp, formFingerprint({ ...base, secret: 'abc', args: 'serve' }))
-  assert.notEqual(fp, formFingerprint({ ...base, secret: 'abd' }))
-  assert.equal(fp, formFingerprint({ ...base, secret: 'abc', args: 'serve\n--fast' }), '空行和两头空白不算改动')
-})
-
-test('「存下」什么时候能点：测通过，而且测的就是现在这份表单', () => {
-  const form = { id: '', name: '一', url: 'https://a.example.test/mcp', authKind: 'header', authName: 'Authorization', secret: 'abc', enabled: true }
-  const test1 = { ok: true, tools: ['x'], message: '连上了', fingerprint: formFingerprint(form) }
-  assert.equal(canSave(form, test1), true)
-  assert.equal(canSave({ ...form, url: 'https://b.example.test/mcp' }, test1), false)
-  assert.equal(canSave({ ...form, secret: 'abcd' }, test1), false)
-  assert.equal(canSave({ ...form, authKind: 'query' }, test1), false)
-  assert.equal(canSave({ ...form, authName: 'X-Key' }, test1), false)
-  assert.equal(canSave(form, { ...test1, ok: false }), false)
-  assert.equal(canSave(form, null), false)
-  // 钥匙原文不进指纹本身，指纹只是个短哈希
-  assert.equal(formFingerprint(form).includes('abc'), false)
-  // 值空着又没旧钥匙：放法那一段按 none 算，跟页面里同一个口径
-  const noKey = { ...form, secret: '' }
-  const test2 = { ok: true, tools: [], message: '', fingerprint: formFingerprint(noKey) }
-  assert.equal(canSave(noKey, test2), true)
-  assert.equal(formFingerprint(noKey).includes('header'), false)
-  assert.equal(canSave({ ...noKey, hasSavedKey: true }, test2), false)
-})
-
-test('「存下」写盘失败：是那一句、那一个码（Si907）', () => {
+test('「保存」写盘失败：是那一句、那一个码（Si907）', () => {
   const s = stage()
   try {
-    const keyring = fakeKeyring()
     const blocker = join(tmpdir(), `sidemate-mcp-block-${process.pid}`)
     writeFileSync(blocker, 'x')
-    const form = { id: '', name: '公司知识库', url: 'https://kb.example.test/mcp', authKind: 'header', authName: 'Authorization', secret: 'k1', enabled: true }
-    const test1 = { ok: true, tools: ['搜网页'], message: '连上了', fingerprint: formFingerprint(form) }
-    const back = saveMcpForm(join(blocker, '能力.json'), form, test1, keyring)
+    const form = { id: '', name: '公司知识库', type: 'http', url: 'https://kb.example.test/mcp', headers: [{ name: 'Authorization', value: 'k1' }], enabled: true }
+    const back = saveMcpForm(join(blocker, '能力.json'), form, null, fakeKeyring())
     assert.equal(back.ok, false)
     assert.deepEqual(back.errors, ['保存失败 · Si907 错误'])
   } finally {
@@ -530,77 +524,49 @@ test('「存下」写盘失败：是那一句、那一个码（Si907）', () => 
   }
 })
 
-test('弹窗那份 payload：新建给空表单，改给填好的，没有的条目报错', () => {
+test('弹窗那份 payload：新建给空表单，改给填好的（存过值的那排只说存过），没有的条目报错', () => {
   const s = stage()
   try {
     const keyring = fakeKeyring()
-    const fresh = mcpDialogPayload(s.mcpFile, null, keyring)
-    assert.equal(fresh.ok, true)
-    assert.equal(fresh.form.id, '')
-    const saved = saveMcpForm(s.mcpFile, { name: '另一家搜索', url: 'https://a.example.test/mcp', authKind: 'header', authName: 'Authorization', secret: 'abc123', enabled: true }, { ok: true, tools: ['x'], message: '连上了', fingerprint: formFingerprint({ url: 'https://a.example.test/mcp', authKind: 'header', authName: 'Authorization', secret: 'abc123' }) }, keyring)
+    assert.equal(mcpDialogPayload(s.mcpFile, null, keyring).form.id, '')
+    const saved = saveMcpForm(s.mcpFile, { name: '另一家搜索', type: 'http', url: 'https://a.example.test/mcp', headers: [{ name: 'Authorization', value: 'abc123' }], enabled: true }, null, keyring)
     assert.equal(saved.ok, true)
     const edit = mcpDialogPayload(s.mcpFile, saved.id, keyring)
     assert.equal(edit.ok, true)
-    assert.equal(edit.form.id, saved.id)
     assert.equal(edit.form.name, '另一家搜索')
-    assert.equal(edit.form.hasSavedKey, true)
+    assert.deepEqual(edit.form.headers, [{ name: 'Authorization', saved: true }])
+    assert.equal(JSON.stringify(edit).includes('abc123'), false)
     assert.equal(mcpDialogPayload(s.mcpFile, 'mcp-nope', keyring).ok, false)
   } finally {
     s.done()
   }
 })
 
-test('「存下」：没测过不让存；测通过的存条目、记结果、钥匙进钥匙串', () => {
+test('「保存」测没测通都能存：没测过不记结果（未测试），测通了记几个工具，没测通照存、那一行写「没测通，先存下了」', () => {
   const s = stage()
   try {
     const keyring = fakeKeyring()
     writeFileSync(s.stateFile, JSON.stringify({ skills: { 'bundled:a': true } }), 'utf8')
-    const form = { id: '', name: '公司知识库', url: 'https://kb.example.test/mcp', authKind: 'header', authName: 'Authorization', secret: 'k1', enabled: true }
-    assert.equal(saveMcpForm(s.mcpFile, form, null, keyring).ok, false)
-    const wrong = saveMcpForm(s.mcpFile, form, { ok: true, tools: [], message: '', fingerprint: '旧指纹' }, keyring)
-    assert.equal(wrong.ok, false)
-    const test1 = { ok: true, tools: ['搜网页', '读网页'], message: '连上了，有 2 个工具', fingerprint: formFingerprint(form) }
-    const back = saveMcpForm(s.mcpFile, form, test1, keyring)
-    assert.equal(back.ok, true)
-    const entries = loadMcp(s.mcpFile)
-    assert.equal(entries.length, 1)
-    assert.equal(entries[0].name, '公司知识库')
-    assert.equal(entries[0].auth.kind, 'header')
-    assert.deepEqual(loadMcpStatus(s.mcpFile)[back.id], { ok: true, tools: 2, message: '连上了，有 2 个工具', at: loadMcpStatus(s.mcpFile)[back.id].at })
-    assert.equal(keyring.dump().get(back.id), 'k1')
-    // 值空着又没旧钥匙：存的时候 auth 是 none，也不进钥匙串
-    const plain = { id: '', name: '不要钥匙的', url: 'https://c.example.test/mcp', authKind: 'header', authName: 'Authorization', secret: '', enabled: true }
-    const back2 = saveMcpForm(s.mcpFile, plain, { ok: true, tools: [], message: '', fingerprint: formFingerprint(plain) }, keyring)
-    assert.equal(back2.ok, true)
-    const plainSaved = loadMcp(s.mcpFile).find((one) => one.id === back2.id)
-    assert.equal(plainSaved.auth.kind, 'none')
-    assert.equal(keyring.dump().has(back2.id), false)
-    const raw = JSON.parse(readFileSync(s.stateFile, 'utf8'))
-    assert.deepEqual(raw.skills, { 'bundled:a': true })
-  } finally {
-    s.done()
-  }
-})
-
-test('改条目：值留空沿用旧钥匙；没有旧钥匙、值空着存 none', () => {
-  const s = stage()
-  try {
-    const keyring = fakeKeyring()
-    const form = { id: '', name: '一', url: 'https://a.example.test/mcp', authKind: 'header', authName: 'Authorization', secret: 'old-one', enabled: true }
-    const added = saveMcpForm(s.mcpFile, form, { ok: true, tools: [], message: '', fingerprint: formFingerprint(form) }, keyring)
-    assert.equal(added.ok, true)
-    // 改名字、值留空：有旧钥匙就沿用，放法照选的来
-    const keep = { id: added.id, name: '一改', url: 'https://a.example.test/mcp', authKind: 'header', authName: 'Authorization', secret: '', enabled: true, hasSavedKey: true }
-    const back = saveMcpForm(s.mcpFile, keep, { ok: true, tools: [], message: '', fingerprint: formFingerprint(keep) }, keyring)
-    assert.equal(back.ok, true)
-    assert.equal(loadMcp(s.mcpFile)[0].name, '一改')
-    assert.equal(loadMcp(s.mcpFile)[0].auth.kind, 'header')
-    assert.equal(keyring.dump().get(added.id), 'old-one')
-    // 另存一个没钥匙的，再改它：值空着、没旧钥匙，存 none
-    const plain = { id: '', name: '二', url: 'https://b.example.test/mcp', authKind: 'header', authName: 'Authorization', secret: '', enabled: true }
-    const added2 = saveMcpForm(s.mcpFile, plain, { ok: true, tools: [], message: '', fingerprint: formFingerprint(plain) }, keyring)
-    assert.equal(added2.ok, true)
-    assert.equal(loadMcp(s.mcpFile).find((one) => one.id === added2.id).auth.kind, 'none')
+    const form = { id: '', name: '公司知识库', type: 'http', url: 'https://kb.example.test/mcp', headers: [{ name: 'Authorization', value: 'Bearer k1' }], enabled: true }
+    const never = saveMcpForm(s.mcpFile, form, null, keyring)
+    assert.equal(never.ok, true, '没测过也能存')
+    assert.equal(loadMcpStatus(s.mcpFile)[never.id], undefined)
+    assert.deepEqual(JSON.parse(keyring.dump().get(never.id)), { headers: { Authorization: 'Bearer k1' } })
+    const failed = saveMcpForm(s.mcpFile, { ...form, name: '没测通的' }, { ok: false, tools: [], message: '密钥无效 · Si401 错误' }, keyring)
+    assert.equal(failed.ok, true, '没测通也能存')
+    assert.equal(loadMcpStatus(s.mcpFile)[failed.id].ok, false)
+    const passed = saveMcpForm(s.mcpFile, { ...form, name: '测通的' }, { ok: true, tools: ['搜网页', '读网页'], message: '已连接 2 个工具' }, keyring)
+    assert.equal(loadMcpStatus(s.mcpFile)[passed.id].tools, 2)
+    const rows = abilitiesView({ ...s }).mcp
+    assert.deepEqual(rows.map((one) => one.note), ['未测试', '没测通，先存下了', '已连接 2 个工具'])
+    // 必填的没填还是拦：网址空着
+    assert.deepEqual(saveMcpForm(s.mcpFile, { ...form, url: '' }, null, keyring).errors, ['网址未填写'])
+    // 改的时候没带测试结果：旧结果清掉，回到「未测试」
+    saveMcpForm(s.mcpFile, { ...form, id: passed.id, name: '测通的', headers: [{ name: 'Authorization', value: '' }] }, null, keyring)
+    assert.equal(loadMcpStatus(s.mcpFile)[passed.id], undefined)
+    assert.deepEqual(JSON.parse(keyring.dump().get(passed.id)), { headers: { Authorization: 'Bearer k1' } }, '值空着沿用旧钥匙')
+    // 别的文件不动
+    assert.deepEqual(JSON.parse(readFileSync(s.stateFile, 'utf8')).skills, { 'bundled:a': true })
   } finally {
     s.done()
   }
@@ -610,10 +576,11 @@ test('服务开关只改 enabled；删条目连结果和钥匙一起清', () => 
   const s = stage()
   try {
     const keyring = fakeKeyring()
-    const form = { id: '', name: '一', url: 'https://a.example.test/mcp', authKind: 'header', authName: 'Authorization', secret: 'k1', enabled: true }
-    const added = saveMcpForm(s.mcpFile, form, { ok: true, tools: ['x'], message: '', fingerprint: formFingerprint(form) }, keyring)
+    const form = { id: '', name: '一', type: 'http', url: 'https://a.example.test/mcp', headers: [{ name: 'Authorization', value: 'k1' }], enabled: true }
+    const added = saveMcpForm(s.mcpFile, form, { ok: true, tools: ['x'], message: '' }, keyring)
     setMcpEnabled(s.mcpFile, added.id, false)
     assert.equal(loadMcp(s.mcpFile)[0].enabled, false)
+    assert.equal(keyring.dump().has(added.id), true, '开关不动钥匙')
     const back = removeMcpEntry(s.mcpFile, added.id, keyring)
     assert.equal(back.ok, true)
     assert.equal(loadMcp(s.mcpFile).length, 0)
@@ -631,8 +598,8 @@ test('整页的数据：三张卡的行都拼得出来，空状态那句话写�
     makeSkill(s.recommendedDir, 'flow-chart', '画流程图', '画流程图')
     makeSkill(s.userDir, 'week-report', '周报写法', '照老规矩写周报')
     setSkillEnabled(s.stateFile, 'recommended', 'flow-chart', true)
-    const form = { id: '', name: '另一家搜索', url: 'https://a.example.test/mcp', authKind: 'header', authName: 'Authorization', secret: 'k1', enabled: true }
-    saveMcpForm(s.mcpFile, form, { ok: true, tools: ['a', 'b', 'c'], message: '', fingerprint: formFingerprint(form) }, fakeKeyring())
+    const form = { id: '', name: '另一家搜索', type: 'http', url: 'https://a.example.test/mcp', headers: [{ name: 'Authorization', value: 'k1' }], enabled: true }
+    saveMcpForm(s.mcpFile, form, { ok: true, tools: ['a', 'b', 'c'], message: '' }, fakeKeyring())
     const now = new Date(2026, 10, 12, 15, 0).getTime()
     const view = abilitiesView(s, {
       hasKey: false,
@@ -643,7 +610,8 @@ test('整页的数据：三张卡的行都拼得出来，空状态那句话写�
     assert.equal(view.skills[1].enabled, true)
     assert.equal(view.skills[2].note, importedAtText(statSync(join(s.userDir, 'week-report', 'SKILL.md')).mtimeMs))
     assert.equal(view.tools[0].note, '本月搜索 5 次')
-    assert.equal(view.tools[0].disabled, true)
+    assert.equal(view.tools[0].toggle, false)
+    assert.equal(view.tools[0].status, '需要配置 DeepSeek API 或登录桌伴通行证')
     assert.equal(view.mcp.length, 1)
     assert.equal(view.mcp[0].note, '已连接 3 个工具')
     assert.equal(view.mcpEmpty, false)
@@ -654,4 +622,14 @@ test('整页的数据：三张卡的行都拼得出来，空状态那句话写�
   } finally {
     s.done()
   }
+})
+
+test('分享统计带的个数：用户自己装的技能、开着的技能（含自带的）、配了和开着的外部工具服务', async () => {
+  const { abilityCounts } = await import('../../app/settings/abilities.mjs')
+  const view = {
+    skills: [{ source: 'bundled', enabled: true }, { source: 'mine', enabled: true }, { source: 'mine', enabled: false }, { source: 'recommended', enabled: false }],
+    mcp: [{ enabled: true }, { enabled: false }],
+  }
+  assert.deepEqual(abilityCounts(view), { skills: 2, skillsOn: 2, mcps: 2, mcpsOn: 1 })
+  assert.deepEqual(abilityCounts({}), { skills: 0, skillsOn: 0, mcps: 0, mcpsOn: 0 })
 })

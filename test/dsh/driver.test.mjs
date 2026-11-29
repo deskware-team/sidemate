@@ -614,6 +614,26 @@ process.stdin.on('data', (chunk) => {
     assert.equal(events.find(event => event.type === 'error')?.reason, 'network')
   })
 
+  test('用过工具以后那一轮被拒答（dsh 抛 PI_AI_ERROR「The model refused…」）：按拒答收场，任务窗说一句，不当出错（11-28 天气任务）', { timeout: 60_000 }, async () => {
+    ensureNode()
+    const { end, events } = await runScript('refuse-after-tool', (body) => {
+      const text = JSON.stringify(body?.messages || [])
+      if (text.includes('"tool_result"')) return { kind: 'text', text: '根据', stop: 'refusal' }
+      const tool = (body?.tools || []).map((one) => one?.name).find(Boolean)
+      return tool ? { kind: 'tool', name: tool, input: {} } : { kind: 'text', text: '标题' }
+    })
+    assert.equal(end.status, 'done', JSON.stringify(events.filter((e) => e.type === 'error')))
+    assert.equal(end.note, 'refusal')
+    assert.equal(events.some((e) => e.type === 'error'), false)
+  })
+
+  test('第一轮就被拒答：也按拒答收场', { timeout: 60_000 }, async () => {
+    ensureNode()
+    const { end, events } = await runScript('refuse-first', (body) => ((body?.tools || []).length ? { kind: 'text', text: '这', stop: 'refusal' } : { kind: 'text', text: '标题' }))
+    assert.equal(end.status, 'done', JSON.stringify(events.filter((e) => e.type === 'error')))
+    assert.equal(end.note, 'refusal')
+  })
+
   test('chunks that share a message id join into one reply', { timeout: 60_000 }, async () => {
     ensureNode()
     const { end, events } = await runScript('join', () => ({ kind: 'text', id: 'same', chunks: ['你', '好'] }))

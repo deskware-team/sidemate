@@ -741,6 +741,30 @@ test('文件夹名和 frontmatter 名字都是中文：起一个 import 开头�
   }
 })
 
+test('同名技能从文件夹、zip 各导一次：各记下从哪来的，列表里分得清', () => {
+  const dir = scratch()
+  try {
+    const folder = makeNamedSkill(join(dir, 'src'), '数字统计', '数字统计')
+    const zip = join(dir, '数字统计.zip')
+    writeFileSync(zip, makeZip([{ name: '数字统计/SKILL.md', data: '---\nname: 数字统计\ndescription: 数字数。\n---\n\n正文。\n' }]))
+    const user = join(dir, 'user')
+    const stateFile = join(dir, '能力.json')
+    assert.equal(importSkill(folder, user, { stateFile }).ok, true)
+    assert.equal(importSkill(zip, user, { stateFile }).ok, true)
+    const list = listSkills({ bundledDir: '', recommendedDir: '', userDir: user, stateFile })
+    assert.deepEqual(list.map((one) => [one.name, one.from]), [
+      ['数字统计', { kind: 'folder', name: '数字统计' }],
+      ['数字统计', { kind: 'zip', name: '数字统计.zip' }],
+    ])
+    // 没给状态文件（记不了）：照样导，列表里就没有来处
+    const bare = join(dir, 'bare')
+    assert.equal(importSkill(folder, bare).ok, true)
+    assert.equal(listSkills({ bundledDir: '', recommendedDir: '', userDir: bare, stateFile: join(dir, '没有.json') })[0].from, undefined)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('说明是块写法（|）：改名字时不把它改坏', () => {
   const dir = scratch()
   try {

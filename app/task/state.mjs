@@ -16,7 +16,8 @@ const SETTINGS = { action: 'settings', label: t('desk.goSettings') }
 const STOP = { action: 'stop', label: t('input.stop') }
 // 停在这儿以后给的两条路：接着干（同一个会话里往下干）、换模型
 const CONTINUE = { action: 'continue', label: t('input.continueLabel') }
-const SWAP_MODEL = { action: 'models', label: t('input.swapModel') }
+// 换模型：任务窗里不再选模型（11-28），点了开设置的「模型」页
+const SWAP_MODEL = { action: 'settings', label: t('input.swapModel') }
 const SETTLED = new Set(['asking', 'done', 'error', 'stopped', 'paused'])
 
 const entry = (p) => ({ path: p, name: baseName(p) })
@@ -44,8 +45,6 @@ const foreign = (state, event) => !state.runId || event.taskId !== state.runId
 
 // 这几种给「去设置」，开的是设置窗的「模型」页
 const MODEL_SETTINGS = new Set(['key', 'missing', 'model'])
-// 没同意使用须知（Kilo 须知升版后要重新同意）：给「使用须知」，点了弹须知窗，不是去设置
-const CONSENT = { action: 'consent', label: t('modelPage.kiloGuide') }
 
 // 统一的开跑：换状态、清旧按钮和 ask、记 prompt、给 start。选的模型只管这个任务，
 // 开工时交给 resolveModel；没选（null）就用清单默认。
@@ -424,6 +423,15 @@ function closeInstall(state, id, text) {
   return result({ ...state, flow: [...state.flow.filter((it) => it !== card), item('reply', text, card.round)] }, null)
 }
 
+// 问句当通知：取最后一段的最后一句，超过 60 个字截断
+const ASK_NOTICE_MAX = 60
+function askNotice(tail) {
+  const lines = String(tail).split(/\n+/).map((one) => one.trim()).filter(Boolean)
+  const last = lines.length ? lines[lines.length - 1] : ''
+  const chars = [...last]
+  return chars.length > ASK_NOTICE_MAX ? chars.slice(0, ASK_NOTICE_MAX - 1).join('') + '…' : last
+}
+
 function onEnd(state, event) {
   if (foreign(state, event) || state.phase !== 'working') return same(state)
   // 这一轮收场了：还没点的权限卡收掉
@@ -440,6 +448,8 @@ function onEnd(state, event) {
   // 没带报错就收场了：没归上类的（Si901）
   if (event.status === 'error') return enterError(done, stopText({ reason: 'other' }), [RETRY], 'Si901')
   if (event.status !== 'done') return same(state)
+  // 内容安全审核拦下了（模型拒答，或服务器回 Content Exists Risk）：回答下面说一句，不当出错、不给重试
+  if (event.note === 'refusal') return finish(done, 'done', [...dropWait(done.flow), item('note', t('St610'), done.round, [])], '', '')
   const hasCard = done.cards.some((c) => c.round === done.round)
   let lastReply = null
   for (const one of done.flow) {
@@ -447,7 +457,9 @@ function onEnd(state, event) {
   }
   const tail = lastReply ? String(lastReply.text).replace(/\s+$/, '') : ''
   if (!hasCard && (tail.endsWith('？') || tail.endsWith('?'))) {
-    return finish(done, 'asking', done.flow.map((one) => (one === lastReply ? { ...one, ask: true } : one)), t('flow.askTail'), tail)
+    // 结尾是问句：小岛照「等你回话」的样子；对话里不再加「等你回答」那行字，
+    // 系统通知就说模型问的那一句，太长截断
+    return finish(done, 'asking', done.flow, askNotice(tail), tail)
   }
   // 做完了：不再收过程行，对话流里就是回答和产出卡
   return finish(done, 'done', dropWait(done.flow), '', '')
@@ -591,8 +603,6 @@ export function reduceTask(state, event) {
       if (event.reason === 'busy' || event.reason === 'server' || event.reason === 'noreply') return enterPaused(state, text, code, raw)
       // 回的话是坏的：点重来，老这样就换模型
       if (event.reason === 'badreply') return enterError(state, text, [RETRY, SWAP_MODEL], code, raw)
-      // 没同意使用须知：给「使用须知」那个钮，点了弹须知窗（round 带着，页面拿它认这一轮）
-      if (event.reason === 'consent') return enterError(state, text, [{ ...CONSENT, round: state.round }, RETRY], code, raw)
       return enterError(state, text, MODEL_SETTINGS.has(event.reason) ? [SETTINGS, RETRY] : [RETRY], code, raw)
     }
     case 'permission':

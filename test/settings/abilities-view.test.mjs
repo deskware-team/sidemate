@@ -144,6 +144,9 @@ function makeDocument() {
   return doc
 }
 
+// 新建弹窗的那份表单（跟主进程 mcpForm(null) 一样）
+const NEW_FORM = { id: '', name: '', type: 'http', url: '', headers: [{ name: 'Authorization', saved: false }], command: '', args: '', env: [], enabled: true }
+
 // 摆一个「加一个 MCP」弹窗出来，返回整棵弹窗树
 function openDialog() {
   const doc = makeDocument()
@@ -156,9 +159,7 @@ function openDialog() {
     },
     confirm: () => true,
   }
-  openMcpDialog({
-    form: { id: '', name: '', url: '', authKind: 'header', authName: 'Authorization', hasSavedKey: false },
-  })
+  openMcpDialog({ form: NEW_FORM })
   return doc.body.children[0]
 }
 
@@ -169,10 +170,39 @@ function isPlaceholder(node) {
   return node.getAttribute('title') === '下一步接上'
 }
 
+// 等页面里的 await 走完
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+// 一个装着假 window.settings 的弹窗：记下交给主进程的每一次测试和保存
+function harness(form, overrides = {}) {
+  const doc = makeDocument()
+  global.document = doc
+  const probed = []
+  const saved = []
+  const saveCalls = []
+  global.window = {
+    settings: {
+      abilitiesProbe: async (one) => { probed.push(one); return overrides.probe ? overrides.probe(one) : { ok: true, tools: ['search'] } },
+      abilitiesMcpSave: async (one, test) => { saveCalls.push({ form: one, test }); saved.push(one); return { ok: true } },
+      abilitiesParse: overrides.parse || (async () => ({ entries: [], problems: [] })),
+    },
+    confirm: () => true,
+  }
+  let savedBack = 0
+  openMcpDialog({ form }, { onSaved: () => { savedBack += 1 } })
+  const dialog = doc.body.children[0]
+  return { doc, dialog, probed, saved, saveCalls, savedTimes: () => savedBack }
+}
+
+function cleanup() {
+  delete global.document
+  delete global.window
+}
+
 test('MCP 弹窗：不摆永远灰着的占位按钮', () => {
   const dialog = openDialog()
 
-  // 「＋ 再加一个请求头」不摆了
+  // 「＋ 再加一个请求头」那个永远灰着的占位按钮不摆了（现在「＋ 加一行」是真能点的）
   assert.equal(findByText(dialog, '＋ 再加一个请求头'), null, '弹窗里不再有「＋ 再加一个请求头」')
   assert.equal(findAll(dialog, (one) => (one.textContent || '').includes('再加一个请求头')).length, 0, '没有任何地方还写「再加一个请求头」')
 
@@ -194,35 +224,146 @@ test('MCP 弹窗：钥匙那行不再摆「加密存在这台电脑上」那句�
   assert.equal(findByText(dialog, '加密存在这台电脑上'), null, '那句小字删了')
 })
 
-test('MCP 弹窗：「本机程序」那一页填程序和参数，测一下交给主进程的是 stdio 那份', async () => {
-  const doc = makeDocument()
-  global.document = doc
-  const probed = []
-  global.window = {
-    settings: {
-      abilitiesProbe: async (form) => { probed.push(form); return { ok: true, tools: ['search'] } },
-      abilitiesMcpSave: async () => ({ ok: true }),
-      abilitiesParse: async () => ({ entries: [], problems: [] }),
-    },
-    confirm: () => true,
-  }
+test('MCP 弹窗：「本机程序」那一页填程序、参数和环境变量，测试交给主进程的是 stdio 那份', async () => {
+  const h = harness(NEW_FORM)
   try {
-    openMcpDialog({ form: { id: '', name: '', url: '', authKind: 'header', authName: 'Authorization', hasSavedKey: false } })
-    const dialog = doc.body.children[0]
-    findByText(dialog, '本机程序').dispatch('click')
-    const inputs = findAll(dialog, (one) => one.tagName === 'INPUT' || one.tagName === 'TEXTAREA')
+    findByText(h.dialog, '本机程序').dispatch('click')
+    const inputs = findAll(h.dialog, (one) => one.tagName === 'INPUT' || one.tagName === 'TEXTAREA')
     const command = inputs.find((one) => one.getAttribute('placeholder') === '完整路径，或 npx 这类能直接运行的名字')
     assert.ok(command, '有程序那一格')
     command.value = 'C:\\tools\\search.exe'
     const area = inputs.find((one) => one.tagName === 'TEXTAREA' && one.parentNode && (one.parentNode.children || []).some((kid) => kid.textContent === '参数（一行一个，选填）'))
     assert.ok(area, '有参数那一格')
     area.value = 'serve\n--fast'
-    findByText(dialog, '测试').dispatch('click')
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    assert.equal(probed.length, 1, '测一下交给了主进程')
-    assert.equal(probed[0].transport, 'stdio')
-    assert.equal(probed[0].command, 'C:\\tools\\search.exe')
-    assert.equal(probed[0].args, 'serve\n--fast')
+    // 环境变量那一段：一排名字和值
+    const envField = findNode(h.dialog, (one) => (one.children || []).some((kid) => kid.textContent === '环境变量（选填）'))
+    const [envName, envValue] = findAll(envField, (one) => one.tagName === 'INPUT')
+    envName.value = 'SEARCH_API_KEY'
+    envValue.value = 'kk-1'
+    findByText(h.dialog, '测试').dispatch('click')
+    await tick()
+    assert.equal(h.probed.length, 1, '测试交给了主进程')
+    assert.equal(h.probed[0].type, 'stdio')
+    assert.equal(h.probed[0].command, 'C:\\tools\\search.exe')
+    assert.equal(h.probed[0].args, 'serve\n--fast')
+    assert.deepEqual(h.probed[0].env, [{ name: 'SEARCH_API_KEY', value: 'kk-1' }])
+    assert.equal(h.saved.length, 0, '测试不存')
+  } finally {
+    cleanup()
+  }
+})
+
+test('MCP 弹窗：「保存」不用先测就能点；测试没通照样存，并把没通的结果带给主进程；测完又改了就不带', async () => {
+  const h = harness(NEW_FORM, { probe: () => ({ ok: false, tools: [], message: '密钥无效 · Si401 错误' }) })
+  try {
+    const save = findByText(h.dialog, '保存')
+    assert.equal(save.disabled, false, '保存一开始就能点')
+    const [nameInput, urlInput] = findAll(h.dialog, (one) => one.tagName === 'INPUT')
+    nameInput.value = 'web-search-prime'
+    urlInput.value = 'https://open.bigmodel.cn/api/mcp/web_search_prime/mcp'
+    const headerField = findNode(h.dialog, (one) => (one.children || []).some((kid) => kid.textContent === '请求头（选填）'))
+    const [headerName, headerValue] = findAll(headerField, (one) => one.tagName === 'INPUT')
+    assert.equal(headerName.value, 'Authorization', '新建默认一排 Authorization')
+    headerValue.value = 'Bearer YOUR_API_KEY'
+    findByText(h.dialog, '测试').dispatch('click')
+    await tick()
+    assert.equal(findByText(h.dialog, '密钥无效 · Si401 错误') !== null, true, '没通写出原因')
+    save.dispatch('click')
+    await tick()
+    assert.equal(h.saveCalls.length, 1, '没测通也交给主进程存')
+    assert.deepEqual(h.saveCalls[0].test, { ok: false, tools: [], message: '密钥无效 · Si401 错误' })
+    assert.deepEqual(h.saveCalls[0].form.headers, [{ name: 'Authorization', value: 'Bearer YOUR_API_KEY' }])
+    assert.equal(h.doc.body.children.length, 0, '存好关掉弹窗')
+    assert.equal(h.savedTimes(), 1)
+  } finally {
+    cleanup()
+  }
+  // 测完又改了请求头：测的结果不算数，保存时不带
+  const h2 = harness(NEW_FORM)
+  try {
+    const [, urlInput] = findAll(h2.dialog, (one) => one.tagName === 'INPUT')
+    urlInput.value = 'https://a.example.test/mcp'
+    findByText(h2.dialog, '测试').dispatch('click')
+    await tick()
+    urlInput.value = 'https://b.example.test/mcp'
+    findByText(h2.dialog, '保存').dispatch('click')
+    await tick()
+    assert.equal(h2.saveCalls[0].test, null)
+  } finally {
+    cleanup()
+  }
+})
+
+test('MCP 弹窗：粘贴一个服务填回「填写网址」那一页，请求头一排排原样带上', async () => {
+  const entry = { name: 'web-search-prime', type: 'http', url: 'https://open.bigmodel.cn/api/mcp/web_search_prime/mcp', headers: { Authorization: 'Bearer YOUR_API_KEY', 'X-Extra': 'abc' } }
+  const h = harness(NEW_FORM, { parse: async () => ({ entries: [entry], problems: [] }) })
+  try {
+    findByText(h.dialog, '粘贴配置').dispatch('click')
+    const area = findAll(h.dialog, (one) => one.tagName === 'TEXTAREA').find((one) => one.getAttribute('placeholder') === '贴上服务商给的 mcpServers 配置，整段或其中一条都行')
+    area.value = '{"mcpServers": {}}'
+    area.dispatch('input')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    findByText(h.dialog, '保存').dispatch('click')
+    await tick()
+    assert.equal(h.saveCalls.length, 1)
+    assert.deepEqual(h.saveCalls[0].form, {
+      id: '', name: 'web-search-prime', enabled: true, type: 'http', url: entry.url,
+      headers: [{ name: 'Authorization', value: 'Bearer YOUR_API_KEY' }, { name: 'X-Extra', value: 'abc' }],
+    })
+  } finally {
+    cleanup()
+  }
+})
+
+test('MCP 弹窗：新加时粘贴好几个服务，留在粘贴那一页，一起测、一起存（各带各的测试结果）', async () => {
+  const entries = [
+    { name: 'search', type: 'http', url: 'https://s.example.test/mcp', headers: { Authorization: 'Bearer a' } },
+    { name: 'files', type: 'stdio', command: 'C:\\t\\f.exe', args: ['serve'], env: { API_KEY: 'k' } },
+  ]
+  const h = harness(NEW_FORM, {
+    parse: async () => ({ entries, problems: [] }),
+    probe: (one) => (one.type === 'http' ? { ok: true, tools: ['search'] } : { ok: false, tools: [], message: '找不到这个程序 · Si109 错误' }),
+  })
+  try {
+    findByText(h.dialog, '粘贴配置').dispatch('click')
+    const area = findAll(h.dialog, (one) => one.tagName === 'TEXTAREA').find((one) => one.getAttribute('placeholder') === '贴上服务商给的 mcpServers 配置，整段或其中一条都行')
+    area.value = '{"mcpServers": {}}'
+    area.dispatch('input')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    assert.ok(findByText(h.dialog, '认出 2 个：search、files，保存时一起加上'), '写出认出了哪几个')
+    findByText(h.dialog, '测试').dispatch('click')
+    await tick()
+    await tick()
+    assert.equal(h.probed.length, 2)
+    assert.ok(findByText(h.dialog, 'files：找不到这个程序 · Si109 错误'))
+    findByText(h.dialog, '保存').dispatch('click')
+    await tick()
+    await tick()
+    assert.equal(h.saveCalls.length, 2, '两个都存')
+    assert.deepEqual(h.saveCalls.map((one) => one.form.name), ['search', 'files'])
+    assert.deepEqual(h.saveCalls[0].test, { ok: true, tools: ['search'], message: '' })
+    assert.equal(h.saveCalls[1].test.ok, false, '没测通的也存，带着没通的结果')
+    assert.deepEqual(h.saveCalls[1].form.env, [{ name: 'API_KEY', value: 'k' }])
+    assert.equal(h.doc.body.children.length, 0)
+  } finally {
+    cleanup()
+  }
+})
+test('MCP 弹窗：连点几下也只开一个；关了以后能再开', () => {
+  const doc = makeDocument()
+  global.document = doc
+  global.window = { settings: { abilitiesParse: async () => ({ entries: [], problems: [] }) }, confirm: () => true }
+  try {
+    const payload = { form: NEW_FORM }
+    openMcpDialog(payload)
+    openMcpDialog(payload)
+    openMcpDialog(payload)
+    assert.equal(doc.body.children.length, 1, '只叠一个弹窗')
+    // Esc 关掉以后再点：照常开一个
+    doc.dispatch('keydown', { key: 'Escape' })
+    assert.equal(doc.body.children.length, 0)
+    openMcpDialog(payload)
+    assert.equal(doc.body.children.length, 1)
   } finally {
     delete global.document
     delete global.window

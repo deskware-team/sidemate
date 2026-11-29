@@ -2,7 +2,7 @@
 // 未读和已读、生成时记下的对话编号。全程只碰临时目录。
 
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -52,23 +52,77 @@ test('未读：出过一期没看过就算有；看过最新那期就没有了',
   news.markRead('t-ai', '2026-11-11')
   assert.equal(news.hasUnread(), false)
   assert.equal(news.latest(), null)
-  // 已读写进了 data/news-read.json（就在程序数据根下）
-  assert.deepEqual(JSON.parse(readFileSync(join(root, 'data', 'news-read.json'), 'utf8')), { 't-ai': '2026-11-11' })
+  // 已读写进了 data/news-read.json（就在程序数据根下）：那一天、看的那一刻
+  const saved = JSON.parse(readFileSync(join(root, 'data', 'news-read.json'), 'utf8'))
+  assert.equal(saved['t-ai'].date, '2026-11-11')
+  assert.equal(typeof saved['t-ai'].at, 'number')
   rmSync(root, { recursive: true, force: true })
 })
 
-test('菜单：日子、「● 新」都从内部目录里现算；只写日子，不写条数', () => {
+test('未读：空的那期、没生成成的那期不亮红点，也不算没看', () => {
+  const { root, topicsFile, news } = entry()
+  // 10 号那期有两条，看过了；11 号那期是空的（今日无新内容）
+  makeTopic(root, topicsFile, { id: 't-ai', name: 'AI 行业' }, ['2026-11-10'])
+  news.markRead('t-ai', '2026-11-10')
+  const empty = join(root, 't-ai', '2026-11-11')
+  mkdirSync(empty, { recursive: true })
+  writeFileSync(join(empty, '新闻.md'), `# AI 行业 2026-11-11 新闻\n\n${t('newsPage.nothing')}\n`, 'utf8')
+  // 12 号那期没生成成：只有文件夹，没有那页
+  mkdirSync(join(root, 't-ai', '2026-11-12'), { recursive: true })
+  assert.equal(news.hasUnread(), false)
+  assert.equal(news.latest(), null)
+  assert.equal(news.menu({ today: '2026-11-12' })[0].dot, false)
+  // 一份都没看过、又只有空的：也不亮
+  const other = entry()
+  makeTopic(other.root, other.topicsFile, { id: 't-x', name: '空主题' }, ['2026-11-11'], { '2026-11-11': 0 })
+  assert.equal(other.news.hasUnread(), false)
+  rmSync(root, { recursive: true, force: true })
+  rmSync(other.root, { recursive: true, force: true })
+})
+
+test('未读：同一天又生成了一期，看过第一期也照样亮红点', () => {
+  const { root, topicsFile, news } = entry()
+  makeTopic(root, topicsFile, { id: 't-ai', name: 'AI 行业' }, ['2026-11-11'])
+  news.markRead('t-ai', '2026-11-11')
+  assert.equal(news.hasUnread(), false)
+  // 第二期写成的时刻比看第一期晚（文件时间往后拨一分钟，免得同一毫秒里分不出先后）
+  const paper = join(root, 't-ai', '2026-11-11', '新闻.md')
+  writeFileSync(paper, readFileSync(paper, 'utf8'), 'utf8')
+  const later = new Date(Date.now() + 60_000)
+  utimesSync(paper, later, later)
+  assert.equal(news.hasUnread(), true)
+  assert.equal(news.latest().date, '2026-11-11')
+  assert.equal(news.menu({ today: '2026-11-11' })[0].dot, true)
+  // 再看一遍：看的就是第二期，不亮了（文件时间比现在还晚也一样）
+  news.markRead('t-ai', '2026-11-11')
+  assert.equal(news.hasUnread(), false)
+  rmSync(root, { recursive: true, force: true })
+})
+
+test('菜单：正在生成的那一天灰着写「生成中…」，不能点开', () => {
+  resetStatus()
+  const { root, topicsFile, news } = entry()
+  makeTopic(root, topicsFile, { id: 't-ai', name: 'AI 行业', want: 'AI 行业' }, ['2026-11-11', '2026-11-10'])
+  startRun('t-ai', 'AI 行业', 'now', new Date(2026, 10, 11, 8, 0).getTime())
+  const days = news.menu({ today: '2026-11-11' })[0].submenu
+  assert.deepEqual(days[0], { label: '今天 11-11 生成中…', enabled: false })
+  assert.equal(typeof days[1].click, 'function')
+  resetStatus()
+  rmSync(root, { recursive: true, force: true })
+})
+
+test('菜单：日子、红点都从内部目录里现算；只写日子，不写条数', () => {
   const { root, topicsFile, news } = entry()
   makeTopic(root, topicsFile, { id: 't-ai', name: 'AI 行业' }, ['2026-11-11', '2026-11-10'], { '2026-11-11': 3, '2026-11-10': 0 })
   const items = news.menu({ today: '2026-11-11' })
-  assert.equal(items.length, 1)
-  assert.equal(items[0].label, 'AI 行业 ● 新')
+  assert.equal(items.length, 3, '一个主题 + 分隔 + 管理订阅')
+  assert.deepEqual([items[0].label, items[0].dot], ['AI 行业', true])
   const days = items[0].submenu
   assert.equal(days[0].label, '今天 11-11')
   assert.equal(days[1].label, '昨天 11-10')
-  // 看过最新一期再算：不标「● 新」
+  // 看过最新一期再算：不亮红点
   news.markRead('t-ai', '2026-11-11')
-  assert.equal(news.menu({ today: '2026-11-11' })[0].label, 'AI 行业')
+  assert.equal(news.menu({ today: '2026-11-11' })[0].dot, false)
   rmSync(root, { recursive: true, force: true })
 })
 

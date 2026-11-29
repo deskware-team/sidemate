@@ -447,6 +447,44 @@ test('模型交了空的：只写「今日无新内容」，什么都不记', as
   }
 })
 
+test('主题没说清是哪儿：话里让模型别猜、在总结里说按什么理解的、请用户去「管理订阅」改；空的那份也印总结', async () => {
+  const root = tempRoot()
+  try {
+    setup(root, { topics: [topic({ want: '本市天气和交通' })] })
+    const said = '「本市」没说是哪个城市，这次按全国的天气和交通找的；想看本地的，到「管理订阅」里把主题写上城市名。'
+    const runTask = fakeRunTask({ rounds: [{ json: { summary: said, today: [], progress: [] } }] })
+    const { runner } = makeRunner(root, { runTask })
+    const result = await runner.generate('t-ai')
+    const prompt = runTask.calls[0].prompt
+    assert.match(prompt, /不要自己猜一个填上/)
+    assert.match(prompt, /summary 第一句写明这次是按什么理解来找的/)
+    assert.match(prompt, /到「管理订阅」里把主题写具体/)
+    assert.equal(result.ok, true)
+    const paper = readFileSync(paperPath(root), 'utf8')
+    assert.ok(paper.includes(said), paper)
+    assert.match(paper, /今日无新内容/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('挑多少条：找得到就 3–8 条；不相干的别放、别硬说有关，相关的不多就直说', async () => {
+  const root = tempRoot()
+  try {
+    setup(root)
+    const runTask = fakeRunTask()
+    const { runner } = makeRunner(root, { runTask })
+    await runner.generate('t-ai')
+    const prompt = runTask.calls[0].prompt
+    assert.match(prompt, /today 找得到就挑 3–8 条/)
+    assert.doesNotMatch(prompt, /3–10 条/)
+    assert.match(prompt, /说不出跟它有什么关系的那条就别放，不要硬往上靠/)
+    assert.match(prompt, /在 summary 里直说今天相关的不多/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('模型没交出选题：整份失败，不交半成品', async () => {
   const root = tempRoot()
   try {

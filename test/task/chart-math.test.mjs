@@ -52,3 +52,19 @@ test('坐标：0 在底上，最大值在顶上', () => {
   assert.equal(yAt('x', 100, 200, 180), 200)
   assert.equal(yAt(1, 0, 200, 180), 200)
 })
+
+test('niceRange：有负数时纵轴包含 0，上下都取整；全是正数跟 niceScale 一样', async () => {
+  const { niceRange, yIn } = await import('../../app/task/chart-math.mjs')
+  const r = niceRange(-1, 14)
+  assert.ok(r.min <= -1 && r.max >= 14)
+  assert.ok(r.ticks.includes(0))
+  assert.equal(r.ticks[0], r.min)
+  assert.equal(r.ticks[r.ticks.length - 1], r.max)
+  assert.deepEqual(niceRange(0, 2160), { min: 0, ...niceScale(2160) })
+  const down = niceRange(-30, 0)
+  assert.equal(down.max, 0)
+  assert.ok(down.min <= -30)
+  // 0 在中间：min 在底、max 在顶
+  assert.equal(yIn(r.min, r.min, r.max, 200, 100), 200)
+  assert.equal(yIn(r.max, r.min, r.max, 200, 100), 100)
+})

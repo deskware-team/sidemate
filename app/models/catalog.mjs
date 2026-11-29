@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { t } from '../copy/copy.mjs'
-import { KILO_CONCURRENCY, KILO_ENTRY_ID, KILO_KIND, KILO_MODEL_ID, kiloEntry } from './kilo.mjs'
+import { sidepassModels } from './sidepass-model.mjs'
 
 // 思考档位：只认 pi-ai 认得的那几档，efforts 字段只能是它的子集，并按这个顺序排。
 export const EFFORTS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
@@ -50,12 +50,16 @@ function isPositiveInt(value) {
   return Number.isInteger(value) && value > 0
 }
 
-// 并发上限：0 表示不限；不是整数的按这条线路的默认来（Kilo 1，其余不限）。
-function normalizeConcurrency(value, kind) {
+const PASS_CONCURRENCY = 10
+
+// 并发上限：0 表示不限；不是整数的按不限算。
+function normalizeConcurrency(value) {
   const num = Number(value)
-  if (Number.isInteger(num) && num >= 0) return num
-  return kind === KILO_KIND ? KILO_CONCURRENCY : 0
+  return Number.isInteger(num) && num >= 0 ? num : 0
 }
+
+// 0.4.1 起下线的那条线路（11-28）：旧清单里它的 kind 是 free（更早的 id 也叫 free），读的时候丢掉
+const RETIRED = (entry) => entry.id === 'free' || entry.kind === 'free'
 
 // 每档思考的「发送值」：只留模型自己有的那几档，值是发给对方的写法。
 function normalizeEffortValues(values, efforts) {
@@ -90,16 +94,18 @@ export function normalizeModel(m) {
   }
 }
 
-// 补齐条目的默认值：种类只有三种，别的当自定义；并发上限按种类补。
+// 补齐条目的默认值：种类只有两种（DeepSeek、自定义），别的当自定义。
 export function normalizeEntry(entry) {
   const src = entry && typeof entry === 'object' ? entry : {}
-  const kind = src.kind === 'deepseek' || src.kind === KILO_KIND ? src.kind : 'custom'
+  const kind = src.kind === 'deepseek' ? 'deepseek' : 'custom'
   // keyless 那个字段没有了（旧清单里还带着的，读进来就丢掉）
   const { keyless, ...rest } = src
   return {
     ...rest,
     kind,
-    concurrency: normalizeConcurrency(src.concurrency, kind),
+    // 桌伴通行证同时固定 10 个、不给改（11-27；数跟 app/models/sidepass.mjs 的 SIDEPASS_CONCURRENCY 一致），
+    // beta.1 存下的 0 读出来也按 10
+    concurrency: src.pass === true ? PASS_CONCURRENCY : normalizeConcurrency(src.concurrency),
     models: (Array.isArray(src.models) ? src.models : []).map(normalizeModel),
   }
 }
@@ -121,7 +127,7 @@ export function defaults() {
   return {
     version: 1,
     default: { entry: 'deepseek', model: 'deepseek-flash', effort: null },
-    entries: [normalizeEntry(kiloEntry()), deepseekEntry()],
+    entries: [deepseekEntry()],
   }
 }
 
@@ -226,7 +232,7 @@ export function addCustom(catalog, input) {
     name: pickFilled(input?.name, preset.name),
     protocol: pickFilled(input?.protocol, preset.protocol),
     baseUrl: pickFilled(input?.baseUrl, preset.baseUrl),
-    concurrency: normalizeConcurrency(input?.concurrency ?? preset.concurrency, 'custom'),
+    concurrency: normalizeConcurrency(input?.concurrency ?? preset.concurrency),
     models: models.map((model) => ({ ...model })),
   }
   const errors = validateEntry(entry)
@@ -244,7 +250,7 @@ export function updateEntry(catalog, id, patch) {
   delete rest.id
   const next = { ...base.entries[index], ...rest }
   if (Array.isArray(next.models)) next.models = next.models.map(normalizeModel)
-  next.concurrency = normalizeConcurrency(next.concurrency, next.kind)
+  next.concurrency = next.pass === true ? PASS_CONCURRENCY : normalizeConcurrency(next.concurrency)
   const errors = validateEntry(next)
   if (errors.length > 0) return { ok: false, catalog: base, errors, detail: entryDetail(next) }
   const entries = base.entries.slice()
@@ -285,15 +291,6 @@ export function removeModel(catalog, entryId, modelId) {
   return { ok: true, catalog: { ...base, entries }, errors: [] }
 }
 
-// 加一条 Kilo：删掉以后还能加回来（地址和模型照代码常量写）。
-export function addKilo(catalog) {
-  const base = entriesOf(catalog)
-  if (base.entries.some((entry) => entry && entry.id === KILO_ENTRY_ID)) {
-    return { ok: true, catalog: base, id: KILO_ENTRY_ID, errors: [] }
-  }
-  return { ok: true, catalog: { ...base, entries: [...base.entries, normalizeEntry(kiloEntry())] }, id: KILO_ENTRY_ID, errors: [] }
-}
-
 // 这条线路同一时间最多几个请求：0 表示不限。取不到就按不限算。
 export function limitOf(catalog, entryId) {
   const entries = Array.isArray(catalog?.entries) ? catalog.entries : []
@@ -316,16 +313,14 @@ export function setDefault(catalog, choice) {
   return { ok: true, catalog: { ...base, default: { entry: entry.id, model: model.id, effort } }, errors: [] }
 }
 
-// 现在能选的模型：Kilo 要用户点过同意；其他的要有钥匙。
+// 现在能选的模型：要有钥匙。
 export function usable(catalog, options) {
   const base = entriesOf(catalog)
   const hasKey = typeof options?.hasKey === 'function' ? options.hasKey : () => false
-  const consented = options?.consented === true
   const list = []
   for (const entry of base.entries) {
     if (!entry) continue
-    const allowed = entry.kind === KILO_KIND ? consented : hasKey(entry.id) === true
-    if (!allowed) continue
+    if (hasKey(entry.id) !== true) continue
     for (const model of entry.models || []) {
       if (!model) continue
       list.push({
@@ -340,7 +335,8 @@ export function usable(catalog, options) {
 }
 
 // 读清单：文件缺了或坏了回初始清单；DeepSeek 缺了补上，模型补齐默认值。
-// Kilo 删掉就是删掉了，不补回来。旧清单里那条线路换成 Kilo 那条。
+// 0.4.0 那条下线的线路（11-28）读的时候丢掉；默认指着它（或指着清单里没有的条目）的，
+// 有通行证落到通行证，没有落到 DeepSeek——都没钥匙的话首次运行会接着问。
 export function loadCatalog(file) {
   let raw
   try {
@@ -350,26 +346,22 @@ export function loadCatalog(file) {
   }
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.entries)) return defaults()
   const entries = raw.entries
-    .filter((entry) => entry && typeof entry === 'object')
-    .map((entry) => (entry.id === 'free' || entry.kind === KILO_KIND ? normalizeEntry(kiloEntry()) : normalizeEntry(entry)))
-  const known = new Set(entries.map((entry) => entry.id))
-  if (!known.has('deepseek')) entries.push(deepseekEntry())
-  const rawDefault = raw.default
-  // 旧清单的默认那条指着 free：换成 Kilo 那条
-  const rawEntry = rawDefault && typeof rawDefault === 'object' && typeof rawDefault.entry === 'string'
-    ? rawDefault.entry
-    : ''
-  const rawModel = rawDefault && typeof rawDefault === 'object' && typeof rawDefault.model === 'string'
-    ? rawDefault.model
-    : ''
-  const picked =
-    rawEntry
-      ? {
-          entry: rawEntry === 'free' ? KILO_ENTRY_ID : rawEntry,
-          model: rawEntry === 'free' ? KILO_MODEL_ID : rawModel,
-          effort: rawDefault.effort == null ? null : rawDefault.effort,
-        }
-      : defaults().default
+    .filter((entry) => entry && typeof entry === 'object' && !RETIRED(entry))
+    .map((entry) => {
+      // 通行证那条：模型照代码里最新的（11-28 打开了看图），名字等别的照盘上的
+      if (entry.id === 'sidepass' && entry.pass === true) return normalizeEntry({ ...entry, models: sidepassModels() })
+      return normalizeEntry(entry)
+    })
+  if (!entries.some((entry) => entry.id === 'deepseek')) entries.push(deepseekEntry())
+  const rawDefault = raw.default && typeof raw.default === 'object' ? raw.default : {}
+  const owner = entries.find((entry) => entry.id === rawDefault.entry)
+  let picked
+  if (owner && typeof rawDefault.model === 'string') {
+    picked = { entry: owner.id, model: rawDefault.model, effort: rawDefault.effort == null ? null : rawDefault.effort }
+  } else {
+    const pass = entries.find((entry) => entry.pass === true && entry.models.length)
+    picked = pass ? { entry: pass.id, model: pass.models[0].id, effort: null } : defaults().default
+  }
   return { version: 1, default: picked, entries }
 }
 

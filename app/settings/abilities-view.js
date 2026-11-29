@@ -13,8 +13,6 @@ const MCP_EMPTY_TEXT = t('abilities.mcpEmpty')
 const SAVED_KEY_PLACEHOLDER = t('mcp.keySaved')
 const HOW_TO_FILL_TEXT = t('mcp.howToText')
 const MCP_WARN_TEXT = t('mcp.warn')
-// 每种放法默认的名字（跟 app/settings/abilities.mjs 里同一套，渲染进程引不了那个文件）
-const AUTH_DEFAULT_NAME = { header: 'Authorization', query: 'key' }
 
 // 摆一个节点：class / text / checked / disabled / value / on 开头的事件，其余走属性
 function el(tag, props = {}, ...children) {
@@ -84,6 +82,8 @@ function entryRow(row, handlers) {
     }))
   }
   if (row.toggle !== false) side.append(switchBox(row.enabled === true, (on) => handlers?.onToggle?.(row, on), row.disabled === true))
+  // 没有开关的那种（联网搜索）：右边写一句现在的状态
+  else if (row.status) side.append(el('span', { class: `state${row.statusMuted ? ' muted' : ''}`, text: row.status }))
   const item = el('li', {}, text, side)
   return item
 }
@@ -136,12 +136,56 @@ function shortHash(text) {
   return h.toString(36)
 }
 
+// 开着的那个弹窗：同一时间只开一个（连点「＋ 加一个 MCP」会叠出好几个一样的）
+let openOverlay = null
+
+// { 名: 值 } 换成一排排 [{ name, value }]
+const pairsOf = (map) => Object.entries(map && typeof map === 'object' ? map : {}).map(([name, value]) => ({ name, value: String(value ?? '') }))
+
+// 一排排「名字 + 值」：请求头、环境变量都用它，照 dsh 的写法一个名字一个值。
+// 存过值的那一排值框空着、写「已保存，留空不修改」；名字空着的那一排不算。
+function pairList() {
+  const box = el('div', {})
+  let rows = []
+  const add = (one = {}) => {
+    const nameInput = el('input', { type: 'text', value: one.name || '', spellcheck: 'false' })
+    const valueInput = el('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', value: one.value || '' })
+    if (one.saved === true) valueInput.placeholder = SAVED_KEY_PLACEHOLDER
+    const row = { nameInput, valueInput }
+    row.node = el('div', { class: 'keyrow' },
+      el('label', { class: 'keyname' }, el('span', { class: 'klabel', text: t('common.name') }), nameInput),
+      el('label', { class: 'keyvalue' }, el('span', { class: 'klabel', text: t('mcp.labelKeyValue') }), valueInput),
+      el('button', { type: 'button', class: 'textlink', text: t('common.delete'), onclick: () => {
+        rows = rows.filter((other) => other !== row)
+        row.node.remove()
+      } }))
+    rows.push(row)
+    box.append(row.node)
+  }
+  return {
+    el: box,
+    add,
+    // 整个换掉（打开时、粘贴配置填回来时）：一排都没有就留一排空的
+    set(list) {
+      rows = []
+      box.replaceChildren()
+      const items = Array.isArray(list) ? list.filter(Boolean) : []
+      for (const one of items.length ? items : [{}]) add(one)
+    },
+    value: () => rows.map((row) => ({ name: row.nameInput.value.trim(), value: row.valueInput.value })).filter((one) => one.name !== ''),
+  }
+}
+
 // 「加一个 MCP」弹窗：改条目也用它。payload.form 由主进程给，存好了回调 onSaved 重画这一页。
+// 底下两个钮：「测试」只测不存，「保存」填了什么存什么（测没测通都能存）。
+// 已经开着一个就不再开，留着那个
 export function openMcpDialog(payload, { onSaved, onRemove } = {}) {
+  if (openOverlay && openOverlay.parentNode === document.body) return
   const safe = payload || {}
   const form = { ...(safe.form || {}) }
 
   const overlay = el('div', { class: 'overlay' })
+  openOverlay = overlay
   // Esc 关这个弹窗；关掉时把 keydown 监听撤掉
   const stack = makeEscStack(document)
   let release = () => {}
@@ -153,69 +197,74 @@ export function openMcpDialog(payload, { onSaved, onRemove } = {}) {
 
   const title = el('h2', { text: form.id ? t('common.titleEdit', { name: form.name || '' }) : t('mcp.titleAdd') })
 
-  // 现在的表单连钥匙一起算个指纹；跟测过那次的指纹一样，「存下」才能点。
-  // 跟主进程 app/settings/abilities.mjs 的 formFingerprint 同口径：值空着又没旧钥匙时放法当 none。
+  // 最后一次「测试」的结果，连同那时表单的指纹：测完又改了，保存时就不带这个结果
   let tested = null
-  function argLines() {
-    return argsArea.value.split(/\r?\n/).map((one) => one.trim()).filter((one) => one !== '')
-  }
-  function fingerprint() {
-    if (transport() === 'stdio') {
-      const secret = localSecretInput.value
-      const kind = secret === '' && form.hasSavedKey !== true ? 'none' : 'env'
-      return ['stdio', commandInput.value.trim(), argLines().join('\n'), kind, envNameInput.value.trim(), secret.length, shortHash(secret)].join('|')
-    }
-    const secret = secretInput.value
-    const kind = secret === '' && form.hasSavedKey !== true ? 'none' : authKind
-    return [urlInput.value.trim(), kind, authNameInput.value.trim(), secret.length, shortHash(secret)].join('|')
-  }
-  function syncSave() {
-    saveButton.disabled = !(tested && tested.ok === true && tested.fingerprint === fingerprint())
-  }
+  // 新加时粘贴了好几个服务：留在粘贴那一页，一起测、一起存；batchTests 记每个的测试结果
+  let batch = []
+  let batchTests = new Map()
+  let busy = false
 
   // 怎么连：填网址 / 本机程序 / 粘贴配置
   const MODES = ['url', 'local', 'paste']
-  let mode = form.transport === 'stdio' ? 'local' : 'url'
+  let mode = form.type === 'stdio' ? 'local' : 'url'
   // 现在填的是哪一种：本机程序那一页是 stdio，别的是网址型
   const transport = () => (mode === 'local' ? 'stdio' : 'http')
   const modeButtons = [
     { id: 'url', label: t('mcp.modeUrl') },
     { id: 'local', label: t('mcp.modeLocal') },
     { id: 'paste', label: t('mcp.modeConfig') },
-  ].map((one) => el('button', {
-    type: 'button',
-    class: 'segbtn',
-    text: one.label,
-    onclick: () => pickMode(one.id),
-  }))
+  ].map((one) => el('button', { type: 'button', class: 'segbtn', text: one.label, onclick: () => pickMode(one.id) }))
   const modeSeg = el('div', { class: 'seg', role: 'group' }, ...modeButtons)
   function pickMode(value) {
     mode = value
     modeButtons.forEach((button, index) => button.classList.toggle('on', MODES[index] === value))
     pasteBox.hidden = value !== 'paste'
+    nameField.hidden = value === 'paste'
     urlField.hidden = value !== 'url'
-    keyField.hidden = value !== 'url'
+    headerField.hidden = value !== 'url'
     localFields.forEach((one) => { one.hidden = value !== 'local' })
     pasteResult.replaceChildren()
-    if (value === 'paste') pasteArea.value = ''
+    if (value === 'paste') {
+      pasteArea.value = ''
+      batch = []
+    }
     // 换了一页，上一次「测试」的结果（红字、几个工具）作废：收起来
     probeCard.hidden = true
-    syncSave()
   }
 
   // 名字和网址
-  const nameInput = el('input', { type: 'text', value: form.name || '', spellcheck: 'false', oninput: syncSave })
-  const urlInput = el('input', { type: 'text', value: form.url || '', spellcheck: 'false', oninput: syncSave })
+  const nameInput = el('input', { type: 'text', value: form.name || '', spellcheck: 'false' })
+  const urlInput = el('input', { type: 'text', value: form.url || '', spellcheck: 'false' })
   const nameField = el('label', { class: 'field' }, el('span', { class: 'flabel', text: t('common.name') }), nameInput)
   const urlField = el('label', { class: 'field' }, el('span', { class: 'flabel', text: t('mcp.labelUrl') }), urlInput)
 
-  // 粘贴配置那一页：名字下面换成一个多行框，贴进去自动解析
+  // 请求头：一排一个，跟服务商配置里的 headers 一样（钥匙一般就在 Authorization 里）
+  const headerList = pairList()
+  headerList.set(form.headers)
+  const headerField = el('div', { class: 'field' },
+    el('span', { class: 'flabel', text: t('mcp.labelHeaders') }),
+    headerList.el,
+    el('button', { type: 'button', class: 'textlink addrow', text: t('mcp.addRow'), onclick: () => headerList.add() }))
+
+  // 本机程序那一页：程序（完整路径或 npx 这类名字）、参数一行一个、环境变量一排一个
+  const commandInput = el('input', { type: 'text', value: form.command || '', spellcheck: 'false', placeholder: t('mcp.commandPlaceholder') })
+  const argsArea = el('textarea', { class: 'area', rows: '3', spellcheck: 'false' })
+  argsArea.value = form.args || ''
+  const envList = pairList()
+  envList.set(form.env)
+  const localFields = [
+    el('label', { class: 'field' }, el('span', { class: 'flabel', text: t('mcp.labelCommand') }), commandInput),
+    el('label', { class: 'field' }, el('span', { class: 'flabel', text: t('mcp.labelArgs') }), argsArea),
+    el('div', { class: 'field' },
+      el('span', { class: 'flabel', text: t('mcp.labelEnv') }),
+      envList.el,
+      el('button', { type: 'button', class: 'textlink addrow', text: t('mcp.addRow'), onclick: () => envList.add() })),
+  ]
+
+  // 粘贴配置那一页：一个多行框，贴进去自动解析（整段 mcpServers、其中一条、单个服务都认）
   const pasteArea = el('textarea', { class: 'area', rows: '4', spellcheck: 'false', placeholder: t('mcp.configPlaceholder') })
   const pasteResult = el('div', { class: 'pasteresult' })
-  const pasteBox = el('label', { class: 'field', hidden: true },
-    el('span', { class: 'flabel', text: t('mcp.labelConfig') }),
-    pasteArea,
-    pasteResult)
+  const pasteBox = el('label', { class: 'field', hidden: true }, el('span', { class: 'flabel', text: t('mcp.labelConfig') }), pasteArea, pasteResult)
   let pasteTimer = 0
   pasteArea.addEventListener('input', () => {
     clearTimeout(pasteTimer)
@@ -224,123 +273,67 @@ export function openMcpDialog(payload, { onSaved, onRemove } = {}) {
   async function runPaste() {
     const text = pasteArea.value.trim()
     pasteResult.replaceChildren()
+    probeCard.hidden = true
+    batch = []
+    batchTests = new Map()
     if (!text) return
     const back = await window.settings.abilitiesParse(text)
     const parsed = back && typeof back === 'object' ? back : {}
     const entries = Array.isArray(parsed.entries) ? parsed.entries.filter(Boolean) : []
-    const problems = (Array.isArray(parsed.problems) ? parsed.problems : []).filter(Boolean)
-    for (const one of problems) {
-      pasteResult.append(el('p', { class: 'bad', text: `${one.name ? `${one.name}：` : ''}${one.message ?? ''}` }))
-    }
+    const problems = (Array.isArray(parsed.problems) ? parsed.problems : []).filter(Boolean).map((one) => `${one.name ? `${one.name}：` : ''}${one.message ?? ''}`)
+    for (const line of problems) pasteResult.append(el('p', { text: line }))
     if (entries.length === 0) return
-    // 第一个条目和它的钥匙填回「填网址」或「本机程序」那一页
-    const first = entries[0]
-    const auth = first.auth && typeof first.auth === 'object' ? first.auth : {}
-    const secret = String((parsed.secrets && parsed.secrets[first.name]) ?? '')
-    nameInput.value = String(first.name ?? '')
-    if (first.transport === 'stdio') {
-      commandInput.value = String(first.command ?? '')
-      argsArea.value = (Array.isArray(first.args) ? first.args : []).map((one) => String(one)).join('\n')
-      envNameInput.value = auth.kind === 'env' ? String(auth.name ?? '') : ''
-      localSecretInput.value = secret
-      // 不是钥匙的那些环境变量原样带着，页面上不改
-      form.env = first.env && typeof first.env === 'object' && !Array.isArray(first.env) ? { ...first.env } : {}
+    if (entries.length > 1 && !form.id) {
+      batch = entries
+      pasteResult.append(el('p', { class: 'ok', text: t('mcp.multiFound', { count: entries.length, names: entries.map((one) => one.name).join('、') }) }))
+      return
+    }
+    // 只有一个（或者正在改某一条）：填回「填写网址」或「本机程序」那一页，一排排请求头 / 环境变量原样带上
+    fillFrom(entries[0])
+    problem.textContent = entries.length > 1 ? t('mcp.multiPaste', { count: entries.length }) : problems[0] || ''
+  }
+  function fillFrom(entry) {
+    nameInput.value = String(entry.name ?? '')
+    if (entry.type === 'stdio') {
+      commandInput.value = String(entry.command ?? '')
+      argsArea.value = (Array.isArray(entry.args) ? entry.args : []).map((one) => String(one)).join('\n')
+      envList.set(pairsOf(entry.env))
       pickMode('local')
     } else {
-      urlInput.value = String(first.url ?? '')
-      pickAuth(auth.kind === 'query' ? 'query' : 'header')
-      authNameInput.value = String(auth.name ?? '') || AUTH_DEFAULT_NAME[authKind]
-      secretInput.value = secret
+      urlInput.value = String(entry.url ?? '')
+      headerList.set(pairsOf(entry.headers))
       pickMode('url')
     }
-    if (entries.length > 1) {
-      // 切回填写那一页以后提示还有几个没加，摆在底下按钮旁边
-      problem.textContent = t('mcp.multiPaste', { count: entries.length })
-    }
-    syncSave()
   }
 
-  // 钥匙放在哪：请求头 / 网址参数，总选中一个（默认请求头）；名字预填对应的默认名，
-  // 用户自己改过名字就不动它。值空着就当不要钥匙。
-  let authKind = form.authKind === 'query' ? 'query' : 'header'
-  const authButtons = [
-    { id: 'header', label: t('mcp.keyInHeader') },
-    { id: 'query', label: t('mcp.keyInQuery') },
-  ].map((one) => el('button', {
-    type: 'button',
-    class: 'segbtn',
-    text: one.label,
-    onclick: () => pickAuth(one.id),
-  }))
-  const authSeg = el('div', { class: 'seg', role: 'group' }, ...authButtons)
-  function pickAuth(value) {
-    const plain = authNameInput.value === '' || authNameInput.value === AUTH_DEFAULT_NAME[authKind]
-    authKind = value
-    authButtons.forEach((button, index) => button.classList.toggle('on', ['header', 'query'][index] === value))
-    if (plain) authNameInput.value = AUTH_DEFAULT_NAME[value]
-    syncSave()
-  }
-
-  // 一排「名字」150 宽和「值」框；值是钥匙，用不回显的输入框，有旧钥匙就写占位话
-  const authNameInput = el('input', { type: 'text', value: form.authName || '', spellcheck: 'false', oninput: syncSave })
-  const secretInput = el('input', {
-    type: 'password',
-    autocomplete: 'off',
-    spellcheck: 'false',
-    oninput: syncSave,
-  })
-  secretInput.placeholder = form.hasSavedKey === true ? SAVED_KEY_PLACEHOLDER : ''
-  const keyRow = el('div', { class: 'keyrow' },
-    el('label', { class: 'keyname' }, el('span', { class: 'klabel', text: t('common.name') }), authNameInput),
-    el('label', { class: 'keyvalue' }, el('span', { class: 'klabel', text: t('mcp.labelKeyValue') }), secretInput))
-  // 这一行不摆占位按钮（多请求头那个「＋」永远灰着，鼠标停上去只写一句「还没接上」）：
-  // 点不中的别像按钮，所以右边也不留空框。
-  const keyField = el('div', { class: 'field' },
-    el('span', { class: 'flabel', text: t('mcp.labelKeyWhere') }),
-    authSeg,
-    keyRow)
-
-  // 本机程序那一页：程序（完整路径或 npx 这类名字）、参数一行一个、钥匙放进哪个环境变量
-  const commandInput = el('input', { type: 'text', value: form.command || '', spellcheck: 'false', placeholder: t('mcp.commandPlaceholder'), oninput: syncSave })
-  const argsArea = el('textarea', { class: 'area', rows: '3', spellcheck: 'false', oninput: syncSave })
-  argsArea.value = form.args || ''
-  const envNameInput = el('input', { type: 'text', value: form.envName || '', spellcheck: 'false', oninput: syncSave })
-  const localSecretInput = el('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', oninput: syncSave })
-  localSecretInput.placeholder = form.hasSavedKey === true ? SAVED_KEY_PLACEHOLDER : ''
-  const localFields = [
-    el('label', { class: 'field' }, el('span', { class: 'flabel', text: t('mcp.labelCommand') }), commandInput),
-    el('label', { class: 'field' }, el('span', { class: 'flabel', text: t('mcp.labelArgs') }), argsArea),
-    el('div', { class: 'field' },
-      el('span', { class: 'flabel', text: t('mcp.labelEnvKey') }),
-      el('div', { class: 'keyrow' },
-        el('label', { class: 'keyname' }, el('span', { class: 'klabel', text: t('mcp.labelEnvName') }), envNameInput),
-        el('label', { class: 'keyvalue' }, el('span', { class: 'klabel', text: t('mcp.labelKeyValue') }), localSecretInput))),
-  ]
-  // 这一次「测一下」/「存下」交给主进程的那份：哪种、填了什么
+  // 这一次「测试」/「保存」交给主进程的那份：照 dsh 的写法，一排排名字和值
   function formPayload() {
-    const base = { id: form.id || '', name: nameInput.value, enabled: form.enabled !== false, hasSavedKey: form.hasSavedKey === true }
-    if (transport() === 'stdio') {
-      return { ...base, transport: 'stdio', command: commandInput.value.trim(), args: argsArea.value, envName: envNameInput.value, env: form.env || {}, secret: localSecretInput.value }
-    }
-    return { ...base, transport: 'http', url: urlInput.value.trim(), authKind, authName: authNameInput.value, secret: secretInput.value }
+    const base = { id: form.id || '', name: nameInput.value, enabled: form.enabled !== false }
+    if (transport() === 'stdio') return { ...base, type: 'stdio', command: commandInput.value.trim(), args: argsArea.value, env: envList.value() }
+    return { ...base, type: 'http', url: urlInput.value.trim(), headers: headerList.value() }
   }
+  // 粘贴来的一个服务换成同样的一份
+  function entryForm(entry) {
+    const base = { id: '', name: String(entry.name ?? ''), enabled: true }
+    if (entry.type === 'stdio') return { ...base, type: 'stdio', command: String(entry.command ?? ''), args: (entry.args || []).join('\n'), env: pairsOf(entry.env) }
+    return { ...base, type: 'http', url: String(entry.url ?? ''), headers: pairsOf(entry.headers) }
+  }
+  // 表单的指纹（名字不算）：测完又改了网址、请求头、程序这些，测的结果就不算数
+  const fingerprint = () => shortHash(JSON.stringify({ ...formPayload(), name: '' }))
 
-  // 测了以后的白卡：通了勾一下写有几个工具，没通写红字原因；没测时不显示
+  // 测了以后的白卡：通了勾一下写有几个工具，没通写红字原因；好几个就一个一行，前面带名字
   const probeCard = el('div', { class: 'probe', hidden: true })
-  function showProbe(result) {
+  function showProbe(list) {
     probeCard.hidden = false
-    probeCard.replaceChildren()
-    if (result.ok === true) {
-      probeCard.append(
-        el('p', { class: 'okline', text: t('mcp.testOk', { count: (result.tools || []).length }) }),
-        el('p', { class: 'tools', text: (result.tools || []).join('、') }),
-      )
-    } else {
-      probeCard.append(el('p', { class: 'badline', text: result.message || t('stops.mcpOther') }))
-    }
+    probeCard.replaceChildren(...list.flatMap(({ prefix = '', result }) => (result.ok === true
+      ? [
+          el('p', { class: 'okline', text: `${prefix}${t('mcp.testOk', { count: (result.tools || []).length })}` }),
+          (result.tools || []).length ? el('p', { class: 'tools', text: result.tools.join('、') }) : null,
+        ]
+      : [el('p', { class: 'badline', text: `${prefix}${result.message || t('stops.mcpOther')}` })])).filter(Boolean))
   }
 
-  // 底下：改条目时最左边「删掉这个 MCP」；「怎么填？」点开一段说明；右边「测一下」「存下」
+  // 底下：改条目时最左边「删除 MCP」；「填写说明」点开一段说明；右边「测试」「保存」
   const problem = el('span', { class: 'result bad', role: 'status' })
   const removeLink = form.id
     ? el('button', { type: 'button', class: 'textlink deletelink', text: t('mcp.removeLink'), onclick: async () => {
@@ -355,38 +348,62 @@ export function openMcpDialog(payload, { onSaved, onRemove } = {}) {
   } })
   const testButton = el('button', { class: 'ghost', type: 'button', text: t('common.test'), onclick: runTest })
   const saveButton = el('button', { class: 'primary', type: 'button', text: t('mcp.save'), onclick: runSave })
+  function setBusy(on) {
+    busy = on
+    testButton.disabled = on
+    saveButton.disabled = on
+  }
+  const asResult = (back) => {
+    const one = back && typeof back === 'object' ? back : {}
+    return { ok: one.ok === true, tools: Array.isArray(one.tools) ? one.tools : [], message: String(one.message ?? '') }
+  }
 
   async function runTest() {
-    if (testButton.disabled) return
+    if (busy) return
+    problem.textContent = ''
+    if (mode === 'paste') {
+      if (batch.length === 0) return showProbe([{ result: { ok: false, message: t('mcp.noServer') } }])
+      setBusy(true)
+      try {
+        const lines = []
+        for (const entry of batch) {
+          const result = asResult(await window.settings.abilitiesProbe(entryForm(entry)))
+          batchTests.set(entry, result)
+          lines.push({ prefix: `${entry.name}：`, result })
+        }
+        showProbe(lines)
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
     const missing = transport() === 'stdio'
       ? (commandInput.value.trim() ? '' : t('mcp.testNeedCommand'))
       : (urlInput.value.trim() ? '' : t('mcp.testNeedUrl'))
     if (missing) {
-      showProbe({ ok: false, message: missing })
       tested = null
-      syncSave()
-      return
+      return showProbe([{ result: { ok: false, message: missing } }])
     }
-    testButton.disabled = true
-    problem.textContent = ''
+    setBusy(true)
     try {
-      const back = await window.settings.abilitiesProbe(formPayload())
-      const result = back && typeof back === 'object' ? back : {}
-      showProbe(result)
-      // 回来以后拿现在这份表单的指纹记下；之后一改输入就不算数
-      tested = { ok: result.ok === true, tools: result.tools || [], message: String(result.message ?? ''), fingerprint: fingerprint() }
+      const mark = fingerprint()
+      const result = asResult(await window.settings.abilitiesProbe(formPayload()))
+      showProbe([{ result }])
+      tested = { ...result, fingerprint: mark }
     } finally {
-      testButton.disabled = false
-      syncSave()
+      setBusy(false)
     }
   }
 
   async function runSave() {
-    if (saveButton.disabled) return
-    saveButton.disabled = true
+    if (busy) return
     problem.textContent = ''
+    if (mode === 'paste') return saveBatch()
+    setBusy(true)
     try {
-      const back = await window.settings.abilitiesMcpSave(formPayload(), tested)
+      // 测完没改过才带上测的结果：没测通的也照存，那一行写「没测通，先存下了」
+      const test = tested && tested.fingerprint === fingerprint() ? { ok: tested.ok, tools: tested.tools, message: tested.message } : null
+      const back = await window.settings.abilitiesMcpSave(formPayload(), test)
       if (!back || back.ok !== true) {
         problem.textContent = (back && back.errors && back.errors[0]) || t('stops.saveFailed')
         return
@@ -394,7 +411,32 @@ export function openMcpDialog(payload, { onSaved, onRemove } = {}) {
       close()
       if (typeof onSaved === 'function') onSaved(back)
     } finally {
-      saveButton.disabled = false
+      setBusy(false)
+    }
+  }
+
+  // 好几个一起存：一个一个存，存上的从清单里拿掉（再点「保存」不会重复加），哪个存不上就停下说是哪个
+  async function saveBatch() {
+    if (batch.length === 0) {
+      problem.textContent = t('mcp.noServer')
+      return
+    }
+    setBusy(true)
+    let saved = 0
+    try {
+      for (const entry of batch.slice()) {
+        const back = await window.settings.abilitiesMcpSave(entryForm(entry), batchTests.get(entry) || null)
+        if (!back || back.ok !== true) {
+          problem.textContent = `${entry.name}：${(back && back.errors && back.errors[0]) || t('stops.saveFailed')}`
+          return
+        }
+        saved += 1
+        batch = batch.filter((one) => one !== entry)
+      }
+      close()
+    } finally {
+      setBusy(false)
+      if (saved > 0 && typeof onSaved === 'function') onSaved({ ok: true })
     }
   }
 
@@ -404,9 +446,9 @@ export function openMcpDialog(payload, { onSaved, onRemove } = {}) {
     el('div', { class: 'field' }, el('span', { class: 'flabel', text: t('mcp.labelHow') }), modeSeg),
     nameField,
     urlField,
+    headerField,
     ...localFields,
     pasteBox,
-    keyField,
     probeCard,
     el('p', { class: 'ab-warn', text: MCP_WARN_TEXT }),
   )
@@ -420,12 +462,11 @@ export function openMcpDialog(payload, { onSaved, onRemove } = {}) {
       problem,
       testButton,
       saveButton),
-    // 「怎么填？」点开的那段说明放在按钮排底下，一直看得见
+    // 「填写说明」点开的那段说明放在按钮排底下，一直看得见
     howtoText)
   overlay.append(dialog)
 
   pickMode(mode)
-  pickAuth(authKind)
   document.body.append(overlay)
   markScroll(dialog, body)
 }

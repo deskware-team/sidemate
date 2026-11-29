@@ -71,14 +71,14 @@ test('忙：停在这儿，已保存执行进度；给「接着干」和「换�
   const line = state.flow[state.flow.length - 1]
   assert.equal(line.kind, 'error')
   assert.equal(line.text, '模型忙，已保存执行进度')
-  assert.deepEqual(line.buttons.map((one) => one.action), ['continue', 'models'])
+  assert.deepEqual(line.buttons.map((one) => one.action), ['continue', 'settings'])
   // 停在这儿以后输入框占位字不变
   assert.equal(toTaskView(state).input.hint, '拖动文件到聊天框，或随便说点什么')
 })
 
-test('免费通道、并发满了、平台过载：都是模型忙（Si429）', () => {
-  const free = reduceTask(working(), { type: 'error', taskId: 'w1', reason: 'busy', vendor: '免费通道', free: true }).state
-  assert.equal(free.flow.at(-1).text, '模型忙，已保存执行进度')
+test('并发满了、平台过载：都是模型忙（Si429）', () => {
+  const busy = reduceTask(working(), { type: 'error', taskId: 'w1', reason: 'busy', vendor: '通行证' }).state
+  assert.equal(busy.flow.at(-1).text, '模型忙，已保存执行进度')
   for (const code of [1302, 1305]) {
     // 厂商的业务码在报错事件里叫 biz（Si 码另算，都是 Si429）
     const one = reduceTask(working(), { type: 'error', taskId: 'w1', reason: 'busy', vendor: '智谱', biz: code }).state
@@ -98,7 +98,7 @@ test('挂死不回：停在这儿说模型响应超时（Si303），等待那行
   const line = state.flow[state.flow.length - 1]
   assert.equal(line.text, '模型响应超时，已保存执行进度')
   assert.equal(line.code, 'Si303')
-  assert.deepEqual(line.buttons.map((one) => one.action), ['continue', 'models'])
+  assert.deepEqual(line.buttons.map((one) => one.action), ['continue', 'settings'])
 })
 
 test('点了停下：定稿的那句', () => {
@@ -115,7 +115,7 @@ test('坏回复：模型响应无效（Si305），给「重来」和「换个模
   assert.equal(line.text, '模型响应无效，已保存执行进度')
   assert.equal(line.code, 'Si305')
   assert.equal(line.raw, 'stream ended without finish_reason')
-  assert.deepEqual(line.buttons.map((one) => one.action), ['retry', 'models'])
+  assert.deepEqual(line.buttons.map((one) => one.action), ['retry', 'settings'])
 })
 
 test('厂商报余额不够（402）：照 Si402 报，给「重来」', () => {

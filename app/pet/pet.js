@@ -17,6 +17,7 @@ import { createAnimator } from './animator.mjs'
 import { createJankLimiter } from './jank-limit.mjs'
 import { createBreath } from './breath.mjs'
 import { paint } from '../copy/copy.mjs'
+import { splitDropped } from '../task/dropped.mjs'
 
 // 页面里写死的字（html 上的 data-t）：小岛第一次显示前先换掉
 paint(document)
@@ -465,7 +466,8 @@ function bindDrop() {
     touchActivity()
     strip.classList.remove('hot')
     animator.setGaze(null)
-    pet.drop([...event.dataTransfer.files], { x: event.clientX, y: event.clientY })
+    const at = { x: event.clientX, y: event.clientY }
+    void splitDropped([...event.dataTransfer.files], pet.pathOf).then((got) => pet.drop(got, at))
   })
 }
 

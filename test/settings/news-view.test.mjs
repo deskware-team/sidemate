@@ -243,10 +243,10 @@ test('那句话空着：「立即生成」灰样子，点了不生成、写那�
 
 test('不能联网搜：「立即生成」真点不了，停上去写着为什么', () => {
   const { handlers } = calls()
-  view.renderNews(page([topic()], { ready: false, readyHint: '仅支持 DeepSeek 原生搜索' }), handlers)
+  view.renderNews(page([topic()], { ready: false, readyHint: '要登录桌伴通行证或配好 DeepSeek 密钥，才能联网找新闻' }), handlers)
   const button = part(cards()[0], 'news-generate')
   assert.equal(button.disabled, true)
-  assert.equal(button.title, '仅支持 DeepSeek 原生搜索')
+  assert.equal(button.title, '要登录桌伴通行证或配好 DeepSeek 密钥，才能联网找新闻')
   view.renderNews(page([]), handlers)
 })
 

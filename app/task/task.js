@@ -10,13 +10,12 @@ import { animStep } from './anim.mjs'
 import { createTick } from './tick.mjs'
 import { createInputAnim } from './input-anim.mjs'
 import { SHADOW_BOTTOM, SHADOW_TOP } from './window.mjs'
-import { createModelsMenu } from './models-view.js'
 import { createHistoryView } from './history-view.js'
 import { createTagRow } from './tagrow.mjs'
 import { createChipRow } from './chips-view.js'
 import { createPasteInput } from './paste-input.mjs'
+import { splitDropped } from './dropped.mjs'
 import { escapeAction } from './escape.mjs'
-import { askConsent, createConsentGate } from './consent-pop.mjs'
 import { installEl as installCardEl } from './install-card.mjs'
 import { permissionEl } from './permission-card.mjs'
 import { codeTail } from '../copy/line.mjs'
@@ -65,57 +64,10 @@ if (bridge && typeof bridge.onChartExport === 'function') {
   })
 }
 
-const consentGate = createConsentGate({ bridge, act }) // 没同意须知被拦下时：弹须知窗，同意了把原来那句重发一次
-
 // 顶栏胶囊上写的字：壳给什么写什么（一直是「任务列表」，文件夹路径在停上去的提示里）
 const folderLabel = (info) => info.text
 
 const atBottom = () => els.flow.scrollHeight - els.flow.scrollTop - els.flow.clientHeight < 4
-
-// 换模型：左下角小签，点开往上弹列表；选中交给主进程记在任务状态里，只管当前这个任务
-let modelsData = null // { list, current }，主进程 task:models 给的
-
-function refreshModels() {
-  if (!bridge || typeof bridge.models !== 'function') return Promise.resolve()
-  return bridge.models()
-    .then((next) => {
-      modelsData = next
-      modelsMenu.render(modelsData, view ? view.phase : '')
-    })
-    .catch(() => {})
-}
-
-// dsh 那边模型选项变了（热加载）：主进程推来一份新的，下拉跟着换
-if (bridge && typeof bridge.onModels === 'function') {
-  bridge.onModels((next) => {
-    if (!next) return
-    modelsData = next
-    modelsMenu.render(modelsData, view ? view.phase : '')
-  })
-}
-
-// 点模型行选模型（档位用它自己的默认）；点档位行连档位一起。
-// Kilo 模型没同意过使用须知的：先看使用须知，同意了才选，不同意什么都不改。
-function pickModel(item, effort) {
-  modelsMenu.closeMenu()
-  if (item.needsConsent) {
-    void (async () => {
-      if (!await askConsent(bridge)) return
-      act({ type: 'model', entry: item.entry, model: item.model, effort: null })
-      void refreshModels()
-    })()
-    return
-  }
-  act({ type: 'model', entry: item.entry, model: item.model, effort: effort ?? null })
-  void refreshModels()
-}
-
-const modelsMenu = createModelsMenu({
-  chipRow: els.chiprow,
-  layer: document.body,
-  onPick: (item, effort) => pickModel(item, effort),
-  onManage: () => act({ type: 'settings' }),
-})
 
 // 历史：顶栏「▾」弹出的「历史记录」下拉 + 「看全部…」换出的整页。
 // 列表和打开都走主进程；没有桥（预览壳）就拿不到列表，界面照样开、不报错。
@@ -129,6 +81,8 @@ const historyView = createHistoryView({
     ? bridge.historyOpen(id).catch(() => null)
     : Promise.resolve(null)),
 })
+// 右键新闻订阅里点「更多」：主进程叫开「全部对话」整页，筛到新闻、只看那个主题
+if (bridge && typeof bridge.onHistoryPage === 'function') bridge.onHistoryPage((page) => historyView.openPage(page))
 
 // 小签行：文件、贴的图、贴的长文字都变成小签（画法和菜单在 ./tagrow.mjs）。
 // 「改回文字」取回的字放进输入框：已有字就另起一行，展开胶囊接着打。
@@ -236,16 +190,8 @@ function buttonEl(label, action, kind) {
   return btn
 }
 
-// 横幅、对话流里的按钮：「换模型」不是发给主进程的，是把模型菜单打开；
-// 「使用须知」也不是发给主进程的，是弹须知窗
+// 横幅、对话流里的按钮（「换模型」11-28 起也是去设置·模型页，任务窗里不再选模型）
 function buttonFor(one) {
-  if (one.action === 'models' || one.action === 'consent') {
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.textContent = one.label
-    btn.addEventListener('click', () => { if (one.action === 'models') modelsMenu.openMenu(); else void consentGate.ask(one.round) })
-    return btn
-  }
   const btn = buttonEl(one.label, { type: one.action })
   if (one.action === 'continue') btn.classList.add('primary')
   return btn
@@ -321,11 +267,16 @@ function steerNote(status) {
   return view && status ? view.labels.steer : ''
 }
 
-// 干活中：对话流最下面一行浅字，只说在干什么，不带计时。
-// 静了好一会儿：状态在「还需要更长时间」「等待模型响应」之间每 30 秒换一次，自己换
+// 干活中：对话流最下面一行浅字，前面一个小转圈（看得出还在干），只说在干什么，不带计时。
+// 静了好一会儿：状态在「还需要更长时间」「等待模型响应」之间每 30 秒换一次，自己换。已经出字了只留转圈（text 空）
 function workingEl(block) {
   const el = document.createElement('div')
   el.className = 'working'
+  const spin = document.createElement('i')
+  spin.className = 'spin'
+  spin.setAttribute('aria-hidden', 'true')
+  el.append(spin)
+  if (!block.text && !block.quiet) return el
   const label = document.createElement('span')
   label.textContent = block.text
   if (block.quiet) {
@@ -394,12 +345,6 @@ function blockEl(block) {
   el.className = block.kind === 'reply' ? 'reply' : 'note'
   if (block.kind === 'reply') {
     el.append(markdownEl(block.text, bridge))
-    if (block.ask) {
-      const tail = document.createElement('span')
-      tail.className = 'tail'
-      tail.textContent = view.labels.askTail
-      el.append(tail)
-    }
     return el
   }
   el.textContent = block.text
@@ -423,9 +368,21 @@ function renderFlow() {
   const sig = JSON.stringify(view.blocks)
   el.textContent = ''
   let group = null
+  let kinds = []
+  // 一组说完了（有回答、没有「干活中」「等一会」那行）：最后加一行 AI 生成的标识
+  const close = () => {
+    if (group && kinds.includes('reply') && !kinds.includes('working') && !kinds.includes('wait')) {
+      const mark = document.createElement('div')
+      mark.className = 'ailabel'
+      mark.textContent = view.labels.aiLabel
+      group.lastChild.append(mark)
+    }
+    group = null
+    kinds = []
+  }
   for (const block of view.blocks) {
     if (block.kind === 'user' || block.kind === 'steer') {
-      group = null
+      close()
       el.append(blockEl(block))
       continue
     }
@@ -439,8 +396,10 @@ function renderFlow() {
       group.append(ava, body)
       el.append(group)
     }
+    kinds.push(block.kind)
     group.lastChild.append(blockEl(block))
   }
+  close()
   if (decision === 'bottom') {
     el.scrollTop = el.scrollHeight
     stick = true
@@ -482,7 +441,7 @@ function renderBanner() {
   if (one.buttons.length) {
     const btns = document.createElement('div')
     btns.className = 'btns'
-    for (const b of one.buttons) { btns.append(buttonFor(b)); if (b.action === 'consent') void consentGate.offer(b.round) } // 「使用须知」那个钮：横幅一画出来就弹一次（同一轮只弹一次）
+    for (const b of one.buttons) btns.append(buttonFor(b))
     els.banner.append(btns)
   }
   if (one.level === 'notice') {
@@ -548,16 +507,21 @@ function render(next) {
   els.send.classList.toggle('stop', view.input.button === 'stop')
   // 现在的模型看不了图、这几份还没发出去：发送钮灰着（回车也发不出去，trySend 认 input.canSend）
   els.send.disabled = view.input.canSend === false && view.input.button === 'send'
-  els.stop.hidden = view.phase !== 'working'
-  els.stop.textContent = view.labels.stop
+  syncSendStop()
   // 要回话的、带了文件的画面自动展开；没内容也不在打字的收回去
   if (view.input.focus && (!wasFocus || first)) setInputOpen(true, true)
-  else if (!els.input.value.trim() && document.activeElement !== els.input && !modelsMenu.isOpen()) setInputOpen(false)
+  else if (!els.input.value.trim() && document.activeElement !== els.input) setInputOpen(false)
   renderFlow()
   // 有没有东西要倒数：有就开秒表，没有就停（空闲时页面上一个表都不留）
   tick.sync()
-  // 换模型的小签跟着视图走：干活中变灰、不能点
-  modelsMenu.render(modelsData, view.phase)
+}
+
+// 停止和发送合成一个钮：干活中输入框空着是「停止」，打了字是「发送」（插话）；不干活只有「发送」。
+// 打了字又想停：先把字删掉，钮就变回停止（Esc 留给收起任务窗）
+function syncSendStop() {
+  const stopping = Boolean(view) && view.phase === 'working' && !els.input.value.trim()
+  els.stop.hidden = !stopping
+  els.send.hidden = stopping
 }
 
 function trySend() {
@@ -568,6 +532,7 @@ function trySend() {
   forceBottom = true // 发完滚到底，别跳顶
   act({ type: view.phase === 'working' ? 'steer' : 'send', text })
   els.input.value = ''
+  syncSendStop()
   setInputOpen(false) // 发完收回胶囊
 }
 
@@ -584,19 +549,7 @@ function bind() {
     const preview = view && view.top.preview
     if (preview && preview.path) act({ type: 'preview-folder', path: preview.path })
   })
-  // 小签：点开把列表重新拿一遍再弹（密钥、同意状态可能刚变过），再点一下或点外面就收
-  modelsMenu.chip.addEventListener('click', (event) => {
-    event.stopPropagation()
-    if (modelsMenu.chip.disabled) return
-    if (modelsMenu.isOpen()) { modelsMenu.closeMenu(); return }
-    void refreshModels()
-    modelsMenu.openMenu()
-  })
-  els.newtask.addEventListener('click', () => {
-    act({ type: 'new' })
-    // 新任务回到清单默认选的模型，把当前那一口重新拿一遍
-    void refreshModels()
-  })
+  els.newtask.addEventListener('click', () => act({ type: 'new' }))
   els.addfile.addEventListener('click', () => act({ type: 'add' }))
   // 输入胶囊：点一下展开；开始打字也展开；失焦且没内容时收回
   els.inputwrap.addEventListener('pointerdown', () => {
@@ -604,17 +557,15 @@ function bind() {
   })
   els.input.addEventListener('input', () => {
     if (!inputOpen && els.input.value) setInputOpen(true, false)
+    syncSendStop()
   })
   els.input.addEventListener('blur', () => {
-    if (inputOpen && !els.input.value.trim() && !modelsMenu.isOpen()) setInputOpen(false)
+    if (inputOpen && !els.input.value.trim()) setInputOpen(false)
   })
   addEventListener('pointerdown', (event) => {
     // 点胶囊自己不算「点外面」：下拉的开关交给胶囊的点击处理
     if (!els.wherebtn.contains(event.target)) historyView.outside(event.target)
     if (!els.tagmenu.hidden && !els.tagmenu.contains(event.target)) els.tagmenu.hidden = true
-    // 「思考」二级菜单是挂在外面的另一层：点它不算点外面，不然按下去菜单就收了、档位点不上
-    const inMenu = modelsMenu.popup.contains(event.target) || modelsMenu.sub.contains(event.target) || modelsMenu.chip.contains(event.target)
-    if (modelsMenu.isOpen() && !inMenu) modelsMenu.closeMenu()
   }, true)
   addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return
@@ -622,13 +573,11 @@ function bind() {
     const what = escapeAction({
       history: historyView.isOpen() || historyView.isPageOpen(),
       tag: !els.tagmenu.hidden,
-      models: modelsMenu.isOpen(),
       inputOpen,
       inputEmpty: !els.input.value.trim(),
     })
     if (what === 'history') { historyView.onEscape(); return }
     if (what === 'tag') { els.tagmenu.hidden = true; return }
-    if (what === 'models') { modelsMenu.closeMenu(); return }
     if (what === 'input') { setInputOpen(false); return }
     if (bridge && typeof bridge.hide === 'function') bridge.hide()
   })
@@ -706,7 +655,11 @@ function bind() {
     if (!event.dataTransfer.types.includes('Files')) return
     event.preventDefault()
     hideDrop()
-    if (bridge) bridge.drop([...event.dataTransfer.files])
+    if (!bridge) return
+    void splitDropped([...event.dataTransfer.files], bridge.pathOf).then(({ paths, images }) => {
+      if (paths.length) bridge.drop(paths)
+      if (images.length) bridge.pasteImages(images)
+    })
   })
 }
 
@@ -717,5 +670,4 @@ if (bridge) {
   bridge.onView((next) => render(next))
   bridge.onAnim((kind) => playAnim(kind))
   bridge.ready().then((first) => { if (first) render(first) }).catch(() => {})
-  void refreshModels()
 }

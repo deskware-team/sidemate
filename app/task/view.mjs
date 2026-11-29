@@ -17,7 +17,7 @@ const IMAGE_EXT = /\.(png|jpe?g|webp)$/i
 const publicItem = (one) => ({
   kind: one.kind,
   text: one.text,
-  tail: one.kind === 'reply' && one.ask ? t('flow.askTail') : '',
+  tail: '',
   buttons: (one.buttons || []).map((b) => ({ action: b.action, label: b.label })),
 })
 
@@ -126,7 +126,7 @@ function blocksOf(state, cards, options = {}) {
       const answered = state.phase !== 'working' || items.slice(index + 1).some((next) => next.kind === 'reply')
       blocks.push({ kind: 'steer', round: one.round, text: one.text, status: answered ? '' : one.status || '', files: filesOf(one.files, options) })
     }
-    else if (one.kind === 'reply') blocks.push({ kind: 'reply', round: one.round, text: one.text, ask: !!one.ask })
+    else if (one.kind === 'reply') blocks.push({ kind: 'reply', round: one.round, text: one.text })
     else if (one.kind === 'note') blocks.push({ kind: 'note', round: one.round, text: one.text, buttons: one.buttons || [] })
     else if (one.kind === 'wait') blocks.push({ kind: 'wait', round: one.round, text: one.text, until: one.until || 0, head: one.head || '', tail: one.tail || '', buttons: one.buttons || [] })
     else if (one.kind === 'install') blocks.push(installBlockOf(one, state.phase === 'working'))
@@ -152,9 +152,13 @@ function blocksOf(state, cards, options = {}) {
 // 状态区那一行只说一种状态，不带计时：
 // 等待模型响应 St101 / 思考中 St102 / 执行中 St103（模型在写、认不出在干什么）/ 调工具和壳自己的步骤直接写在干什么（St2xx）。
 // 静了 20 秒以上：「还需要更长时间」「等待模型响应」每 30 秒换一次，quiet 是开始静下来的那一刻，页面自己换
+// 前面一直有个小转圈（页面画）。：这一轮模型已经出了字（回话正一个字一个字冒），
+// 等回话、在想、在写、没动静都不再写字，只留转圈；去调工具、壳自己在拷文件时照样写在干什么
 const PULSE_CODE = { wait: 'St101', think: 'St102', write: 'St103' }
 function workingOf(state) {
   const base = { kind: 'working', round: state.round, quiet: 0 }
+  const spoke = state.flow.some((one) => one.kind === 'reply' && one.round === state.round && one.text)
+  if (spoke) return { ...base, text: state.step && !state.quietSince && (state.pulse === 'tool' || !state.pulse) ? state.step : '' }
   if (state.quietSince) return { ...base, text: t('St104'), quiet: state.quietSince + QUIET_MS }
   if (PULSE_CODE[state.pulse]) return { ...base, text: t(PULSE_CODE[state.pulse]) }
   if (state.step) return { ...base, text: state.step }
@@ -170,11 +174,9 @@ function remindOf(state, options) {
   const fresh = pendingFiles(state)
   const names = fresh.length ? options.unseen(fresh) || [] : []
   if (!names.length) return null
-  // 配了能看图的模型、只是没选它：打开换模型的菜单去选；一个都没配：去设置·模型里配
-  if (typeof options.hasVision === 'function' && options.hasVision() === true) {
-    return { text: t('St601'), label: t('input.unseenPickGo'), action: 'models', block: true }
-  }
-  return { text: t('St601'), label: t('input.unseenSetGo'), action: 'settings', block: true }
+  // 去设置·模型里换成能看图的（任务窗里不再选模型，11-28）：配了能看图的写「换模型」，一个都没配写「模型配置」
+  const label = typeof options.hasVision === 'function' && options.hasVision() === true ? t('input.swapModel') : t('input.unseenSetGo')
+  return { text: t('St601'), label, action: 'settings', block: true }
 }
 
 // 输入框上方那一条：报错（这一轮停了：红色横幅，带去设置、重来这些按钮）或者
@@ -253,10 +255,10 @@ export function toTaskView(state, options = {}) {
     // 底下这层页面不画：run.mjs 靠它认产出的路径
     bottom: { cards },
     labels: {
-      addFile: t('input.fileLabel'), send: t('input.send'), stop: t('input.stop'), latest: t('flow.latest'),
+      addFile: t('input.fileLabel'), send: t('input.send'), stop: t('input.stop'), latest: t('flow.latest'), aiLabel: t('flow.aiLabel'),
       continue: t('input.continueLabel'),
       reveal: t('output.reveal'), saveAs: t('output.saveAs'), retry: t('output.retry'),
-      settings: t('desk.goSettings'), newTask: t('top.newTask'), askTail: t('flow.askTail'),
+      settings: t('desk.goSettings'), newTask: t('top.newTask'),
       dismiss: t('input.dismiss'),
       // 插进去那句话下面一行灰字：插进这一步了、排队，两种都是 St502
       steer: t('St502'),

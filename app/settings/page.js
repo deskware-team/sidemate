@@ -2,9 +2,11 @@ import { openCustomDialog } from './custom-view.js'
 import { openAskDialog, withAsk } from './ask-view.js'
 import { openMcpDialog, renderAbilities, renderImportProblems } from './abilities-view.js'
 import { initNews, refreshNews } from './news-page.js'
-import { renderLoginItem } from './about-view.js'
+import { renderLoginItem, renderUpdate } from './about-view.js'
 import { renderDoc } from './doc-view.js'
 import { renderDisplay } from './display-view.js'
+import { renderUsage } from './usage-view.js'
+import { openCodeDialog, openManageDialog, openTermsDialog, openWechatDialog, renderUser, renderUserLoading } from './user-view.js'
 import { paint, t } from '../copy/copy.mjs'
 
 // 页面里写死的字换成文案表里的那一份（窗口第一次显示前调一次）
@@ -16,10 +18,10 @@ document.getElementById('win-close').addEventListener('click', () => window.clos
 // 链接右边那个小箭头：画一个 svg，不用 emoji
 const ARROW_SVG = '<svg class="arrow" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 7.5L7.5 2.5M7.5 2.5H3.5M7.5 2.5v4" fill="none" stroke="currentColor" stroke-width="1.2"></path></svg>'
 
-const PAGES = ['models', 'caps', 'news', 'usage', 'display', 'about']
+const PAGES = ['usage', 'models', 'caps', 'news', 'display', 'about', 'user']
 
 const wanted = new URLSearchParams(location.search).get('page')
-const initial = PAGES.includes(wanted) ? wanted : 'models'
+const initial = PAGES.includes(wanted) ? wanted : 'usage'
 
 function showPage(id) {
   for (const name of PAGES) {
@@ -28,8 +30,77 @@ function showPage(id) {
   for (const item of document.querySelectorAll('#menu .item')) {
     item.classList.toggle('active', item.dataset.page === id)
   }
+  window.settings.pageSeen(id)
   // 切到新闻页就重新问一遍主进程：别处刚配好钥匙或工具，这一页立刻能用
   if (id === 'news') refreshNews()
+  // 切到通行证页：额度重新问一遍；切到用量页：刚干完的活立刻算进去
+  if (id === 'user') refreshUser()
+  if (id === 'usage') initUsage()
+  // 模型页：先照上次问到的画，再问一次通行证的本周已用，问到了重画那一行
+  if (id === 'models') window.settings.models().then(renderModels).then(() => window.settings.modelsQuota()).then((v) => { if (v) renderModels(v) }).catch(() => {})
+}
+
+// 用户页上面那一块：桌伴通行证（画法在 ./user-view.js）
+// 问服务器那一下（额度、微信开关，11-28）超过 150 毫秒才摆加载中的样子，快的时候不闪一下
+async function refreshUser() {
+  const box = document.querySelector('#user-pass')
+  const slow = setTimeout(() => renderUserLoading(box), 150)
+  const view = await window.settings.user()
+  clearTimeout(slow)
+  renderUser(box, view, userHandlers)
+}
+
+// 登录、退出改了模型清单：用户页、模型页都重画。有任务在跑时主进程会带一句「要重起，先问一下」（已经存好了，只差重起）
+async function afterPassChange(back) {
+  const done = await withAsk(back, () => window.settings.userApply({}))
+  renderUser(document.querySelector('#user-pass'), done?.user || await window.settings.user(), userHandlers)
+  renderModels(await window.settings.models())
+}
+
+// 先看须知：同意过（同一版）就不再问
+async function passTerms() {
+  const terms = await window.settings.userTerms()
+  if (terms.agreed) return true
+  const yes = await openTermsDialog({ text: terms.text })
+  if (yes) await window.settings.userAgree()
+  return yes
+}
+
+const userHandlers = {
+  async onTerms() {
+    const terms = await window.settings.userTerms()
+    await openTermsDialog({ text: terms.text, needAgree: false })
+  },
+  async onWechat() {
+    if (!(await passTerms())) return
+    const ok = await openWechatDialog({ start: () => window.settings.userWechatStart(), poll: (poll) => window.settings.userWechatPoll(poll) })
+    if (ok) await afterPassChange(await window.settings.userApply({}))
+  },
+  async onCode() {
+    if (!(await passTerms())) return
+    const ok = await openCodeDialog({ submit: (code) => window.settings.userCode(code) })
+    if (ok) await afterPassChange(await window.settings.userApply({}))
+  },
+  async onLogout() {
+    const yes = await openAskDialog({ text: t('userPage.logoutConfirm'), ok: t('userPage.logout'), cancel: t('common.cancel'), danger: true })
+    if (!yes) return
+    await afterPassChange(await window.settings.userLogout())
+  },
+  // 通行证用不了了（解绑、停用、兑换进账号、被限制）：直接退出，回到登录入口，不再问一遍
+  async onRelogin() {
+    await afterPassChange(await window.settings.userLogout())
+  },
+  async onManagePcs() {
+    openManageDialog({ qr: await window.settings.userWxacode() })
+  },
+  // 体验码登录的那张小程序卡（11-28）
+  wxacode: () => window.settings.userWxacode(),
+  // 卡上「绑到微信」：走微信扫码登录，把这台电脑上的体验码一起带进微信账号，不用再输码
+  async onCarry() {
+    if (!(await passTerms())) return
+    const ok = await openWechatDialog({ title: t('userPage.carryTitle'), start: () => window.settings.userWechatStart({ carry: true }), poll: (poll) => window.settings.userWechatPoll(poll) })
+    if (ok) await afterPassChange(await window.settings.userApply({}))
+  },
 }
 
 for (const item of document.querySelectorAll('#menu .item')) {
@@ -37,48 +108,15 @@ for (const item of document.querySelectorAll('#menu .item')) {
 }
 
 // 用量页：数字都在主进程那边格式化好，这里只摆上去（照 byok 设置页那一份）
+// 模型用量：画法在 ./usage-view.js；切到用户页时重新问一遍（刚干完的活立刻算进去）
 async function initUsage() {
-  const view = await window.settings.usage()
-  const safe = view || { heading: '', total: '0', recent: [] }
-  document.querySelector('#usage-heading').textContent = safe.heading
-  document.querySelector('#usage-total').textContent = safe.total
-  const list = document.querySelector('#usage-recent')
-  for (const one of safe.recent) {
-    const row = document.createElement('li')
-    const name = document.createElement('span')
-    name.className = 'name'
-    name.textContent = one.name
-    const date = document.createElement('span')
-    date.className = 'date'
-    date.textContent = one.date
-    const count = document.createElement('span')
-    count.className = 'count'
-    count.textContent = one.usage
-    row.append(name, date, count)
-    list.append(row)
-  }
+  renderUsage(document.querySelector('#page-usage'), await window.settings.usage())
 }
 
 // 关于页：名字和版本、一句话、两摞卡片（声明和许可、官网和源码）、内嵌的全文页
 let aboutData = null
-let currentDoc = null
 
-// 「撤回同意」按钮：列表里和全文页右上角各放一个，点了之后两处一起换字
-function withdrawButton() {
-  const undo = document.createElement('button')
-  undo.type = 'button'
-  undo.className = 'btn danger withdraw'
-  undo.textContent = t('aboutPage.withdraw')
-  undo.addEventListener('click', async () => {
-    undo.disabled = true
-    aboutData.line = await window.settings.withdraw()
-    renderDocList()
-    renderDocConsent()
-  })
-  return undo
-}
-
-// 「声明和许可」那一摞：一行一份文件，Kilo 须知那行带上同意状态和「撤回同意」
+// 「声明和许可」那一摞：一行一份文件
 function renderDocList() {
   const list = document.querySelector('#doc-list')
   list.replaceChildren()
@@ -95,32 +133,11 @@ function renderDocList() {
     chev.textContent = '›'
     open.append(chev)
     row.append(open)
-    if (doc.name === 'kilo-terms.md') {
-      const status = document.createElement('span')
-      status.className = 'status'
-      status.textContent = aboutData.line.brief
-      row.append(status)
-      if (aboutData.line.button) row.append(withdrawButton())
-    }
     list.append(row)
   }
 }
 
-// 全文页右上角的同意状态：只在 Kilo 模型使用须知那一页出现，带日期的那一长句
-function renderDocConsent() {
-  const box = document.querySelector('#doc-consent')
-  box.querySelector('.withdraw')?.remove()
-  if (!aboutData || currentDoc !== 'kilo-terms.md') {
-    box.hidden = true
-    return
-  }
-  box.querySelector('.status').textContent = aboutData.line.text
-  if (aboutData.line.button) box.append(withdrawButton())
-  box.hidden = false
-}
-
 async function openDoc(name) {
-  currentDoc = name
   const doc = await window.settings.doc(name)
   document.querySelector('#doc-title').textContent = doc.title
   // .md 的照 Markdown 排好（不露 # 和 **），许可证原样摆；文件缺了只写一句
@@ -128,7 +145,6 @@ async function openDoc(name) {
   if (doc.ok) renderDoc(box, name, doc.text)
   else renderDoc(box, '', t('aboutPage.docMissing'))
   box.scrollTop = 0
-  renderDocConsent()
   document.querySelector('#about-home').hidden = true
   document.querySelector('#doc-view').hidden = false
 }
@@ -142,11 +158,23 @@ const loginHandlers = {
   },
 }
 
+// 检查更新（11-28）：开关、马上问一次、去官网下载
+const updateHandlers = {
+  async onAuto(on) { renderUpdate(await window.settings.updateAuto(on), updateHandlers) },
+  async onCheck() {
+    renderUpdate(await window.settings.update(), updateHandlers, { checking: true })
+    renderUpdate(await window.settings.updateCheck(), updateHandlers)
+  },
+  onGet() { window.settings.updateGet() },
+  async onShare(on) { renderUpdate(await window.settings.userShare(on === true), updateHandlers) },
+}
+
 async function initAbout() {
   aboutData = await window.settings.about()
   document.querySelector('#about-version').textContent = t('common.version', { version: aboutData.version })
   renderDocList()
   renderLoginItem(await window.settings.loginItem(), loginHandlers)
+  renderUpdate(await window.settings.update(), updateHandlers)
   document.querySelector('#doc-back').addEventListener('click', () => {
     document.querySelector('#doc-view').hidden = true
     document.querySelector('#about-home').hidden = false
@@ -157,6 +185,16 @@ async function initAbout() {
     siteRow.hidden = false
     siteRow.querySelector('#site').addEventListener('click', () => window.settings.openSite())
   }
+  // 联系邮箱：点一下复制，右边地址换成「已复制」两秒
+  const addr = document.querySelector('#mail-addr')
+  const mail = addr.textContent
+  let mailTimer = 0
+  document.querySelector('#mail').addEventListener('click', async () => {
+    await window.settings.copyMail()
+    addr.textContent = t('aboutPage.mailCopied')
+    clearTimeout(mailTimer)
+    mailTimer = setTimeout(() => { addr.textContent = mail }, 2000)
+  })
 }
 
 // 主进程说「先问一句」：弹窗问用户。点「继续保存/继续删除」才照旧做，点了「取消」就不了。
@@ -164,23 +202,6 @@ async function initAbout() {
 
 // 模型页：一行一个条目（圆点、名字加小标、小字、右边按钮），DeepSeek 那行带钥匙框
 function rowButton(row, one, keyform) {
-  if (one.id === 'guide') {
-    // 没同意过就先弹同意弹窗，同意过了直接跳「关于」页看条款全文
-    const link = document.createElement('button')
-    link.type = 'button'
-    link.className = 'link'
-    link.textContent = one.label
-    link.addEventListener('click', async () => {
-      const back = await window.settings.kiloConsent()
-      if (back.action === 'doc') {
-        showPage('about')
-        await openDoc('kilo-terms.md')
-        return
-      }
-      renderModels(back)
-    })
-    return link
-  }
   const button = document.createElement('button')
   button.type = 'button'
   const danger = one.id === 'remove-key' || one.id === 'remove'
@@ -188,6 +209,9 @@ function rowButton(row, one, keyform) {
   button.textContent = one.label
   if (one.id === 'change-key') {
     button.addEventListener('click', () => keyform?.expand())
+  } else if (one.id === 'go-user') {
+    // 桌伴通行证那一行：登录、退出、看权益都在「通行证」页
+    button.addEventListener('click', () => showPage('user'))
   } else if (one.id === 'add-model') {
     button.addEventListener('click', () => openCustom(row.id, { mode: 'add' }))
   } else if (one.id === 'remove-key') {
@@ -196,12 +220,6 @@ function rowButton(row, one, keyform) {
     })
   } else if (one.id === 'remove') {
     button.addEventListener('click', async () => {
-      if (row.kind === 'kilo') {
-        const yes = await openAskDialog({ text: t('modelPage.removeKiloConfirm'), ok: t('common.delete'), cancel: t('common.cancel'), danger: true })
-        if (!yes) return
-        renderModels(await withAsk(await window.settings.removeKilo(), (confirmed) => window.settings.removeKilo({ confirmed })))
-        return
-      }
       const yes = await openAskDialog({ text: t('modelPage.removeConfirm', { name: row.name }), ok: t('common.delete'), cancel: t('common.cancel'), danger: true })
       if (!yes) return
       renderModels(await withAsk(await window.settings.removeCustom(row.id), (confirmed) => window.settings.removeCustom(row.id, { confirmed })))
@@ -210,7 +228,8 @@ function rowButton(row, one, keyform) {
   return button
 }
 
-// DeepSeek 的钥匙框：没钥匙直接展开，有钥匙点了「换钥匙」才展开；测通了才存
+// DeepSeek 的钥匙框：没钥匙直接展开，有钥匙点了「换钥匙」才展开。
+// 「测试」只测不存；「保存」测没测通都存，最后一次测试没通（钥匙也没改过）就在上面写一句灰字
 function keyForm(open) {
   const form = document.createElement('div')
   form.className = 'keyform'
@@ -220,41 +239,60 @@ function keyForm(open) {
   input.autocomplete = 'off'
   input.spellcheck = false
   input.placeholder = t('modelPage.keyPlaceholder')
-  const test = document.createElement('button')
-  test.type = 'button'
-  test.className = 'btn'
-  test.textContent = t('common.testSave')
+  const button = (text) => {
+    const one = document.createElement('button')
+    one.type = 'button'
+    one.className = 'btn'
+    one.textContent = text
+    return one
+  }
+  const test = button(t('common.test'))
+  const save = button(t('common.save'))
   const result = document.createElement('span')
   result.className = 'result'
-  test.addEventListener('click', async () => {
-    if (test.dataset.busy === '1') return
-    test.dataset.busy = '1'
-    result.textContent = t('custom.testing')
+  // 最后一次测试：测的是哪把钥匙、通没通
+  let last = null
+  let busy = false
+  const run = async (work) => {
+    if (busy) return
+    busy = true
     try {
-      const back = await window.settings.deepseekSave(input.value)
-      if (back.ask) {
-        const again = await withAsk(back, (confirmed) => window.settings.deepseekSave(input.value, { confirmed }))
-        if (again !== back) input.value = ''
-        renderModels(again)
-        return
-      }
-      if (!back.ok) {
-        result.textContent = back.message
-        return
-      }
-      input.value = ''
-      renderModels(back)
+      await work()
     } finally {
-      test.dataset.busy = ''
+      busy = false
     }
-  })
+  }
+  test.addEventListener('click', () => run(async () => {
+    result.textContent = t('custom.testing')
+    const key = input.value
+    const back = await window.settings.deepseekProbe(key)
+    last = { key, ok: back?.ok === true }
+    result.textContent = back?.message || (last.ok ? t('common.probeOk') : '')
+  }))
+  save.addEventListener('click', () => run(async () => {
+    result.textContent = ''
+    const tested = last && last.key === input.value ? (last.ok ? 'ok' : 'failed') : ''
+    const back = await window.settings.deepseekSave(input.value, { tested })
+    if (back.ask) {
+      const again = await withAsk(back, (confirmed) => window.settings.deepseekSave(input.value, { confirmed, tested }))
+      if (again !== back) input.value = ''
+      renderModels(again)
+      return
+    }
+    if (!back.ok) {
+      result.textContent = back.message
+      return
+    }
+    input.value = ''
+    renderModels(back)
+  }))
   const guide = document.createElement('button')
   guide.className = 'link'
   guide.type = 'button'
   guide.textContent = t('firstRun.guide')
   guide.insertAdjacentHTML('beforeend', ARROW_SVG)
   guide.addEventListener('click', () => window.settings.openGuide())
-  form.append(input, test, result, guide)
+  form.append(input, test, save, result, guide)
   return {
     el: form,
     expand() {
@@ -285,12 +323,18 @@ function modelRow(row) {
   dot.addEventListener('change', async () => {
     renderModels(await window.settings.chooseDefault(row.id))
   })
+  item.append(dot)
+  return finishRow(item, row, dot)
+}
+
+// 一行里圆点后面的部分：名字和小标、小字、模型名、右边按钮、钥匙框、并发
+function finishRow(item, row, dot = null) {
   const text = document.createElement('div')
   text.className = 'text'
   const name = document.createElement('label')
   name.className = row.canBeDefault === true ? 'name' : 'name off'
-  name.htmlFor = dot.id
-  if (dot.disabled) name.setAttribute('aria-disabled', 'true')
+  if (dot) name.htmlFor = dot.id
+  if (!dot || dot.disabled) name.setAttribute('aria-disabled', 'true')
   name.append(row.name)
   for (const tag of row.tags || []) {
     const badge = document.createElement('span')
@@ -328,7 +372,7 @@ function modelRow(row) {
   side.className = 'side'
   const keyform = row.kind === 'deepseek' ? keyForm(row.withKey !== true) : null
   for (const one of row.buttons || []) side.append(rowButton(row, one, keyform))
-  item.append(dot, text, side)
+  item.append(text, side)
   if (keyform) item.append(keyform.el)
   if (row.canSetConcurrency === true) item.append(concurrencyField(row))
   return item
@@ -366,9 +410,6 @@ function renderModels(view) {
   list.replaceChildren()
   const rows = safe.rows || []
   for (const row of rows) list.append(modelRow(row))
-  // 清单里没有 Kilo 的时候，才摆「添加 Kilo 模型」那个按钮
-  const addKilo = document.querySelector('#models-add-kilo')
-  if (addKilo) addKilo.hidden = rows.some((row) => row.kind === 'kilo')
   const warn = document.querySelector('#models-warn')
   warn.hidden = !safe.warning
   warn.textContent = safe.warning || ''
@@ -378,9 +419,6 @@ function renderModels(view) {
 async function initModels() {
   renderModels(await window.settings.models())
   document.querySelector('#models-add').addEventListener('click', () => openCustom(null, null))
-  document.querySelector('#models-add-kilo').addEventListener('click', async () => {
-    renderModels(await withAsk(await window.settings.addKilo(), (confirmed) => window.settings.addKilo({ confirmed })))
-  })
 }
 
 // 能力页：技能、联网搜索、MCP 三张卡，加、删、改和开关都走主进程，回来重画这一页
@@ -456,7 +494,8 @@ async function initDisplay() {
 }
 
 showPage(initial)
-initUsage()
+// 窗开着时主进程点名切页（系统通知点进「关于」、小岛菜单「管理新闻」）
+window.settings.onGo((page) => { if (PAGES.includes(page)) showPage(page) })
 initAbout()
 initModels()
 initNews()

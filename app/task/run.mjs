@@ -289,7 +289,20 @@ export function createRunner(deps = {}) {
       if (one) switchTo(one)
     } else if (detail.fresh === true) fresh()
     else if (typeof detail.recent === 'string' && recent.includes(detail.recent)) drop([detail.recent])
-    else if (Array.isArray(detail.paths)) drop(detail.paths, { fresh: true })
+    else if (Array.isArray(detail.paths)) drop([...detail.paths, ...savedImages(detail.images)], { fresh: true })
+  }
+
+  // 从小岛拖来的没路径的图：先存成「贴的图-N」，再跟别的文件一起当拖放
+  function savedImages(list) {
+    const root = deps.root?.() || ''
+    if (!root || !Array.isArray(list)) return []
+    const paths = []
+    for (const one of list) {
+      if (!one || typeof one.mime !== 'string') continue
+      const saved = saveImage(pasteDir(root), Buffer.from(one.bytes ?? []), one.mime)
+      if (saved.ok) paths.push(saved.path)
+    }
+    return paths
   }
 
   // 关桌伴：每条对话正在跑的那一轮都收手

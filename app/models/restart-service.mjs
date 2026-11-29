@@ -3,7 +3,6 @@
 // 把「问一句」「中断会话」「重起进程」这些动作交给主进程接进来的那些口子。
 
 import { createHash } from 'node:crypto'
-import { createConsent } from './consent.mjs'
 import { loadCatalog } from './catalog.mjs'
 import { planSave, snapshot } from './restart.mjs'
 
@@ -15,6 +14,8 @@ const handlers = {
   restart: () => false,
   refresh: () => ({ changed: false }),
   daemonState: () => ({ running: false, sessions: 0, configStamp: 0 }),
+  // 模型能用的、默认的变了：告诉开着的任务窗，输入框里的模型小签当场换
+  modelsChanged: () => {},
 }
 
 export function setRestartHandlers(next) {
@@ -43,8 +44,7 @@ export function currentSnapshot(files, keyring) {
     const hash = keyFingerprint(value)
     if (hash) keys[id] = hash
   }
-  const consented = createConsent({ file: files?.consent }).status().agreed === true
-  return snapshot({ catalog, keys, consented })
+  return snapshot({ catalog, keys })
 }
 
 // 这次改动会不会让 dsh 得重起：改了哪些钥匙、清单换成什么样。
@@ -57,10 +57,7 @@ export function planChange(files, keyring, change = {}) {
     if (value === null || value === undefined || value === '') delete keys[id]
     else keys[id] = keyFingerprint(value)
   }
-  const consented = change.consented === undefined
-    ? createConsent({ file: files?.consent }).status().agreed === true
-    : change.consented === true
-  const after = snapshot({ catalog, keys, consented })
+  const after = snapshot({ catalog, keys })
   const busy = handlers.busy() === true
   // 正在跑的任务在用哪些模型：删东西之前要知道有没有人在用
   const inUse = handlers.inUse() || []
@@ -105,6 +102,15 @@ export function refreshConfig() {
     return handlers.refresh() || { changed: false }
   } catch {
     return { changed: false }
+  }
+}
+
+// 告诉任务窗模型变了（改了默认、加删模型）：任务窗那边重算模型小签
+export function notifyModels() {
+  try {
+    handlers.modelsChanged()
+  } catch {
+    // 任务窗没开或者已经关了：下次打开时自己会读
   }
 }
 

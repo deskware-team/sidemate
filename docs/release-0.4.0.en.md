@@ -9,7 +9,7 @@ This version still supports Windows only.
 - Just install the new version; no need to uninstall first. Your key, conversations, news and settings from 0.3 carry over, with nothing to set up again.
 - **News**: all your 0.3 topics are kept. If you had several, each topic's name and what-to-read are merged into one sentence, such as "AI 行业：大模型和 AI 应用的最新动态", and the old `news.json` is backed up as `news.json.bak-0.4`. Topic names are now summarized from that sentence automatically, and you can edit them.
 - **Missed news is no longer made up later**: the "Catch up after sleep" switch is gone. If the computer is asleep or Sidemate is not running at the set time, that issue is skipped, and the day shows "未生成：桌伴未运行" under News in the right-click menu. Use "Generate now" in Settings if you want it.
-- If you have used the Kilo model: the Kilo model notice is now version 1.1, and the next time you use Kilo you will be asked to read it and agree again.
+- If you have used the third-party model route: its notice is now version 1.1, and the next time you use it you will be asked to read it and agree again.
 
 ## New
 
@@ -54,4 +54,4 @@ Uninstalling asks once: "确定卸载桌伴吗？" Below it is an option, unchec
 
 ## Privacy
 
-Sidemate has no account and no server, and collects no usage data. When you use the Kilo model, your content is sent to Kilo AI for processing. See [PRIVACY.en.md](../PRIVACY.en.md).
+Sidemate has no account and no server, and collects no usage data. When you use the third-party model route, your content is sent to that provider for processing. See [PRIVACY.en.md](../PRIVACY.en.md).

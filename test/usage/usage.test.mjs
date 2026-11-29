@@ -72,6 +72,37 @@ test('按月合计只算当前月，跨月的不算', () => {
   assert.equal(view.total, '124.6 万') // 11 月两条：100 万 + 24.6 万
 })
 
+test('按月看（11-28）：最近 6 个月一月一根柱子；每月的组成（缓存命中 / 没命中 / 输出）、联网次数、按模型分', () => {
+  const records = [
+    row({ at: at(2026, 5, 10), inputTokens: 1000 }), // 5 月：不在最近 6 个月那排柱子里
+    row({ at: at(2026, 9, 3), inputTokens: 20000, outputTokens: 5000 }), // 老记录：没记线路和模型
+    row({ at: at(2026, 11, 2), inputTokens: 10000, cacheWriteTokens: 2000, cacheReadTokens: 60000, outputTokens: 8000, searches: 2, route: 'sidepass', model: 'deepseek-flash' }),
+    row({ at: at(2026, 11, 5), inputTokens: 5000, cacheReadTokens: 10000, outputTokens: 5000, route: 'deepseek', model: 'deepseek-chat' }),
+    row({ at: at(2026, 11, 6), inputTokens: 1000, outputTokens: 1000, searches: 1, route: 'sidepass', model: 'deepseek-flash' }),
+  ]
+  const view = usageView(records, at(2026, 11, 15))
+  assert.deepEqual(view.months.map((m) => m.label), ['6 月', '7 月', '8 月', '9 月', '10 月', '11 月'])
+  assert.deepEqual(view.months.map((m) => m.current), [false, false, false, false, false, true])
+  assert.equal(view.months[0].raw, 0, '5 月那条不算进 6 月')
+  const nov = view.months.at(-1)
+  assert.equal(nov.raw, 102000)
+  assert.equal(nov.total, '10.2 万')
+  assert.equal(view.total, nov.total)
+  assert.equal(nov.height, 100, '最高那个月顶满')
+  assert.equal(view.months[3].height, 25)
+  assert.equal(nov.rounds, 3)
+  assert.equal(nov.searches, 3)
+  // 组成：缓存命中 7 万、没命中（含缓存写）1.8 万、输出 1.4 万
+  assert.deepEqual(nov.parts.map((p) => [p.id, p.value, p.share]), [['hit', '7 万', 68.6], ['miss', '1.8 万', 17.6], ['output', '1.4 万', 13.7]])
+  // 按模型：通行证那条线路只写「桌伴通行证」；自己的 DeepSeek 写模型名 + 线路小标
+  assert.deepEqual(nov.models.map((m) => [m.name, m.route, m.total, m.share, m.rounds]), [
+    ['桌伴通行证', '', '8.2 万', 80.4, 2],
+    ['deepseek-chat', 'DeepSeek', '2 万', 19.6, 1],
+  ])
+  assert.equal(view.months[3].models[0].name, '更早的记录（没记模型）')
+  assert.equal(view.months[4].rounds, 0)
+})
+
 test('最近 10 条按时间倒序，每条 任务名 · 日期 · 用量', () => {
   const records = []
   for (let i = 1; i <= 12; i += 1) records.push(row({ at: at(2026, 11, i), name: `第${i}天的活`, inputTokens: i * 1000 }))
@@ -103,6 +134,30 @@ test('记录文件：add 落成 JSON，read 读回，searches 也存着', () => 
   assert.deepEqual(rows[0], { name: '汇成本周周报', at: NOV, inputTokens: 1000, outputTokens: 200, cacheReadTokens: 300, cacheWriteTokens: 50, searches: 2 })
   assert.equal(rows[1].searches, 0)
   assert.equal(usageTotal(rows[0]), 1550)
+})
+
+test('0.4.1 下线的那条线路留下的老记录：线路和模型都丢掉，统计里算「没记」；认得的三类照旧', () => {
+  const file = join(scratch('sidemate-usage-'), 'usage.json')
+  const records = [
+    row({ inputTokens: 3000, route: 'kilo', model: 'kilo-auto/free' }),
+    row({ inputTokens: 1000, route: 'sidepass', model: 'deepseek-flash' }),
+    row({ inputTokens: 1000, route: 'deepseek', model: 'deepseek-chat' }),
+    row({ inputTokens: 1000, route: 'custom', model: 'qwen-max' }),
+  ]
+  writeFileSync(file, JSON.stringify({ version: 1, records }), 'utf8')
+  const rows = createUsageStore({ file }).read()
+  assert.equal(rows.length, 4, '老记录本身留着，用量照算')
+  assert.equal('route' in rows[0], false)
+  assert.equal('model' in rows[0], false)
+  assert.equal(rows[0].inputTokens, 3000)
+  assert.deepEqual(rows.slice(1).map((one) => [one.route, one.model]), [['sidepass', 'deepseek-flash'], ['deepseek', 'deepseek-chat'], ['custom', 'qwen-max']])
+  const nov = usageView(rows, at(2026, 11, 15)).months.at(-1)
+  assert.deepEqual(nov.models.map((m) => [m.name, m.route]), [
+    ['更早的记录（没记模型）', ''],
+    ['桌伴通行证', ''],
+    ['deepseek-chat', 'DeepSeek'],
+    ['qwen-max', '自定义'],
+  ])
 })
 
 test('记录文件坏了不崩：当没有，下一轮把它写成好的', () => {

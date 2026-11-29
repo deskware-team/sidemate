@@ -44,7 +44,7 @@ function stage() {
 const WANT = '网络安全的新产品'
 const WANT2 = '新能源车和动力电池的消息，挑五条要紧的'
 // 不能订的时候，界面上写的那一句（跟 app/news/ready.mjs 里那一句一样）
-const NOT_READY_TEXT = '仅支持 DeepSeek 原生搜索'
+const NOT_READY_TEXT = '要登录桌伴通行证或配好 DeepSeek 密钥，才能联网找新闻'
 // 2026-11-12 是周四
 const THURSDAY = new Date('2026-11-12T10:00:00')
 // 不在生成
@@ -262,18 +262,20 @@ test('权限开关：整页一个，写到每一个主题上；新加的主题�
   }
 })
 
-test('整页：不能订的时候写清楚为什么，能订的时候就能用；没密钥没搜索工具时提醒一句', () => {
+test('整页：不能订的时候写清楚为什么，能订的时候就能用；没有联网搜索也没搜索工具时提醒一句；登着通行证不提', () => {
   const s = stage()
   try {
-    const none = newsView(s.file, { hasKey: false, status: idle })
+    const none = newsView(s.file, { search: null, hasKey: false, status: idle })
     assert.equal(none.ready, false)
     assert.equal(none.readyHint, NOT_READY_TEXT)
     assert.equal(none.notice, '没配置 DeepSeek 密钥和搜索工具，可能搜不到新闻')
-    const withKey = newsView(s.file, { hasKey: true, status: idle })
+    const withKey = newsView(s.file, { search: 'deepseek', hasKey: true, status: idle })
     assert.equal(withKey.ready, true)
     assert.equal(withKey.readyHint, '')
     assert.equal(withKey.notice, '')
-    assert.equal(newsView(s.file, { hasKey: false, hasSearchTool: true, status: idle }).notice, '')
+    const pass = newsView(s.file, { search: 'sidepass', hasKey: false, status: idle })
+    assert.deepEqual([pass.ready, pass.notice], [true, ''], '11-29：登着通行证，「立即生成」能点、不提醒')
+    assert.equal(newsView(s.file, { search: null, hasKey: false, hasSearchTool: true, status: idle }).notice, '')
   } finally {
     s.done()
   }
@@ -284,7 +286,7 @@ test('整页的数据：每张卡的名字、那句话、频率、时间、开�
   try {
     saveNewsForm(s.file, { want: WANT, at: '18:05', days: 'monday' })
     saveNewsForm(s.file, { want: WANT2, at: '18:00' })
-    const view = newsView(s.file, { hasKey: true, low: s.root, now: THURSDAY, status: idle, runs: { lastRuns: {}, delivered: {} } })
+    const view = newsView(s.file, { search: 'deepseek', hasKey: true, low: s.root, now: THURSDAY, status: idle, runs: { lastRuns: {}, delivered: {} } })
     assert.equal(view.topics.length, 2)
     const [a, b] = view.topics
     assert.equal(a.name, '网络安全新产品')
@@ -314,7 +316,7 @@ test('整页的数据：正在生成写「正在生成… 已用 …」带开始
     const b = saveNewsForm(s.file, { want: WANT2 }).topic
     const started = THURSDAY.getTime() - 80_000
     const status = (id) => (id === a.id ? { state: 'running', at: started, reason: 'now' } : id === b.id ? { state: 'queued', at: started, reason: 'now' } : null)
-    const view = newsView(s.file, { hasKey: true, low: s.root, now: THURSDAY, status, runs: { lastRuns: {}, delivered: {} } })
+    const view = newsView(s.file, { search: 'deepseek', hasKey: true, low: s.root, now: THURSDAY, status, runs: { lastRuns: {}, delivered: {} } })
     assert.equal(view.topics[0].running, true)
     assert.equal(view.topics[0].since, started)
     assert.equal(view.topics[0].status.text, '正在生成… 已用 1 分 20 秒')

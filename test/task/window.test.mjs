@@ -177,11 +177,11 @@ test('task window scenes', { skip: process.env.SIDEMATE_TASKWIN ? false : 'set S
     const gap = measured.flow['484x718'].gap
     assert.equal(typeof gap, 'number', `gap=${gap}`)
     assert.ok(gap <= 1, `流末被切 ${gap}px`)
-    // 第 6 条：拖着文件进窗，整窗一块（不再分范本 / 材料），压上去变实线，上面不写字
+    // 第 6 条：拖着文件进窗，整窗一块毛玻璃（不再分范本 / 材料），压上去变实线，中间一句「松手交给我」（beta.15 起）
     assert.equal(measured.drag.zones, 1, JSON.stringify(measured.drag))
     assert.equal(measured.drag.hidden, false, JSON.stringify(measured.drag))
     assert.equal(measured.drag.lit, true, JSON.stringify(measured.drag))
-    assert.equal(measured.drag.words, '', JSON.stringify(measured.drag))
+    assert.equal(measured.drag.words, '松手交给我', JSON.stringify(measured.drag))
     // 第 7 条：界面上那几样东西的位置和样子
     const done = measured.design.done
     assert.ok(done.userRight >= 0 && done.userRight <= 16, `我说的没靠右：${JSON.stringify(done)}`)
@@ -204,8 +204,8 @@ test('task window scenes', { skip: process.env.SIDEMATE_TASKWIN ? false : 'set S
     assert.equal(fmt.md.table, 1, JSON.stringify(fmt))
     assert.equal(fmt.md.stars, false, JSON.stringify(fmt))
     const ask = measured.design.ask
-    assert.equal(ask.tail, '等你回答', JSON.stringify(ask))
-    assert.equal(ask.tailColor, 'rgb(197, 58, 34)', JSON.stringify(ask))
+    // 「等你回答」那个红字小尾巴 去掉了：问用户的那段回话后面不再挂字
+    assert.equal(ask.tail, '', JSON.stringify(ask))
     const fail = measured.design.fail
     assert.equal(fail.errColor, 'rgb(197, 58, 34)', JSON.stringify(fail))
     assert.equal(fail.err, '密钥未填写· Si101 错误', JSON.stringify(fail))
@@ -219,7 +219,7 @@ test('task window scenes', { skip: process.env.SIDEMATE_TASKWIN ? false : 'set S
     assert.deepEqual(measured.design.noticeActs, [{ type: 'dismiss' }])
     // 干活中：对话流最下面一行浅字，只说在干什么，不带计时（这一幕是壳在读文件）
     const work = measured.design.work
-    assert.equal(work.working, '读取文件中', JSON.stringify(work))
+    assert.equal(work.working, '准备文件中', JSON.stringify(work)) // 起叫「准备文件中」
     // 装不装确认卡照稿量：内边距 12/14、圆角 8、三行标签宽 56（只摆拿主意要看的）、行间距 10、按钮尺寸 52×24 / 50×26
     const offer = measured.install.ask
     assert.ok(offer, '没量到确认卡')

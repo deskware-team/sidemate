@@ -44,13 +44,8 @@ const DSH_CODES = {
 // 等待行用的四种错（app/task/wait.mjs 照这四种出等待行）
 const WAIT_KINDS = new Set(['busy', 'server', 'noreply', 'network'])
 
-// 免费通道（kilo）：那边不认这个匿名通行的时候回 401，不是用户的钥匙不对，
-// 说「模型请求失败」，种类是 other（横幅只给「重来」，不给「去设置」）。
-const FREE_ROUTE = 'kilo'
-
-// dsh 的失败码 → 停下那句 + 错的种类。Kilo 的 401 特判只写在这一处。
-export function dshOutcome(dshCode, status, route) {
-  if (route === FREE_ROUTE && Number(status) === 401) return { stop: 'fail', reason: 'other' }
+// dsh 的失败码 → 停下那句 + 错的种类。
+export function dshOutcome(dshCode) {
   const one = DSH_CODES[String(dshCode || '').trim()]
   return one ? { ...one } : { stop: 'fail', reason: 'other' }
 }
@@ -83,13 +78,13 @@ export function parseDshCode(code) {
 }
 
 // dsh 的码 → 停下那句用哪一条（app/copy/errors.mjs 的 stops）
-export function stopKeyForDsh(dshCode, status, route) {
-  return dshOutcome(dshCode, status, route).stop
+export function stopKeyForDsh(dshCode) {
+  return dshOutcome(dshCode).stop
 }
 
 // dsh 的码 → 桌伴这边的哪种错（等重试、说哪一句、横幅给哪些按钮）
-export function reasonForDsh(dshCode, status, route) {
-  return dshOutcome(dshCode, status, route).reason
+export function reasonForDsh(dshCode) {
+  return dshOutcome(dshCode).reason
 }
 
 // dsh 给的失败：只信它写的 status（重试插件照 dsh 的失败算出来的：dsh 明写的，
@@ -135,7 +130,6 @@ export function codeFor(reason, raw = '') {
   if (key === 'server') return byHttp(text) || 'Si500'
   if (key === 'other') return byHttp(text) || 'Si901'
   const fixed = {
-    consent: 'Si102',
     missing: 'Si103',
     model: 'Si103',
     crash: 'Si301',
@@ -162,7 +156,7 @@ export function stopKey(code, event = {}) {
   if (isCode(code)) return entry(`codes.${code}`).stop || 'other'
   // 模型请求的错：照 dsh 的码挑停下那句
   const dsh = parseDshCode(code)
-  if (dsh) return stopKeyForDsh(dsh.code, dsh.status || event?.status, event?.route)
+  if (dsh) return stopKeyForDsh(dsh.code)
   // 码表里没有的 HTTP 码（比如 418）：码照样显示，停下那句说「模型请求失败」，不落 Si901
   if (/^Si\d{3}$/.test(String(code || ''))) return 'fail'
   return 'other'

@@ -49,6 +49,12 @@ LangString appClosing 2052 "正在关闭 ${PRODUCT_NAME}……"
   ; 「应用」里点卸载用的命令：带 /S /ASK，系统的「确定卸载吗」不弹，由桌伴自己的框问（见 customUnInit）。
   ; 升级时只从这条里取引号里的卸载器路径，后面的参数不影响升级。
   WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" UninstallString '"$INSTDIR\${UNINSTALL_FILENAME}" /currentuser /S /ASK'
+  ; 刷新 Windows 的图标缓存（11-27：窗口、任务栏还是 Electron 的图标）。exe 里的图标一直是对的，
+  ; 但同一个安装路径以前记过 Electron 的图标，升级以后缓存不会自己换，任务栏和开始菜单就一直显示旧的。
+  ; SHCNE_ASSOCCHANGED 让资源管理器重读；ie4uinit -show 是 Win10/11 自带的刷新图标缓存的办法。
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  nsExec::Exec '"$SYSDIR\ie4uinit.exe" -show'
+  Pop $R0
 !macroend
 
 !ifdef BUILD_UNINSTALLER

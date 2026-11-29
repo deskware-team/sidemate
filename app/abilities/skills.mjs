@@ -193,6 +193,8 @@ export function listSkills(options = {}) {
       const enabled = typeof recorded === 'boolean' ? recorded : true
       // 记过显示名的（导入时名字被改过的）：界面上显示用户自己起的那个名
       const shown = state.names && typeof state.names === 'object' ? state.names[key] : ''
+      // 导入时记下的来处：{ kind: 'folder' | 'zip', name }，没记过（老的、AI 装的）就没有
+      const from = state.from && typeof state.from === 'object' ? state.from[key] : null
       list.push({
         id: skill.id,
         name: typeof shown === 'string' && shown !== '' ? shown : skill.name,
@@ -202,10 +204,23 @@ export function listSkills(options = {}) {
         removable: source === 'mine',
         // 这个技能文件夹的完整路径。告诉 dsh 挂哪个目录时要用。
         dir,
+        ...(from && typeof from.name === 'string' && from.name !== '' ? { from: { kind: from.kind === 'zip' ? 'zip' : 'folder', name: from.name } } : {}),
       })
     }
   }
   return list
+}
+
+// 记住技能是从哪导入的：文件夹还是 zip、原来叫什么。
+// 同名的技能从文件夹和 zip 各导一次，界面上名字一样，靠这个分得清
+export function recordSkillFrom(stateFile, source, id, from) {
+  if (typeof stateFile !== 'string' || stateFile === '') return
+  const name = String(from?.name ?? '').trim()
+  if (name === '') return
+  const state = loadState(stateFile)
+  if (!state.from || typeof state.from !== 'object') state.from = {}
+  state.from[stateKey(source, id)] = { kind: from.kind === 'zip' ? 'zip' : 'folder', name }
+  saveState(stateFile, state)
 }
 
 // 记住技能在界面上叫什么：导入时把 SKILL.md 里的名字改过的，把原来的名字记下来，
@@ -340,8 +355,10 @@ export function importSkill(from, userDir, options = {}) {
   let tempDir = ''
   let skillDir = source
   let id = basename(source)
+  let kind = 'folder'
   try {
     if (statSync(source).isFile()) {
+      kind = 'zip'
       if (!source.toLowerCase().endsWith('.zip')) return refused('', ['skills.unsupported'], `not a folder or .zip: ${basename(source)}`)
       const extracted = extractZip(source)
       if (!extracted.ok) return refused(extracted.id ?? '', [extracted.key], `zip: ${extracted.detail}`)
@@ -375,6 +392,7 @@ export function importSkill(from, userDir, options = {}) {
     if (fix.display && fix.display !== fix.name) {
       recordSkillName(options.stateFile, 'mine', id, fix.display)
     }
+    recordSkillFrom(options.stateFile, 'mine', id, { kind, name: basename(source) })
     return { ok: true, id, message: t('skills.importOk', { id }), problems: [], display: fix.display, name: fix.name }
   } finally {
     if (tempDir) removeTree(tempDir)

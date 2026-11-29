@@ -44,7 +44,7 @@ function catalogFile() {
       },
     ],
   }))
-  return { catalog: file, consent: join(dir, 'useragreement.json') }
+  return { catalog: file }
 }
 
 // 钥匙：只有自家线路那把，DeepSeek 那把没有
@@ -106,6 +106,6 @@ test('acp 那一行：没有能看图的模型就用默认模型', () => {
       },
     ],
   }))
-  const files = { catalog: file, consent: join(dir, 'useragreement.json') }
+  const files = { catalog: file }
   assert.deepEqual(acpRoute({ files, keyring: keyring() }), { provider: 'c-a', model: 'text-model' })
 })

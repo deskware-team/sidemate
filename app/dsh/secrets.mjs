@@ -7,6 +7,9 @@ const SECRET = [
   /Bearer\s+[A-Za-z0-9._~+/-]{6,}=*/gi,
   /(api[_-]?key|apikey|secret|token|passwd|password|私钥|密钥|钥匙)\s*[:=：]\s*("[^"]*"|'[^']*'|\S+)/gi,
   /[A-Za-z0-9]{32,}/g,
+  // 桌伴通行证的新体验码（11-28）：16 位大写字母加数字，带横线（四个一组）或不带
+  /\b[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}\b/g,
+  /\b[2-9A-HJ-NP-Z]{16}\b/g,
 ]
 
 // 把一段文字里像密钥的串打码（盖成 ***）：日志、崩溃记录、报错原文都用这一份
@@ -44,7 +47,6 @@ export function secretList(options) {
 }
 
 // 这一轮走的是哪条线路：模型的值是 [线路, 模型]（见 app/dsh/models.mjs 的 choiceValue）。
-// Kilo 那条线路在 dsh 里叫 kilo（那边不认这个匿名通行的时候回 401，说法不一样）。
 export function routeOf(options) {
   try {
     const one = JSON.parse(String(options?.model?.value || ''))

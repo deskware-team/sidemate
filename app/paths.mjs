@@ -1,7 +1,7 @@
 // 程序数据放在哪儿，只在这里定一次。
 // 根目录：%LOCALAPPDATA%\sidemate\（Windows 本机数据目录；别的平台退回 ~/.local/share/sidemate）。
 // 根下面：model.json（模型清单）、ability.json（能力状态）、mcp.json（外部工具服务）、
-// useragreement.json（同意记录）、news.json（新闻主题），目录有 skills\、tasks\、news\、
+// news.json（新闻主题），目录有 skills\、tasks\、news\、
 // data\（日志、用量、位置）、dsh\（dsh 的家）、temp\（临时）、electron\（Electron 的 profile）。
 // 旧目录（~\桌伴、LocalLow\桌伴、%APPDATA%\sidemate）一概不读、不迁、不删。
 //
@@ -34,6 +34,7 @@ export function appPaths(root = appRoot()) {
     model: join(base, 'model.json'),
     ability: join(base, 'ability.json'),
     mcp: join(base, 'mcp.json'),
+    // 0.4.0 那条下线了的线路的同意记录：线路下线了，0.4.1 起启动时删掉（app/main/main.mjs）
     agreement: join(base, 'useragreement.json'),
     newsTopics: join(base, 'news.json'),
     settings: join(data, 'settings.json'),
@@ -65,6 +66,10 @@ export function dataPaths(root = appRoot()) {
     paste: join(dir, 'paste'),
     newsRead: join(dir, 'news-read.json'),
     newsRun: join(dir, 'news-run.json'),
+    // 本机设备号（桌伴通行证用：服务器数一个码几台电脑；分享统计数据时按它认这台电脑）
+    device: join(dir, 'device.json'),
+    // 每天同步一次（检查更新 + 统计）：上次什么时候、服务器说现在哪一版、提示过哪一版
+    sync: join(dir, 'sync.json'),
   }
 }
 

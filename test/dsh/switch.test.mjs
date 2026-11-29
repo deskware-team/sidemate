@@ -118,7 +118,6 @@ async function drive(config, extra = {}) {
     model: extra.model,
     env: extra.env,
     vendor: extra.vendor,
-    free: extra.free,
     // 服务出错、连接断了都要重试：测试里等不起，把退避调短、只试一次
     retryPolicy: { initialDelayMs: 10, maxDelayMs: 20, maxRetries: 1 },
     onEvent: (event) => events.push(event),
@@ -129,13 +128,13 @@ async function drive(config, extra = {}) {
 }
 
 const DEEPSEEK = '["deepseek-official","deepseek-flash"]'
-const KILO = '["kilo","kilo-auto/free"]'
+const CUSTOM = '["c-kimi","kimi-k2"]'
 const MODEL_OPTIONS = [
   {
     id: 'model',
     options: [
       { group: 'deepseek-official', options: [{ value: DEEPSEEK }] },
-      { group: 'kilo', options: [{ value: KILO }] },
+      { group: 'c-kimi', options: [{ value: CUSTOM }] },
     ],
   },
 ]
@@ -249,11 +248,11 @@ test('钥匙和模型都没有时按 key 报错，不起进程', async () => {
 test('传了 model：先 set_config_option(model) 再 prompt，全程不带 DeepSeek 钥匙', async () => {
   const { end, events, trace } = await drive(
     { configOptions: MODEL_OPTIONS, afterModel: [MODEL_OPTIONS[0]] },
-    { model: { value: KILO } },
+    { model: { value: CUSTOM } },
   )
   assert.equal(end.status, 'done', JSON.stringify(events))
   assert.deepEqual(trace().map((item) => item.kind), ['new', 'set', 'prompt'])
-  assert.deepEqual(trace()[1], { kind: 'set', configId: 'model', value: KILO })
+  assert.deepEqual(trace()[1], { kind: 'set', configId: 'model', value: CUSTOM })
   assert.equal(trace()[0].deepseekKey, false, '没给 apiKey 时子进程环境里没有 DEEPSEEK_API_KEY')
   assert.deepEqual(trace()[0].keyVars, [], '没传 env 时没有钥匙变量')
   assert.ok(events.some((event) => event.type === 'reply' && event.text.includes('好了')))
@@ -262,16 +261,16 @@ test('传了 model：先 set_config_option(model) 再 prompt，全程不带 Deep
 test('effort 只在切完后的回包还提供时才发', async () => {
   const withEffort = await drive(
     { configOptions: [...MODEL_OPTIONS, ...EFFORT_OPTIONS], afterModel: [MODEL_OPTIONS[0], ...EFFORT_OPTIONS] },
-    { model: { value: KILO, effort: 'low' } },
+    { model: { value: CUSTOM, effort: 'low' } },
   )
   assert.equal(withEffort.end.status, 'done', JSON.stringify(withEffort.events))
   assert.deepEqual(withEffort.trace().map((item) => item.kind), ['new', 'set', 'set', 'prompt'])
   assert.deepEqual(withEffort.trace()[2], { kind: 'set', configId: 'reasoning_effort', value: 'low' })
 
-  // 切到免费通道后只剩 model，没有思考档位，就不能再发 reasoning_effort。
+  // 切到没有思考档位的线路后只剩 model，就不能再发 reasoning_effort。
   const withoutEffort = await drive(
     { configOptions: [...MODEL_OPTIONS, ...EFFORT_OPTIONS], afterModel: [MODEL_OPTIONS[0]] },
-    { model: { value: KILO, effort: 'high' } },
+    { model: { value: CUSTOM, effort: 'high' } },
   )
   assert.equal(withoutEffort.end.status, 'done', JSON.stringify(withoutEffort.events))
   assert.deepEqual(withoutEffort.trace().filter((item) => item.kind === 'set').map((item) => item.configId), ['model'])
@@ -280,7 +279,7 @@ test('effort 只在切完后的回包还提供时才发', async () => {
 test('模型不在选项里：reason 是 model，且没发 prompt', async () => {
   const { end, events, trace } = await drive(
     { configOptions: [{ id: 'model', options: [{ value: DEEPSEEK }] }] },
-    { model: { value: KILO } },
+    { model: { value: CUSTOM } },
   )
   assert.equal(end.status, 'error', JSON.stringify(events))
   const error = events.find((event) => event.type === 'error')
@@ -293,14 +292,14 @@ test('模型不在选项里：reason 是 model，且没发 prompt', async () => 
 test('续会话没带回选项：跳过核对仍切模型；带回了就照常核对', async () => {
   const skipped = await drive(
     { configOptions: MODEL_OPTIONS, afterModel: [MODEL_OPTIONS[0]] },
-    { sessionId: 'peer-old', model: { value: KILO } },
+    { sessionId: 'peer-old', model: { value: CUSTOM } },
   )
   assert.equal(skipped.end.status, 'done', JSON.stringify(skipped.events))
   assert.deepEqual(skipped.trace().map((item) => item.kind), ['resume', 'set', 'prompt'])
 
   const refused = await drive(
     { configOptions: MODEL_OPTIONS, resumeOptions: [{ id: 'model', options: [{ value: DEEPSEEK }] }] },
-    { sessionId: 'peer-old', model: { value: KILO } },
+    { sessionId: 'peer-old', model: { value: CUSTOM } },
   )
   assert.equal(refused.end.status, 'error', JSON.stringify(refused.events))
   assert.deepEqual(refused.trace().map((item) => item.kind), ['resume'])
@@ -352,16 +351,11 @@ test('模型那边的报错：没有 dsh 的码时不猜，原文带出去，码
       vendor: 'Kimi',
     },
     {
-      // 免费通道大家一起忙：也是「模型忙」
-      config: { configOptions: MODEL_OPTIONS, error: { code: -32603, message: 'Internal error: turn failed: Rate limit reached for requests' } },
-      free: true,
-    },
-    {
       config: { configOptions: MODEL_OPTIONS, error: { code: -32603, message: 'Internal error: turn failed: Rate limit reached for requests' } },
     },
   ]
   for (const item of cases) {
-    const { end, events } = await drive(item.config, { vendor: item.vendor, free: item.free, apiKey: 'sidemate-switch-key' })
+    const { end, events } = await drive(item.config, { vendor: item.vendor, apiKey: 'sidemate-switch-key' })
     assert.equal(end.status, 'error', JSON.stringify(events))
     const error = events.find((event) => event.type === 'error')
     // 没有 dsh 的码：桌伴不猜，只说「模型请求失败」，码是 Si 码

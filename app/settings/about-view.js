@@ -1,5 +1,6 @@
-// 「关于」页里「开机时自动打开桌伴」那一行：摆开关、收点击、跟主进程说话。
+// 「关于」页里「开机时自动打开桌伴」那一行、检查更新那张卡：摆开关、收点击、跟主进程说话。
 // 界面代码跑在渲染进程里，这里不碰 electron；主进程那边的开关状态由 IPC 递过来。
+import { t } from '../copy/copy.mjs'
 
 // 当前这一行的动作：重画的时候换掉，监听器还是那一个
 let current = { onToggle: null }
@@ -20,4 +21,42 @@ export function renderLoginItem(state, handlers = {}) {
     })
   }
   return input
+}
+
+// 「关于」页检查更新那张卡（11-28）：view 是主进程 settings:update 回的那份
+//（version、auto、latest、newer、must、lastAt、failed）；handlers：onAuto(on)、onCheck()、onGet()
+// 同一张卡里还有「同意分享统计数据」（11-29 从用户页挪过来）：view.share，拨了走 onShare(on)
+let updateNow = { onAuto: null, onCheck: null, onGet: null, onShare: null }
+export function renderUpdate(view, handlers = {}, { checking = false } = {}) {
+  const v = view && typeof view === 'object' ? view : {}
+  const input = document.querySelector('#update-input')
+  const row = document.querySelector('#update-row')
+  const share = document.querySelector('#share-input')
+  if (!input || !row) return
+  updateNow = { onAuto: handlers.onAuto || null, onCheck: handlers.onCheck || null, onGet: handlers.onGet || null, onShare: handlers.onShare || null }
+  input.checked = v.auto !== false
+  if (share && typeof v.share === 'boolean') share.checked = v.share
+  const status = document.querySelector('#update-status')
+  const notes = document.querySelector('#update-notes')
+  const get = document.querySelector('#update-get')
+  const check = document.querySelector('#update-check')
+  const when = (ms) => { const d = new Date(ms); const two = (n) => String(n).padStart(2, '0'); return { month: d.getMonth() + 1, day: d.getDate(), time: `${two(d.getHours())}:${two(d.getMinutes())}` } }
+  row.classList.toggle('newer', v.newer === true && v.must !== true)
+  row.classList.toggle('must', v.must === true)
+  if (checking) status.textContent = t('aboutPage.updateChecking')
+  else if (v.must) status.textContent = t('aboutPage.updateMust', { version: v.latest.version })
+  else if (v.newer) status.textContent = t('aboutPage.updateNewer', { version: v.latest.version })
+  else if (v.failed) status.textContent = t('aboutPage.updateFailed')
+  else if (v.lastAt) status.textContent = `${t('aboutPage.updateLatest')} · ${t('aboutPage.updateChecked', when(v.lastAt))}`
+  else status.textContent = t('aboutPage.updateNever')
+  notes.textContent = !checking && v.newer && v.latest?.notes ? v.latest.notes : ''
+  get.hidden = checking || v.newer !== true
+  check.disabled = checking
+  if (input.getAttribute('data-wired') !== '1') {
+    input.setAttribute('data-wired', '1')
+    input.addEventListener('change', () => updateNow.onAuto?.(input.checked))
+    share?.addEventListener('change', () => updateNow.onShare?.(share.checked))
+    check.addEventListener('click', () => updateNow.onCheck?.())
+    get.addEventListener('click', () => updateNow.onGet?.())
+  }
 }

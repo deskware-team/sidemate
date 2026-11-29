@@ -1,15 +1,6 @@
 import { envName } from '../models/keys.mjs'
-import { t } from '../copy/copy.mjs'
-import {
-  KILO_BASE_URL,
-  KILO_CONTEXT_WINDOW,
-  KILO_ENTRY_ID,
-  KILO_MAX_TOKENS,
-  KILO_MODEL_ID,
-  KILO_ROUTE,
-} from '../models/kilo.mjs'
 
-// Kilo 那条线路在 dsh 里固定叫 kilo；DeepSeek 条目走 dsh 内置的 llm-deepseek，不进 pi-ai。
+// DeepSeek 条目走 dsh 内置的 llm-deepseek，不进 pi-ai。
 const DEEPSEEK_ROUTE = 'deepseek-official'
 
 // 字符串值一律按 JSON 的双引号形式写，名字里的冒号和 # 不会破坏 YAML 结构。
@@ -30,15 +21,9 @@ function q(value) {
 // 所以桌伴自己挂一个小插件（app/dsh/retry-plugin.mjs），把每次重试的
 // 种类、第几次、等几秒一行一行写给桌伴，等待行照那个出，次数不漏号；
 // 这一轮最后那次失败（dsh 的码、HTTP 状态、原文）也由那个插件写来。
-//
-// Kilo 那条线路单独一份：限流（RATE_LIMIT）不重试——那边排队限流，等一会儿再来也一样。
-// 其它照 dsh 默认（次数和间隔都不写，让 dsh 用它自己的那套）。
-const KILO_RETRY_CODES = ['EMPTY_RESPONSE', 'SERVER', 'TIMEOUT', 'TRANSPORT']
 
 // 清单条目在 dsh 里的路线名。
 export function providerOf(entryId) {
-  // 旧清单里那条线路的 id 是 free，路线名一直是 kilo
-  if (entryId === KILO_ENTRY_ID || entryId === 'free') return KILO_ROUTE
   if (entryId === 'deepseek') return DEEPSEEK_ROUTE
   return entryId
 }
@@ -97,46 +82,27 @@ export function headroomTokens(contextWindow, maxTokens) {
   return Math.max(1024, Math.floor(room / 4))
 }
 
-// Kilo 那条线路：地址、模型、容量都照代码常量写，模型清单改不动它。
-// 匿名路线也要带占位标头，它不是钥匙。
-function kiloLines() {
-  return [
-    `      ${KILO_ROUTE}:`,
-    `        displayName: ${q(t('modelPage.kiloName'))}`,
-    '        api: "openai-completions"',
-    `        baseURL: ${q(KILO_BASE_URL)}`,
-    '        headers:',
-    '          Authorization: "Bearer anonymous"',
-    // 限流不重试：别的照 dsh 默认（次数、间隔都不写）
-    '        retryPolicy:',
-    '          mode: normal',
-    '          retryableCodes:',
-    ...KILO_RETRY_CODES.map((code) => `            - ${code}`),
-    '        models:',
-    `          - id: ${q(KILO_MODEL_ID)}`,
-    `            name: ${q(t('modelPage.kiloName'))}`,
-    `            contextWindow: ${KILO_CONTEXT_WINDOW}`,
-    `            maxTokens: ${KILO_MAX_TOKENS}`,
-    '            reasoningEfforts: false',
-    '            input: ["text"]',
-  ]
-}
-
 // 自定义线路：不写重试策略，照 dsh 默认。
-function customLines(entry) {
+// 桌伴通行证那条多带三个头：本机设备号、电脑名、桌伴版本（服务器数「一个码几台电脑」、风控记录用；见 app/models/sidepass-account.mjs）
+function customLines(entry, passHeaders) {
   const lines = [
     `      ${entry.id}:`,
     `        displayName: ${q(entry.name || entry.id)}`,
     `        apiKeyEnv: ${q(envName(entry.id))}`,
     `        api: ${q(entry.protocol === 'anthropic' ? 'anthropic-messages' : 'openai-completions')}`,
     `        baseURL: ${q(entry.baseUrl)}`,
-    '        models:',
   ]
+  const heads = entry.pass === true && passHeaders && typeof passHeaders === 'object' ? Object.entries(passHeaders).filter(([, v]) => typeof v === 'string' && v !== '') : []
+  if (heads.length) {
+    lines.push('        headers:')
+    for (const [name, value] of heads) lines.push(`          ${name}: ${q(value)}`)
+  }
+  lines.push('        models:')
   for (const model of entry.models) lines.push(...customModelLines(model))
   return lines
 }
 
-// 把模型清单变成 pi-ai 的路线配置。Kilo 要用户同意才挂；自定义条目各占一条路线，
+// 把模型清单变成 pi-ai 的路线配置：自定义条目各占一条路线，
 // 钥匙只写环境变量名，绝不写钥匙值；DeepSeek 条目不进来（走现有的 llm-deepseek）。
 export function routesYaml(catalog, options) {
   const entries = Array.isArray(catalog?.entries) ? catalog.entries : []
@@ -144,18 +110,11 @@ export function routesYaml(catalog, options) {
   const taken = new Set()
   // 窗口小的线路要单独给压缩留余量，不然换模型时压不动。
   const policies = []
-  if (options?.consented === true) {
-    const kilo = entries.find((entry) => entry && entry.id === KILO_ENTRY_ID)
-    if (kilo) {
-      taken.add(KILO_ROUTE)
-      routes.push(...kiloLines())
-    }
-  }
   for (const entry of entries) {
     if (!entry || entry.kind !== 'custom' || taken.has(entry.id)) continue
     if (!Array.isArray(entry.models) || entry.models.length === 0) continue
     taken.add(entry.id)
-    routes.push(...customLines(entry))
+    routes.push(...customLines(entry, options?.passHeaders))
     for (const model of entry.models) {
       const headroom = headroomTokens(model?.contextWindow ?? DEFAULT_CONTEXT_WINDOW, model?.maxTokens ?? DEFAULT_MAX_TOKENS)
       if (headroom === null) continue

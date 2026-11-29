@@ -119,24 +119,28 @@ async function clickIsland(pet) {
 }
 
 async function main() {
-  // 隔离的程序数据目录（%LOCALAPPDATA%\sidemate）：写一份「免费通道已同意」，点小岛就开任务窗（不开首次运行那扇窗）
+  // 隔离的程序数据目录（%LOCALAPPDATA%\sidemate）：清单默认选一条本机的自定义线路（地址不通也不要紧，
+  // 这里不发请求），给它存一把假钥匙（main() 在 app ready 以后才跑，safeStorage 能用），
+  // 点小岛就开任务窗（不开首次运行那扇窗）
   const root = join(process.env.LOCALAPPDATA || join(process.env.USERPROFILE || homedir(), 'AppData', 'Local'), 'sidemate')
   mkdirSync(join(root, 'data'), { recursive: true })
-  writeFileSync(join(root, 'useragreement.json'), `${JSON.stringify({ version: '1.0', at: Date.now(), terms: true, crossBorder: true })}\n`, 'utf8')
-  // 清单默认选免费通道：默认那条要 DeepSeek 的钥匙，没配就只会开首次运行那扇窗
-  writeFileSync(join(root, 'model.json'), `${JSON.stringify({ version: 1, default: { entry: 'free', model: 'kilo-auto/free', effort: null }, entries: [] })}\n`, 'utf8')
   // 开场放过：不起首次运行那扇窗、小岛也不出场（出场会把小岛挪到顶边正中，
   // 顶边正中别的猫在跑试用，会把小岛点没了）
   writeFileSync(join(root, 'data', 'settings.json'), `${JSON.stringify({ introPlayed: true })}\n`, 'utf8')
   {
+    const { defaults, saveCatalog } = await import(new URL('../../app/models/catalog.mjs', import.meta.url).href)
     const { modelFiles } = await import(new URL('../../app/models/files.mjs', import.meta.url).href)
-    const { createConsent } = await import(new URL('../../app/models/consent.mjs', import.meta.url).href)
     const { resolveModel } = await import(new URL('../../app/models/resolve.mjs', import.meta.url).href)
     const { openKeyring } = await import(new URL('../../app/models/system-crypto.mjs', import.meta.url).href)
     const files = modelFiles()
+    const base = defaults()
+    const local = { id: 'c-local', kind: 'custom', name: '本机', protocol: 'openai', baseUrl: 'http://127.0.0.1:9/v1', concurrency: 0, models: [{ id: 'm1', name: 'm1' }] }
+    saveCatalog(files.catalog, { ...base, default: { entry: 'c-local', model: 'm1', effort: null }, entries: [...base.entries, local] })
+    const keyring = openKeyring()
     state.debugFiles = files
-    state.debugConsent = createConsent({ file: files.consent }).status()
-    state.debugResolve = resolveModel({ files, keyring: openKeyring() })
+    state.debugKeySaved = keyring.save('c-local', 'relayout-fake-key').ok === true
+    const resolved = resolveModel({ files, keyring })
+    state.debugResolve = { ok: resolved.ok, reason: resolved.reason ?? null }
   }
 
   // 起整个桌伴

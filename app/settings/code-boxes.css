@@ -1,0 +1,13 @@
+/* 输体验码的四个格子（11-28，app/settings/code-boxes.js）：首次运行和设置窗「用户」页共用。
+   四格一样宽、等宽字、居中，格子之间的空就是码里那个空格。
+   选择器写成 .code-boxes input.code-box：首次运行页有 .keyrow input { flex: 0 0 382px }、设置窗有一条全局的 input 样子（宽 100%、上边 6 的空），
+   不压过它们的话四格各 382 宽、窗口横着滚，或者格子歪一点。这份 css 在两个页面里都排在后面，同样重的时候它说了算 */
+.code-boxes input.code-box { margin: 0; }
+.code-boxes { display: flex; gap: 10px; }
+.code-boxes input.code-box {
+  box-sizing: border-box; flex: 1 1 0; min-width: 0; height: 38px; padding: 0;
+  border: 1px solid var(--line, #e2dccf); border-radius: 8px; background: #fffdf8;
+  font: 600 17px/36px "Cascadia Mono", Consolas, "Courier New", monospace; letter-spacing: 3px; text-indent: 3px; text-align: center;
+  color: var(--ink, #22201c); text-transform: uppercase;
+}
+.code-boxes input.code-box:focus { outline: none; border-color: var(--ink, #22201c); box-shadow: 0 0 0 3px rgba(34, 32, 28, 0.08); }

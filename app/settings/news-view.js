@@ -115,7 +115,7 @@ function buildCard(id) {
   const root = el('div', 'card news-card')
   root.dataset.id = id
 
-  // 顶上那行：左边名字（点一下能改），右边开关和「删除」
+  // 顶上那行：左边名字（卡的标题，点一下能改），右边开关；「删除」挪到最底下那行最右边（11-28：删除别跟开关挤在一起）
   const head = el('div', 'news-head')
   const name = el('input', 'news-name')
   name.type = 'text'
@@ -129,7 +129,7 @@ function buildCard(id) {
   const enabled = el('input')
   enabled.type = 'checkbox'
   enabledWrap.append(enabled, el('span', 'track'))
-  side.append(remove, enabledWrap)
+  side.append(enabledWrap)
   head.append(name, side)
 
   const want = el('textarea', 'news-want')
@@ -156,7 +156,7 @@ function buildCard(id) {
   look.type = 'button'
   const generate = el('button', 'btn now news-generate', t('newsPage.generate'))
   generate.type = 'button'
-  today.append(status, look, generate)
+  today.append(status, look, generate, remove)
 
   root.append(head, want, hint, when, el('hr', 'news-inner-line'), today)
 
@@ -236,6 +236,8 @@ function updateCard(card, topic, view) {
   const empty = topic.wantEmpty === true
   card.enabled.checked = topic.enabled === true && !empty
   card.enabledWrap.classList.toggle('off', empty)
+  // 关着的订阅：卡里一句话、时间那几行淡一点，一眼分得出哪些在跑
+  card.root.classList.toggle('paused', !card.enabled.checked && !blank)
   // 正打着字的那一栏不动：不然光标会跳
   if (document.activeElement !== card.want && card.want.value !== String(topic.want ?? '')) card.want.value = String(topic.want ?? '')
   if (card.days.value !== topic.days) card.days.value = topic.days || 'daily'

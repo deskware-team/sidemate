@@ -1,5 +1,6 @@
-// 设置文件（settings.json）记四件事：小岛开场放过没有、开机时自动打开桌伴（openAtLogin）、
-// 字号和小岛大小两档显示偏好（fontScale / islandScale，档位表在 app/main/zoom.mjs）。
+// 设置文件（settings.json）记六件事：小岛开场放过没有、开机时自动打开桌伴（openAtLogin）、
+// 字号和小岛大小两档显示偏好（fontScale / islandScale，档位表在 app/main/zoom.mjs）、同意分享统计数据（shareStats）、
+// 自动检查更新（checkUpdates，默认开）。
 // 钥匙不在这里，在 app/models/keys.mjs 的钥匙串（密文存在 model.json / mcp.json 里）。
 // 文件放在程序数据目录 data\ 下，路径从 app/paths.mjs 拿。
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -26,6 +27,12 @@ export function createVault({ root }) {
     if (current.introPlayed === true || patch.introPlayed === true) body.introPlayed = true
     const open = patch.openAtLogin !== undefined ? patch.openAtLogin : current.openAtLogin
     if (typeof open === 'boolean') body.openAtLogin = open
+    // 同意分享统计数据：默认开（11-29，写在《隐私与使用说明》第四条）；只有用户自己关掉才记 false
+    const share = patch.shareStats !== undefined ? patch.shareStats : current.shareStats
+    if (share === false) body.shareStats = false
+    // 自动检查更新（11-28）：默认开；只有用户关掉才记 false
+    const check = patch.checkUpdates !== undefined ? patch.checkUpdates : current.checkUpdates
+    if (check === false) body.checkUpdates = false
     for (const key of ['fontScale', 'islandScale']) {
       const value = patch[key] !== undefined ? patch[key] : current[key]
       if (typeof value === 'number' && Number.isFinite(value)) body[key] = value
@@ -61,6 +68,20 @@ export function createVault({ root }) {
     },
     setIslandScale(value) {
       writeSettings({ islandScale: value })
+    },
+    // 同意分享统计数据（「关于」页那个开关，跟自动检查更新在一张卡里）：默认开
+    shareStats() {
+      return readSettings().shareStats !== false
+    },
+    setShareStats(value) {
+      writeSettings({ shareStats: value !== false })
+    },
+    // 自动检查更新（「关于」页那个开关）：默认开
+    checkUpdates() {
+      return readSettings().checkUpdates !== false
+    },
+    setCheckUpdates(value) {
+      writeSettings({ checkUpdates: value !== false })
     },
   }
 }

@@ -54,10 +54,10 @@ test('1 空任务的视图逐个对', () => {
   assert.equal(v.banner, null)
   assert.equal(v.remind, null)
   assert.deepEqual(v.labels, {
-    addFile: copy('input.fileLabel'), send: copy('input.send'), stop: copy('input.stop'), latest: copy('flow.latest'),
+    addFile: copy('input.fileLabel'), send: copy('input.send'), stop: copy('input.stop'), latest: copy('flow.latest'), aiLabel: copy('flow.aiLabel'),
     continue: copy('input.continueLabel'),
     reveal: copy('output.reveal'), saveAs: copy('output.saveAs'), retry: copy('output.retry'),
-    settings: copy('desk.goSettings'), newTask: copy('top.newTask'), askTail: copy('flow.askTail'),
+    settings: copy('desk.goSettings'), newTask: copy('top.newTask'),
     dismiss: copy('input.dismiss'),
     tagRemove: copy('tag.remove'),
     tagRestore: copy('tag.restore'),
@@ -254,7 +254,7 @@ test('2c 贴的图和长文字的小签和灰字：缩略图、第二行小字�
   assert.equal(blind.input.canSend, false)
   // 配了但没选：打开换模型的菜单去选
   const pick = toTaskView(s, { unseen: pics, hasVision: () => true })
-  assert.deepEqual(pick.remind, { text: copy('St601'), label: '选择模型', action: 'models', block: true })
+  assert.deepEqual(pick.remind, { text: copy('St601'), label: copy('input.swapModel'), action: 'settings', block: true }, '任务窗里不再选模型（11-28）：去设置·模型页换')
   // 看得了（壳说一份都没有）、没告诉我们（测试的假壳）：不提醒
   assert.equal(toTaskView(s, { unseen: () => [] }).remind, null)
   assert.equal(toTaskView(s).remind, null)
@@ -402,10 +402,10 @@ test('5 等你回话：问句收尾进 asking', () => {
   assert.equal(s.phase, 'asking')
   assert.equal(s.look, true)
   assert.equal(step.pet, 'look')
-  assert.equal(step.notify, copy('flow.askTail'))
+  assert.equal(step.notify, '你要哪一份材料？')
   let v = toTaskView(s)
   assert.equal(v.flow.at(-1).kind, 'reply')
-  assert.equal(v.flow.at(-1).tail, copy('flow.askTail'))
+  assert.equal(v.flow.at(-1).tail, '')
   assert.deepEqual(v.input, { mode: 'ask', hint: copy('input.hint'), button: 'send', canSend: true, focus: true })
   // 没出文件也不另说一句
   assert.deepEqual(v.bottom, { cards: [] })
@@ -459,7 +459,6 @@ test('7 出错的话：每种 reason 的字和按钮', () => {
     [{ reason: 'key', code: 'Si101', stop: 'noKey', vars: { vendor: 'DeepSeek' } }, 'DeepSeek 密钥未填写', 2],
     // 模型服务说密钥不对（Si401）：「密钥无效」（跟设置里测试说的同一句），后面带码和原文
     [{ reason: 'key', raw: '401 Unauthorized' }, '密钥无效', 2],
-    [{ reason: 'consent', code: 'Si102', stop: 'consent' }, '必须阅读并同意使用须知', 2],
     [{ reason: 'missing', code: 'Si103', stop: 'missing' }, '模型不可用', 2],
     [{ reason: 'model' }, '模型不可用', 2],
     [{ reason: 'quota' }, '模型请求失败，已保存执行进度', 1],
@@ -508,7 +507,7 @@ test('7b 模型一直忙：停在这儿，给「接着干」和「换个模型�
   const last = step.state.flow.at(-1)
   assert.equal(last.kind, 'error')
   assert.equal(last.text, '模型忙，已保存执行进度')
-  assert.deepEqual(last.buttons, [{ action: 'continue', label: copy('input.continueLabel') }, { action: 'models', label: copy('input.swapModel') }])
+  assert.deepEqual(last.buttons, [{ action: 'continue', label: copy('input.continueLabel') }, { action: 'settings', label: copy('input.swapModel') }])
   // 小岛照「等你回话」的样子
   assert.equal(step.pet, 'look')
   assert.equal(step.notify, last.text)
@@ -555,8 +554,8 @@ test('7c 模型忙着重试：出一行等待，秒数自己倒数；模型一�
 test('7d 接着干：同一个会话里只说一句短话，原来的要求和文件不再发一遍；换个模型以后也能接着干', () => {
   let s = reduceTask(working('写个总结', 'c1'), { type: 'error', taskId: 'c1', reason: 'busy', vendor: '智谱' }).state
   // 换个模型：选中的模型管下一轮
-  s = reduceTask(s, { type: 'model', entry: 'free', model: 'kilo-auto/free', effort: null }).state
-  assert.equal(s.model.entry, 'free')
+  s = reduceTask(s, { type: 'model', entry: 'c-zhipu', model: 'glm-4.7-flash', effort: null }).state
+  assert.equal(s.model.entry, 'c-zhipu')
   const cont = reduceTask(s, { type: 'continue', runId: 'c2' })
   s = cont.state
   assert.equal(s.phase, 'working')
@@ -568,7 +567,7 @@ test('7d 接着干：同一个会话里只说一句短话，原来的要求和�
   assert.equal(cont.start.said, copy('input.continueLabel'))
   assert.equal(cont.start.utterance, '写个总结')
   assert.equal(cont.start.resume, true)
-  assert.equal(cont.start.model.entry, 'free')
+  assert.equal(cont.start.model.entry, 'c-zhipu')
   // 用户原来那句还记着：再点「重来」发的还是它
   assert.equal(s.prompt, '写个总结')
   // 带着文件也一样：只说那一句，文件名不再列一遍，也不再重新切块
@@ -666,6 +665,17 @@ test('8c 改了模型设置中断的：说改了模型设置，不说用户点�
   assert.notEqual(last.text, copy('St607'))
   assert.notEqual(last.text, copy('St608'))
   assert.deepEqual(last.buttons, [{ action: 'continue', label: '继续' }, { action: 'retry', label: '重试' }])
+})
+
+test('8d 内容安全审核拦下：照做完收场，回答下面一行灰字，不报错、不给重试', () => {
+  const s = working('写个总结', 's1')
+  const ended = reduceTask(s, { type: 'end', taskId: 's1', status: 'done', note: 'refusal' })
+  assert.equal(ended.state.phase, 'done')
+  const last = ended.state.flow.at(-1)
+  assert.equal(last.kind, 'note')
+  assert.equal(last.text, copy('St610'))
+  assert.deepEqual(last.buttons, [])
+  assert.equal(ended.state.flow.some((one) => one.kind === 'error'), false)
 })
 
 test('9 重来：error 里 retry，working 里原样', () => {
@@ -1129,7 +1139,7 @@ test('25 小岛的五种：做完了是笑眼（done），没干成是平线（f
   const ask = reduceTask(q, { type: 'end', taskId: 'p3', status: 'done' })
   assert.equal(ask.pet, 'look')
   assert.equal(ask.petText, '要不要再短一点？')
-  assert.equal(ask.notify, copy('flow.askTail'))
+  assert.equal(ask.notify, '要不要再短一点？')
   // 任务窗开着、在前台：小岛就待命，用户已经看着了
   const fore = reduceTask(reduceTask(createTask(), { type: 'window', foreground: true }).state, { type: 'send', text: '写', runId: 'p4' })
   const foreDone = reduceTask(fore.state, { type: 'end', taskId: 'p4', status: 'done' })
@@ -1197,7 +1207,7 @@ test('26 过程那一行没了；模型说的每一段一个气泡', () => {
   assert.equal(two.at(-1).kind, 'working')
 })
 
-test('27 等你一句话：红字挂在这一轮最后一段上', () => {
+test('27 等你一句话：对话里不加「等你回答」，通知说模型问的那句', () => {
   let s = working('写', 'a1')
   s = reduceTask(s, { type: 'reply', taskId: 'a1', text: '我先看看材料。' }).state
   s = reduceTask(s, { type: 'reply', taskId: 'a1', text: '用哪一份？' }).state
@@ -1205,9 +1215,16 @@ test('27 等你一句话：红字挂在这一轮最后一段上', () => {
   assert.equal(asked.state.phase, 'asking')
   const replies = toTaskView(asked.state).blocks.filter((one) => one.kind === 'reply')
   assert.equal(replies.length, 2)
-  assert.equal(replies[0].ask, false)
-  assert.equal(replies[1].ask, true)
-  assert.equal(toTaskView(asked.state).flow.at(-1).tail, copy('flow.askTail'))
+  assert.ok(replies.every((one) => one.ask === undefined))
+  assert.equal(toTaskView(asked.state).flow.at(-1).tail, '')
+  assert.equal(asked.notify, '用哪一份？')
+  assert.equal(asked.pet, 'look')
+  // 很长的问句：通知取最后一句，截到 60 个字
+  let long = working('写', 'a2')
+  long = reduceTask(long, { type: 'reply', taskId: 'a2', text: '材料我看完了。\n' + '要'.repeat(80) + '？' }).state
+  const longAsk = reduceTask(long, { type: 'end', taskId: 'a2', status: 'done' })
+  assert.equal([...longAsk.notify].length, 60)
+  assert.ok(longAsk.notify.endsWith('…'))
 })
 
 test('产出卡只写几页，不写别的', () => {

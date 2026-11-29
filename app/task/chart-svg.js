@@ -2,7 +2,7 @@
 // 颜色、字号都在 task.css 里用 class 给；页面 CSP 不许内联样式。
 // 画法：柱状图（纵轴刻度、柱顶数字）、折线图（点、数字）、饼图（百分比），多组时有图例。
 
-import { niceScale, formatNumber, percent, yAt } from './chart-math.mjs'
+import { niceRange, formatNumber, percent, yIn } from './chart-math.mjs'
 import { t } from '../copy/copy.mjs'
 
 const NS = 'http://www.w3.org/2000/svg'
@@ -25,26 +25,31 @@ function textEl(x, y, content, cls, anchor) {
   return node
 }
 
-// 纵轴：网格线、每格的数、零线；单位写在轴的上头
+// 纵轴：网格线、每格的数、零线（有负数时零线在中间）；单位写在轴的上头
 function axis(svg, scale, unit) {
   const x0 = PAD.left
   const x1 = W - PAD.right
   const y1 = H - PAD.bottom
+  const at = (v) => yIn(v, scale.min, scale.max, y1, y1 - PAD.top)
   for (const tick of scale.ticks) {
-    const y = yAt(tick, scale.max, y1, y1 - PAD.top)
+    const y = at(tick)
     svg.append(svgEl('line', { x1: x0, x2: x1, y1: y, y2: y }, 'ch-grid'))
     svg.append(textEl(x0 - 6, y + 4, formatNumber(tick), 'ch-tick', 'end'))
   }
-  svg.append(svgEl('line', { x1: x0, x2: x1, y1: y1, y2: y1 }, 'ch-axis'))
+  svg.append(svgEl('line', { x1: x0, x2: x1, y1: at(0), y2: at(0) }, 'ch-axis'))
   if (unit) svg.append(textEl(x0 - 6, PAD.top - 8, unit, 'ch-unit', 'end'))
 }
 
-function maxOf(spec) {
-  let max = 0
+function scaleOf(spec) {
+  let low = 0
+  let high = 0
   for (const one of spec.series) {
-    for (const value of one.data) if (value > max) max = value
+    for (const value of one.data) {
+      if (value > high) high = value
+      if (value < low) low = value
+    }
   }
-  return max
+  return niceRange(low, high)
 }
 
 function barChart(spec) {
@@ -53,8 +58,10 @@ function barChart(spec) {
   const x1 = W - PAD.right
   const y0 = PAD.top
   const y1 = H - PAD.bottom
-  const scale = niceScale(maxOf(spec))
+  const scale = scaleOf(spec)
   axis(svg, scale, spec.unit)
+  const at = (v) => yIn(v, scale.min, scale.max, y1, y1 - y0)
+  const zero = at(0)
   const count = spec.categories.length
   const slot = (x1 - x0) / count
   const area = slot * 0.68
@@ -64,11 +71,11 @@ function barChart(spec) {
     const left = group + (slot - area) / 2
     spec.series.forEach((one, j) => {
       const value = one.data[i]
-      const height = (value / scale.max) * (y1 - y0)
+      const y = at(value)
       const x = left + j * width
-      const y = y1 - height
-      svg.append(svgEl('rect', { x: x + 1, y, width: Math.max(1, width - 2), height, rx: 2 }, `ch-bar c${j % PALETTE}`))
-      svg.append(textEl(x + width / 2, y - 5, formatNumber(value), 'ch-val'))
+      // 柱子从零线长出去：正数往上，负数往下；数字写在柱子外头那一端
+      svg.append(svgEl('rect', { x: x + 1, y: Math.min(y, zero), width: Math.max(1, width - 2), height: Math.abs(zero - y), rx: 2 }, `ch-bar c${j % PALETTE}`))
+      svg.append(textEl(x + width / 2, value < 0 ? y + 13 : y - 5, formatNumber(value), 'ch-val'))
     })
     svg.append(textEl(group + slot / 2, y1 + 16, name, 'ch-cat'))
   })
@@ -81,16 +88,17 @@ function lineChart(spec) {
   const x1 = W - PAD.right
   const y0 = PAD.top
   const y1 = H - PAD.bottom
-  const scale = niceScale(maxOf(spec))
+  const scale = scaleOf(spec)
   axis(svg, scale, spec.unit)
   const count = spec.categories.length
   const slot = (x1 - x0) / count
   const at = (i) => x0 + (i + 0.5) * slot
+  const yOf = (value) => yIn(value, scale.min, scale.max, y1, y1 - y0)
   spec.series.forEach((one, j) => {
-    const points = one.data.map((value, i) => `${at(i)},${yAt(value, scale.max, y1, y1 - y0)}`)
+    const points = one.data.map((value, i) => `${at(i)},${yOf(value)}`)
     svg.append(svgEl('polyline', { points: points.join(' ') }, `ch-line s${j % PALETTE}`))
     one.data.forEach((value, i) => {
-      const cy = yAt(value, scale.max, y1, y1 - y0)
+      const cy = yOf(value)
       svg.append(svgEl('circle', { cx: at(i), cy, r: 3 }, `ch-dot s${j % PALETTE}`))
       svg.append(textEl(at(i), cy - 8, formatNumber(value), 'ch-val'))
     })

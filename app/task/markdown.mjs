@@ -152,8 +152,9 @@ function chartSpec(text) {
     if (!one || typeof one !== 'object' || Array.isArray(one)) return null
     const data = one.data
     if (!Array.isArray(data) || data.length !== categories.length) return null
-    // 只要非负的数：纵轴从 0 起，负数画不了
-    if (!data.every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0)) return null
+    if (!data.every((value) => typeof value === 'number' && Number.isFinite(value))) return null
+    // 负数：柱状图、折线图能画（气温、涨跌），饼图不行
+    if (obj.type === 'pie' && data.some((value) => value < 0)) return null
     out.push({ name: typeof one.name === 'string' ? one.name : '', data: data.slice() })
   }
   const spec = { type: obj.type, categories: categories.slice(), series: out }

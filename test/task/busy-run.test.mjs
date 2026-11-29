@@ -112,7 +112,7 @@ test('试够了停在这儿：点「接着干」在同一个会话里只说一�
   await until(h.runner, 'paused')
   const paused = h.runner.view()
   const buttons = paused.banner.buttons
-  assert.deepEqual(buttons.map((one) => one.action), ['continue', 'models'])
+  assert.deepEqual(buttons.map((one) => one.action), ['continue', 'settings'])
   // 停在这儿以后点「接着干」：同一个会话，只发那一句短话（原话 dsh 那边记着）
   h.runner.act({ type: 'continue' })
   for (let i = 0; i < 400 && h.seen.run.length < 2; i += 1) await delay(5)
@@ -152,9 +152,9 @@ test('按要求停下以后也给「接着干」：同一个会话，接着原�
 
 test('换个模型：选中的模型管下一轮，接着干的时候用新模型', async () => {
   const h = harness()
-  h.runner.act({ type: 'model', entry: 'free', model: 'kilo-auto/free', effort: null })
-  assert.equal(h.runner.model().entry, 'free')
-  assert.equal(h.runner.model().model, 'kilo-auto/free')
+  h.runner.act({ type: 'model', entry: 'c-zhipu', model: 'glm-4.7-flash', effort: null })
+  assert.equal(h.runner.model().entry, 'c-zhipu')
+  assert.equal(h.runner.model().model, 'glm-4.7-flash')
 })
 
 test('接着干：材料不再喂一遍——同一个会话里模型已经拿到过', async () => {

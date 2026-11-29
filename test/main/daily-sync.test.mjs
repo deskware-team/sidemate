@@ -1,0 +1,152 @@
+// node --test test/main/daily-sync.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { cmpVersion, createDailySync, SYNC_GAP_MS } from '../../app/main/daily-sync.mjs'
+
+function stage({ auto = true, share = false, latest = { version: '0.4.2', notes: '修了几个问题', minVersion: '', publishedAt: 1, url: 'https://deskware.cn/sidemate/' }, version = '0.4.1', fail = false, abilities = () => ({ skills: 2, skillsOn: 9, mcps: 1, mcpsOn: 1 }) } = {}) {
+  const sent = []
+  let t = Date.UTC(2026, 10, 28, 6)
+  const flags = { auto, share }
+  const records = [{ name: '帮我写周报', at: t - 3600_000, inputTokens: 100, cacheReadTokens: 900, outputTokens: 40, route: 'sidepass', model: 'deepseek-flash' }]
+  const sync = createDailySync({
+    file: join(mkdtempSync(join(tmpdir(), 'sync-')), 'sync.json'), version,
+    checkUpdates: () => flags.auto, shareStats: () => flags.share, records: () => records, device: () => ({ id: 'dev-aaaa-0001' }), abilities,
+    base: 'https://api.example', now: () => t,
+    fetchImpl: async (url, init) => { sent.push({ url, body: JSON.parse(init.body) }); if (fail) throw new Error('offline'); return { ok: true, json: async () => ({ latest }) } },
+  })
+  return { sync, sent, flags, tick: (ms) => { t += ms } }
+}
+
+test('两个开关都关着：完全不连服务器（手动点「检查更新」除外）', async () => {
+  const s = stage({ auto: false, share: false })
+  await s.sync.run()
+  assert.equal(s.sent.length, 0)
+  const v = await s.sync.run({ force: true })
+  assert.equal(s.sent.length, 1)
+  assert.equal(v.newer, true, '手动点的照样告诉有新版本')
+})
+
+test('只开自动检查：只带版本号；有新版本；一天最多一次', async () => {
+  const s = stage()
+  const v = await s.sync.run()
+  assert.deepEqual(s.sent[0], { url: 'https://api.example/account/hello', body: { version: '0.4.1' } })
+  assert.deepEqual([v.newer, v.must, v.latest.version], [true, false, '0.4.2'])
+  s.tick(SYNC_GAP_MS - 60_000)
+  await s.sync.run()
+  assert.equal(s.sent.length, 1, '不到 20 小时不再发')
+  s.tick(120_000)
+  await s.sync.run()
+  assert.equal(s.sent.length, 2)
+})
+
+test('开了分享统计：同一个请求里带上本机编号和统计（不带任务名）；自动检查关着时不记新版本', async () => {
+  const s = stage({ auto: false, share: true })
+  const v = await s.sync.run()
+  assert.equal(s.sent[0].body.deviceId, 'dev-aaaa-0001')
+  assert.equal(s.sent[0].body.days.length, 1)
+  assert.doesNotMatch(JSON.stringify(s.sent[0].body), /周报/)
+  assert.equal(v.latest, null, '只是发统计，不打扰')
+})
+
+test('连不上：一小时以后再试；手动点的说一声没连上', async () => {
+  const s = stage({ fail: true })
+  await s.sync.run()
+  await s.sync.run()
+  assert.equal(s.sent.length, 1)
+  s.tick(3600_000)
+  await s.sync.run()
+  assert.equal(s.sent.length, 2)
+  assert.equal((await s.sync.run({ force: true })).failed, true)
+})
+
+test('系统通知：同一个新版本只弹一次；低于最低版本的每次启动都弹；已是最新不弹', async () => {
+  const s = stage()
+  let v = await s.sync.run()
+  assert.equal(s.sync.shouldNotify(v), true)
+  assert.equal(s.sync.shouldNotify(v), false)
+  const old = stage({ latest: { version: '0.4.2', minVersion: '0.4.1', url: '' }, version: '0.4.0' })
+  v = await old.sync.run()
+  assert.equal(v.must, true)
+  assert.equal(old.sync.shouldNotify(v, { startup: true }), true)
+  assert.equal(old.sync.shouldNotify(v, { startup: true }), true)
+  assert.equal(old.sync.shouldNotify(v, { startup: false }), false, '每小时那次不弹')
+  const same = stage({ latest: { version: '0.4.1', url: '' } })
+  v = await same.sync.run()
+  assert.equal(v.newer, false)
+  assert.equal(same.sync.shouldNotify(v), false)
+})
+
+test('版本号比大小：beta 比正式版小，beta.10 比 beta.9 大', () => {
+  assert.equal(cmpVersion('0.4.1-beta.10', '0.4.1-beta.9'), 1)
+  assert.equal(cmpVersion('0.4.1-beta.10', '0.4.1'), -1)
+  assert.equal(cmpVersion('0.4.2', '0.4.1-beta.10'), 1)
+  assert.equal(cmpVersion('0.4.10', '0.4.9'), 1)
+})
+
+test('分享统计时带上装了几个技能、配了几个外部工具服务（只有个数）；没开分享就不带', async () => {
+  const on = stage({ auto: false, share: true })
+  await on.sync.run()
+  assert.deepEqual(on.sent[0].body.env, { skills: 2, skillsOn: 9, mcps: 1, mcpsOn: 1 })
+  const off = stage({ auto: true, share: false })
+  await off.sync.run()
+  assert.equal(off.sent[0].body.env, undefined)
+  const broken = stage({ auto: false, share: true, abilities: () => { throw new Error('读不出来') } })
+  await broken.sync.run()
+  assert.equal(broken.sent[0].body.env, undefined, '读不出来就不带，统计照发')
+  assert.equal(broken.sent[0].body.days.length, 1)
+})
+
+test('传输策略（11-28）：服务器跟着回包带回来，下次照着发；只认少发、慢发的，用户关掉的照样不发', async () => {
+  const { effectivePolicy } = await import('../../app/main/daily-sync.mjs')
+  assert.deepEqual(effectivePolicy(null), { syncHours: 20, quotaMinutes: 1, shareDays: true, shareRoutes: true, shareEnv: true }, '没收到过：默认全开')
+  assert.equal(effectivePolicy({ syncHours: 2 }).syncHours, 20, '比默认更勤的不认')
+  assert.equal(effectivePolicy({ syncHours: 500 }).syncHours, 72)
+  const sent = []
+  let t = Date.UTC(2026, 10, 28, 6)
+  let policy = { syncHours: 48, shareDays: true, shareRoutes: false, shareEnv: false, quotaMinutes: 10 }
+  const flags = { share: true }
+  const sync = createDailySync({
+    file: join(mkdtempSync(join(tmpdir(), 'sync-')), 'sync.json'), version: '0.4.1',
+    checkUpdates: () => true, shareStats: () => flags.share, device: () => ({ id: 'dev-aaaa-0001' }), abilities: () => ({ skills: 1, skillsOn: 1, mcps: 0, mcpsOn: 0 }),
+    records: () => [{ at: t - 3600_000, inputTokens: 1, outputTokens: 1, route: 'deepseek', model: 'deepseek-v4' }],
+    base: 'https://api.example', now: () => t,
+    fetchImpl: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ latest: null, policy }) } },
+  })
+  await sync.run()
+  assert.ok(sent[0].days[0].routes, '第一次还没收到策略：照默认全发')
+  assert.equal(sync.policy().quotaMinutes, 10, '记下了，设置窗问额度照它')
+  t += 21 * 3600_000
+  await sync.run()
+  assert.equal(sent.length, 1, '策略说 48 小时一次：21 小时后不发')
+  t += 28 * 3600_000
+  await sync.run()
+  assert.equal(sent[1].days[0].routes, undefined, '不分享线路和模型')
+  assert.equal(sent[1].env, undefined, '不分享技能个数')
+  policy = { ...policy, shareDays: false }
+  t += 49 * 3600_000
+  await sync.run()
+  t += 49 * 3600_000
+  await sync.run()
+  assert.deepEqual(sent[3], { version: '0.4.1' }, '不分享每天用量：只带版本号')
+  flags.share = false
+  policy = { syncHours: 20 }
+  t += 49 * 3600_000
+  await sync.run()
+  t += 21 * 3600_000
+  await sync.run()
+  assert.deepEqual(sent[5], { version: '0.4.1' }, '用户关了分享统计：策略全开也不发')
+})
+
+test('手动点「检查更新」（11-29）：开着分享统计数据的，统计数据跟着这一次一起报', async () => {
+  const s = stage({ auto: true, share: true })
+  await s.sync.run({ force: true })
+  assert.equal(s.sent.length, 1)
+  assert.equal(s.sent[0].body.deviceId, 'dev-aaaa-0001')
+  assert.ok(Array.isArray(s.sent[0].body.days) && s.sent[0].body.days.length >= 1, '带着每天的用量')
+  const off = stage({ auto: true, share: false })
+  await off.sync.run({ force: true })
+  assert.deepEqual(off.sent[0].body, { version: '0.4.1' }, '关了分享：只带版本号')
+})

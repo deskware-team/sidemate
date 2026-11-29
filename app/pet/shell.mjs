@@ -3,6 +3,9 @@
 // 完整路径在 preload 里用 webUtils.getPathForFile 拿。
 
 import { app, BrowserWindow, Menu, Notification, Tray, ipcMain, screen, shell, systemPreferences } from 'electron'
+import { dotIcon, withDots } from './menu-dot.mjs'
+import { setAppId } from '../main/app-id.mjs'
+import { mix } from './tween.mjs'
 import { appendFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -10,7 +13,6 @@ import { fileURLToPath } from 'node:url'
 import { bubbleOf, elapsedText } from './bubble.mjs'
 import { cubicBezier } from './ease.mjs'
 import { petMenuTemplate, trayMenuTemplate } from './menu.mjs'
-import { recentMenu } from './recent-menu.mjs'
 import { applyOnTop, createOnTop, onTopFromPlace } from './on-top.mjs'
 import { createRecaller } from './recall.mjs'
 import { readPlace, writePlace } from './place-store.mjs'
@@ -30,6 +32,7 @@ import { theme, applyFont, bubbleBoxWidth } from './theme.mjs'
 import { BASE, visibleStripHeight } from './layout.mjs'
 import { currentDisplay, onDisplay } from '../main/display.mjs'
 import { menuOpen, trackMenu } from '../main/menu-state.mjs'
+import { stack } from '../main/stack.mjs'
 import { dataPaths, ensureDataDir } from '../paths.mjs'
 import { t } from '../copy/copy.mjs'
 import { todayString } from '../news/topics.mjs'
@@ -43,7 +46,7 @@ const easeIn = cubicBezier(...theme.curveIn)
 let pet, tray, logFile, rest = null, dragTimer = null, dragging = false, grab = null
 let leaveTimer = null, hoverTimer = null
 let introBusy = null, introGen = 0, introPhase = 'idle', introTimers = [], state = createState()
-let openTask = () => {}, toggleTask = () => 'opened', openSettings = () => {}, recentList = () => []
+let openTask = () => {}, toggleTask = () => 'opened', openSettings = () => {}
 let scene = 'strip', bubbleWidth = 0, animTimer = null, stopWatch = null, lineHoldUntil = 0
 let rendererReady = false
 let workSince = 0, workTimer = null
@@ -62,6 +65,8 @@ let expectTray = { enter: () => {}, leave: () => {}, drop: () => {}, stop: () =>
 // 早报入口：菜单数据和未读在 newsEntry（壳传进来），红点亮不亮这边记
 let newsEntry = null, newsPending = false, newsDot = false
 let newsOpen = () => {}
+// 右键新闻订阅里「更多…」：开任务窗「全部对话」、筛到新闻、只看那个主题（main.mjs 接上）
+let newsMore = () => {}
 let busyOf = () => false
 // 叫回小岛时临时置顶着：别让别的置顶窗一激活就把它压回去
 let tempTop = false
@@ -70,7 +75,8 @@ let stopScaleWatch = () => {}
 // 测试钩子钉住的指针位置：拖动靠真鼠标动，自动化测试不动真鼠标
 let fakeCursor = null
 
-try { app.setAppUserModelId('cn.deskware.sidemate') } catch { /* Windows 通知才用得到 */ }
+// 程序编号：开发版另用一个，免得开发时的 Electron 图标记到正式版头上（app/main/app-id.mjs）
+setAppId()
 
 function log(event, data = {}) {
   if (!logFile) return
@@ -142,18 +148,21 @@ function syncNewsDot() {
   push() // 停上来冒的那行要跟着换
 }
 
-// 「新闻订阅」子菜单：右键菜单弹出来那一刻现算。整个是一项，子菜单里才是主题
+// 「新闻订阅」子菜单：右键菜单弹出来那一刻现算。整个是一项，子菜单里才是主题。
+// 有没看的主题前面一个红点（11-28：不要「● 新」那几个字）：模板里标 dot，这里换成图标；
+// 哪个主题有新的，「新闻订阅」这一项前面也亮一个，一眼看得到
 function newsMenu() {
   if (!newsEntry) return null
-  return {
-    label: t('menu.news'),
-    submenu: newsEntry.menu({
-      today: todayString(new Date()),
-      onOpenIssue: (topicId, date) => { log('menu', { item: 'news-issue', topicId, date }); newsOpen({ topicId, date }) },
-      onManage: () => { log('menu', { item: 'news-manage' }); openSettings('news') },
-    }),
-  }
+  const submenu = withDots(newsEntry.menu({
+    today: todayString(new Date()),
+    onOpenIssue: (topicId, date) => { log('menu', { item: 'news-issue', topicId, date }); newsOpen({ topicId, date }) },
+    onMore: (topicId) => { log('menu', { item: 'news-more', topicId }); newsMore(topicId) },
+    onManage: () => { log('menu', { item: 'news-manage' }); openSettings('news') },
+  }))
+  return { label: t('menu.news'), submenu, ...(submenu.some((one) => one.icon) ? { icon: dotIcon() } : {}) }
 }
+
+
 
 // 干活中那行后面的秒数自己走
 function syncClock() {
@@ -235,12 +244,6 @@ function dropWidth() {
   return bubbleBoxWidth(Math.ceil(t('desk.dropHere').length * theme.font * 1.08))
 }
 
-function mix(from, to, amount) {
-  const box = {}
-  for (const key of ['x', 'y', 'width', 'height']) box[key] = Math.round(from[key] + (to[key] - from[key]) * amount)
-  return box
-}
-
 function animateTo(to, duration, easing, done) {
   clearInterval(animTimer)
   animTimer = null
@@ -303,10 +306,8 @@ function collapse() {
 
 function showMenu() {
   log('menu-open')
-  const recent = recentMenu({ recentList, log, taskOpened })
   // 菜单开着的时候任务窗别往最前面提（见 app/main/menu-state.mjs）
   trackMenu(Menu.buildFromTemplate(petMenuTemplate({
-    recent,
     news: newsMenu(),
     onTop: topper ? topper.onTop : true,
     onToggleOnTop: (value) => {
@@ -414,6 +415,7 @@ function createWindow() {
     webPreferences: { preload: join(dir, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   })
   pet.loadFile(join(dir, 'pet.html'))
+  stack.setIsland(() => pet)
   // 建窗时只说了要不要置顶，层级在这儿补上
   refreshTop()
   pet.once('ready-to-show', () => { pet.showInactive(); refreshTop() })
@@ -652,12 +654,13 @@ function bind() {
     clearTimeout(leaveTimer)
     // 期待的 250ms 里松手了：托不等了，文件直接照松手处理，不能丢
     expectTray.drop()
-    const paths = Array.isArray(payload?.paths) ? payload.paths : []
+    const paths = Array.isArray(payload?.paths) ? payload.paths.filter((one) => typeof one === 'string' && one) : []
+    const images = Array.isArray(payload?.images) ? payload.images : []
     const bounds = pet.getBounds()
     const at = payload?.at || { x: 0, y: 0 }
-    log('drop', { paths, at, bounds })
+    log('drop', { paths, images: images.length, at, bounds })
     applyScene('strip')
-    petDrop({ openTask, clearAsk: resetHeld, paths })
+    petDrop({ openTask, clearAsk: resetHeld, paths, images })
   })
   // 点小岛：任务窗开着就收起来，收起不到半秒的别再弹出来
   ipcMain.on('pet:click', () => {
@@ -722,10 +725,10 @@ export function startPet(options) {
   openTask = options.openTask
   if (typeof options.toggleTask === 'function') toggleTask = options.toggleTask
   openSettings = options.openSettings ?? (() => {})
-  if (typeof options.recent === 'function') recentList = options.recent
   newsEntry = options.news ?? null
   if (typeof options.isBusy === 'function') busyOf = options.isBusy
   if (typeof options.openNews === 'function') newsOpen = options.openNews
+  if (typeof options.openNewsHistory === 'function') newsMore = options.openNewsHistory
   if (typeof options.setTaskTop === 'function') setTaskTop = options.setTaskTop
   if (typeof options.raiseTask === 'function') raiseTask = options.raiseTask
   if (typeof options.relayoutTask === 'function') relayoutTask = options.relayoutTask

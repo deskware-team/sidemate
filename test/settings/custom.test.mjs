@@ -19,6 +19,7 @@ import {
   formToEntry,
   missingFields,
   missingText,
+  saveForm,
   testAndSave,
 } from '../../app/settings/custom.mjs'
 
@@ -234,8 +235,38 @@ test('测试失败不存：清单和钥匙都不动', async () => {
     assert.equal(back.message, '密钥无效')
     assert.equal(seen.length, 1)
     assert.equal(seen[0].model, 'glm-4.7-flash')
-    assert.equal(loadCatalog(s.files.catalog).entries.length, 2)
+    assert.equal(loadCatalog(s.files.catalog).entries.length, 1)
     assert.deepEqual(s.keyring.list(), [])
+  } finally {
+    s.done()
+  }
+})
+
+test('「保存」不测：没测过、测没通都照存（11-29）；没通回一句「没测通，先存下了」；标准三项和密钥没填还是拦', async () => {
+  const s = stage()
+  try {
+    // 没测过：照存，不多说话
+    const back = await saveForm(s.files, s.keyring, zhipuForm())
+    assert.equal(back.ok, true)
+    assert.equal(back.message, '')
+    assert.equal(s.keyring.read('c-zhipu'), KEY_A)
+    assert.equal(loadCatalog(s.files.catalog).entries.find((item) => item.id === 'c-zhipu').models[0].id, 'glm-4.7-flash')
+    // 最后一次测试没通：照存，回一句灰字
+    const failed = await saveForm(s.files, s.keyring, zhipuForm({ name: '再来一家' }), { tested: 'failed' })
+    assert.equal(failed.ok, true)
+    assert.equal(failed.message, '没测通，先存下了')
+    assert.equal(loadCatalog(s.files.catalog).entries.filter((item) => item.kind === 'custom').length, 2)
+    // 必填的没填：还是拦
+    const noId = await saveForm(s.files, s.keyring, { ...zhipuForm(), preset: null, model: { ...zhipuForm().model, id: '' } })
+    assert.equal(noId.ok, false)
+    assert.equal(noId.message, NO_MODEL_TEXT)
+    const noKey = await saveForm(s.files, s.keyring, { ...zhipuForm({ name: '没钥匙' }), key: '' })
+    assert.equal(noKey.ok, false)
+    // guard 说先问一句：不存
+    const asked = await saveForm(s.files, s.keyring, zhipuForm({ name: '要问的' }), { guard: async () => ({ ask: { kind: 'restart', text: '先问' } }) })
+    assert.equal(asked.ok, false)
+    assert.equal(asked.ask.kind, 'restart')
+    assert.equal(loadCatalog(s.files.catalog).entries.some((item) => item.name === '要问的'), false)
   } finally {
     s.done()
   }
@@ -283,7 +314,7 @@ test('标准三项没填齐时不能存，也不去测', async () => {
     assert.equal(back.ok, false)
     assert.equal(back.message, NO_MODEL_TEXT)
     assert.equal(seen.length, 0)
-    assert.equal(loadCatalog(s.files.catalog).entries.length, 2)
+    assert.equal(loadCatalog(s.files.catalog).entries.length, 1)
     assert.deepEqual(s.keyring.list(), [])
   } finally {
     s.done()
@@ -352,7 +383,7 @@ test('addCustom 的校验错误回给「测一下」旁边，不写盘', async (
       { ...ownForm(), name: '' }, { probe })
     assert.equal(back.ok, false)
     assert.equal(back.message, '名称不合规')
-    assert.equal(loadCatalog(s.files.catalog).entries.length, 2)
+    assert.equal(loadCatalog(s.files.catalog).entries.length, 1)
   } finally {
     s.done()
   }
@@ -409,7 +440,7 @@ test('余额不够也存（那边 402 算 other），地址不对、钥匙不对
       const { probe } = fakeProbe({ ok: false, kind, message: '没测成' })
       const back = await testAndSave(one.files, one.keyring, zhipuForm(), { probe })
       assert.equal(back.ok, false, `${kind} 不该存`)
-      assert.equal(loadCatalog(one.files.catalog).entries.length, 2)
+      assert.equal(loadCatalog(one.files.catalog).entries.length, 1)
       assert.deepEqual(one.keyring.list(), [])
     } finally {
       one.done()

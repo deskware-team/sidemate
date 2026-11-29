@@ -1,6 +1,6 @@
 # Sidemate 0.3.0
 
-This project is developed on DeepSeek Harness. Sidemate is your companion: it sits at the top of your screen and shows nothing but a pair of eyes. Version 0.3 supports DeepSeek, Kilo or BYOK (bring your own key), supports Skills and MCP, and adds a news feature that brings you the content you care about at the time you choose.
+This project is developed on DeepSeek Harness. Sidemate is your companion: it sits at the top of your screen and shows nothing but a pair of eyes. Version 0.3 supports DeepSeek, a third-party model route or BYOK (bring your own key), supports Skills and MCP, and adds a news feature that brings you the content you care about at the time you choose.
 
 This version still supports Windows only.
 
@@ -19,7 +19,7 @@ This version still supports Windows only.
 
 - **Multiple model providers**:
   - **DeepSeek**: paste your own API key and pay for what you use; DeepSeek's native tools are supported.
-  - **Kilo**: uses Kilo's gateway, with usage limits; see the Kilo notice in the app and Kilo's official terms.
+  - **Third-party model route**: uses a third-party model gateway, with usage limits; see the notice in the app and that provider's terms.
   - **Custom**: enter an address, a model name and an API key; OpenAI-style and Anthropic-style APIs both work.
 - **Install Skills, connect MCP** (Settings · Capabilities):
   - **Skills**: import a folder or a .zip. You can also say "install the xxx skill" in a conversation: it first shows a confirmation card with what it will install and where from, and downloads only after you click "Install". Skills installed this way show their source repository, commit and license in Settings.
@@ -61,7 +61,7 @@ This version still supports Windows only.
 ## Install
 
 1. Download `sidemate-setup-0.3.0.exe` below and double-click it. The installer is not signed; when Windows warns you, click "More info", then "Run anyway".
-2. On first launch, read the short introduction and click "Start". Then pick a model: paste a DeepSeek key and click "Test", choose GLM or Kilo, or set up your own. Once the test passes you are ready.
+2. On first launch, read the short introduction and click "Start". Then pick a model: paste a DeepSeek key and click "Test", choose GLM or the third-party model route, or set up your own. Once the test passes you are ready.
 3. Upgrading from 0.2? Read the first section: you need to paste your key again.
 
 ## Uninstall
@@ -70,12 +70,12 @@ Uninstalling asks once, "Uninstall Sidemate?", with one option that is unticked 
 
 ## Known issues
 
-- Kilo has usage limits, and Kilo AI decides the quota and availability. When you run out, wait a while or switch to another model.
-- If you only use Kilo you cannot subscribe to news yet: news needs web search, so add a DeepSeek API key or a search tool under Capabilities.
+- The third-party model route has usage limits, and its provider decides the quota and availability. When you run out, wait a while or switch to another model.
+- If you only use the third-party model route you cannot subscribe to news yet: news needs web search, so add a DeepSeek API key or a search tool under Capabilities.
 - If the current model does not support image input, a message with an image cannot be sent; it reminds you to switch to a model that can read images.
 - The installer is not signed, so Windows stops it the first time.
 - Tested only on Windows 10 and 11.
 
 ## Privacy
 
-Sidemate has no accounts and no servers of its own, and collects no usage data. With the Kilo model, content is sent to Kilo AI for processing. See [PRIVACY.md](../PRIVACY.md).
+Sidemate has no accounts and no servers of its own, and collects no usage data. With the third-party model route, content is sent to that provider for processing. See [PRIVACY.md](../PRIVACY.md).

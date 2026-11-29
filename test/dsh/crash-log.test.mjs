@@ -165,3 +165,8 @@ test('连崩判定：最近 5 分钟里崩 3 次算连崩', () => {
 test.after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true })
 })
+
+test('桌伴通行证的新体验码（16 位，四个一组）也打码；普通的大写字样不误伤', () => {
+  assert.equal(maskSecrets('码是 ABCD-2345-EFGH-6789 和 ABCD2345EFGH6789'), '码是 *** 和 ***')
+  assert.equal(maskSecrets('HTTP ERROR 503 SERVICE'), 'HTTP ERROR 503 SERVICE')
+})

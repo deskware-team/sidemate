@@ -2,7 +2,7 @@
 // 换出来的「全部对话」整页。只建节点、管显隐、拿列表；列哪几条、怎么分组都在
 // ./history-view.mjs，打开一条走外面给的 open，列表走外面给的 list。
 
-import { dropdownGroups, emptyText, listParams, markerOf, openFailedText, pageGroups, statusChanged } from './history-view.mjs'
+import { dropdownGroups, emptyText, listParams, markerOf, newsGroups, openFailedText, pageGroups, statusChanged } from './history-view.mjs'
 import { t } from '../copy/copy.mjs'
 
 // 输入即搜：停这么一下再拿列表，别按一个键拿一次
@@ -61,10 +61,14 @@ export function createHistoryView({ where, panel, list, open }) {
     seg.append(btn)
     return btn
   })
+  // 只看一个新闻主题时（右键「更多」带过来的）：一个小签「只看 某某 ×」，点 × 回到全部新闻
+  const topicChip = el('button', 'aptopic')
+  topicChip.type = 'button'
+  topicChip.hidden = true
   const hint = el('div', 'aphint')
   hint.hidden = true
   const listEl = el('div', 'aplist')
-  top.append(pageSearchWrap, seg, hint)
+  top.append(pageSearchWrap, seg, topicChip, hint)
   page.append(head, top, listEl)
   panel.append(page)
 
@@ -78,6 +82,7 @@ export function createHistoryView({ where, panel, list, open }) {
   let pageOn = false
   let pageQuery = ''
   let pageKind = ''
+  let pageTopic = ''
   let pageItems = []
   let pageSeq = 0
   let pageTimer = 0
@@ -173,7 +178,8 @@ export function createHistoryView({ where, panel, list, open }) {
 
   function renderPage() {
     listEl.textContent = ''
-    const groups = pageGroups(pageItems)
+    // 筛新闻订阅时按主题分组（组里按日子），别的按天分组
+    const groups = pageKind === 'news' ? newsGroups(pageItems) : pageGroups(pageItems)
     groups.forEach((group, at) => {
       const bar = el('div', at === 0 ? 'hgroup first' : 'hgroup')
       bar.append(el('span', 'hglabel', group.label), el('span', 'hgline'))
@@ -186,9 +192,10 @@ export function createHistoryView({ where, panel, list, open }) {
   async function fetchPage() {
     const mine = ++pageSeq
     let data = null
-    try { data = await list(listParams({ query: pageQuery, kind: pageKind })) } catch { data = null }
+    try { data = await list(listParams({ query: pageQuery, kind: pageKind, topic: pageTopic })) } catch { data = null }
     if (mine !== pageSeq || !pageOn) return
     pageItems = Array.isArray(data?.items) ? data.items : []
+    setTopicChip()
     renderPage()
   }
 
@@ -196,11 +203,22 @@ export function createHistoryView({ where, panel, list, open }) {
     for (const btn of segButtons) btn.classList.toggle('on', btn.dataset.kind === pageKind)
   }
 
-  function openPage() {
+  // 「只看 某某 ×」那个小签：名字取这个主题最新那一期的名字
+  function setTopicChip() {
+    const name = pageItems.find((one) => one && one.topicId === pageTopic)?.topicName || ''
+    topicChip.hidden = !pageTopic
+    topicChip.textContent = pageTopic ? t('history.onlyTopic', { name: name || pageTopic }) : ''
+    topicChip.title = t('history.allTopics')
+  }
+
+  // page：{ kind, topic }，右键「更多」带着筛新闻、只看那个主题；不带就是全部
+  function openPage(opts = {}) {
     pageOn = true
     page.hidden = false
     pageQuery = ''
-    pageKind = ''
+    pageKind = opts.kind === 'news' || opts.kind === 'task' ? opts.kind : ''
+    pageTopic = pageKind === 'news' && opts.topic ? String(opts.topic) : ''
+    topicChip.hidden = true
     pageSearch.value = ''
     pageItems = []
     hint.hidden = true
@@ -252,6 +270,11 @@ export function createHistoryView({ where, panel, list, open }) {
     closeMenu()
     openPage()
   })
+  topicChip.addEventListener('click', () => {
+    pageTopic = ''
+    topicChip.hidden = true
+    void fetchPage()
+  })
   back.addEventListener('click', closePage)
   pageSearch.addEventListener('input', () => {
     pageQuery = pageSearch.value
@@ -267,6 +290,8 @@ export function createHistoryView({ where, panel, list, open }) {
     btn.addEventListener('click', () => {
       if (pageKind === btn.dataset.kind) return
       pageKind = btn.dataset.kind
+      pageTopic = ''
+      topicChip.hidden = true
       hint.hidden = true
       setSeg()
       void fetchPage()

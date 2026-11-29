@@ -100,8 +100,6 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 #histmenu .hsearch input { display: block; width: 100%; height: 100%; border: 0; background: transparent; outline: none; font: 12px/14px var(--font); color: var(--ink); }
 #histmenu .hsearch input::placeholder { color: var(--ink-soft); }
 #histmenu .hbody { max-height: 264px; overflow-y: auto; }
-#histmenu .hbody::-webkit-scrollbar { width: 4px; }
-#histmenu .hbody::-webkit-scrollbar-thumb { background: var(--line); border-radius: 2px; }
 #histmenu .hhint { padding: 6px 10px 2px; font-size: 11px; line-height: 16px; color: var(--ink-soft); }
 #histmenu .hsep { height: 1px; margin-top: 6px; background: var(--line); }
 
@@ -152,17 +150,39 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 #allpage .apseg button:hover { color: var(--ink); }
 #allpage .apseg button.on { background: var(--ink); color: var(--paper); }
 /* 打不开一条时那句话写在这（先停下或等它做完） */
+/* 只看一个新闻主题时那个小签（右键「更多」带过来的）：点了回到全部新闻 */
+#allpage .aptopic { align-self: flex-start; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-size: 12px; line-height: 14px; color: var(--ink); }
+#allpage .aptopic:hover { border-color: var(--ink-soft); }
+#allpage .aptopic[hidden] { display: none; }
 #allpage .aphint { padding: 2px 2px 0; font-size: 11px; line-height: 16px; color: var(--red); }
 #allpage .aplist { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px; }
-#allpage .aplist::-webkit-scrollbar { width: 4px; }
-#allpage .aplist::-webkit-scrollbar-thumb { background: var(--line); border-radius: 2px; }
 #allpage .apempty { padding: 36px 0; font-size: 13px; line-height: 18px; color: var(--ink-soft); text-align: center; }
 
 /* 对话流：中间那段，超了滚 */
 #flowwrap { flex: 1; min-height: 0; position: relative; }
 #flow { height: 100%; overflow-y: auto; padding: 8px 16px 12px; display: flex; flex-direction: column; gap: 16px; }
-#flow::-webkit-scrollbar { width: 4px; }
-#flow::-webkit-scrollbar-thumb { background: var(--line); border-radius: 2px; }
+
+/* 内嵌滚动条（11-27）：不贴窗边，离边空 4px；两头离开圆角和标题栏；看得见的还是那根 4px 细条，鼠标放上去深一点。
+   窗里会滚的地方都用这一种：对话、历史、全部任务、展开的小签、模型菜单、代码块和公式的横向滚动。 */
+#flow::-webkit-scrollbar, #histmenu .hbody::-webkit-scrollbar, #allpage .aplist::-webkit-scrollbar, #tags.expanded::-webkit-scrollbar,
+.md pre::-webkit-scrollbar, .md .math-block::-webkit-scrollbar, .mm::-webkit-scrollbar { width: 12px; height: 12px; }
+#flow::-webkit-scrollbar-track, #histmenu .hbody::-webkit-scrollbar-track, #allpage .aplist::-webkit-scrollbar-track, #tags.expanded::-webkit-scrollbar-track,
+.md pre::-webkit-scrollbar-track, .md .math-block::-webkit-scrollbar-track, .mm::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
+#flow::-webkit-scrollbar-button, #histmenu .hbody::-webkit-scrollbar-button, #allpage .aplist::-webkit-scrollbar-button, #tags.expanded::-webkit-scrollbar-button,
+.md pre::-webkit-scrollbar-button, .md .math-block::-webkit-scrollbar-button, .mm::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+#flow::-webkit-scrollbar-corner, #histmenu .hbody::-webkit-scrollbar-corner, #allpage .aplist::-webkit-scrollbar-corner, #tags.expanded::-webkit-scrollbar-corner,
+.md pre::-webkit-scrollbar-corner, .md .math-block::-webkit-scrollbar-corner, .mm::-webkit-scrollbar-corner { background: transparent; }
+#flow::-webkit-scrollbar-thumb, #histmenu .hbody::-webkit-scrollbar-thumb, #allpage .aplist::-webkit-scrollbar-thumb, #tags.expanded::-webkit-scrollbar-thumb,
+.md pre::-webkit-scrollbar-thumb, .md .math-block::-webkit-scrollbar-thumb, .mm::-webkit-scrollbar-thumb {
+  background: rgba(34, 32, 28, 0.18); border: 4px solid transparent; border-radius: 6px; background-clip: padding-box; min-height: 32px;
+}
+#flow::-webkit-scrollbar-thumb:hover, #histmenu .hbody::-webkit-scrollbar-thumb:hover, #allpage .aplist::-webkit-scrollbar-thumb:hover, #tags.expanded::-webkit-scrollbar-thumb:hover,
+.md pre::-webkit-scrollbar-thumb:hover, .md .math-block::-webkit-scrollbar-thumb:hover, .mm::-webkit-scrollbar-thumb:hover {
+  background: rgba(34, 32, 28, 0.36); background-clip: padding-box;
+}
+/* 横着滚的（代码块、公式、流程图）：两头离开左右圆角 */
+.md pre::-webkit-scrollbar-track:horizontal, .md .math-block::-webkit-scrollbar-track:horizontal, .mm::-webkit-scrollbar-track:horizontal { margin: 0 8px; }
+.md pre::-webkit-scrollbar-thumb:horizontal, .md .math-block::-webkit-scrollbar-thumb:horizontal, .mm::-webkit-scrollbar-thumb:horizontal { min-height: 0; min-width: 32px; }
 
 /* 我说的：右边纸色气泡，带了的材料在气泡里摆成小块 */
 .user { align-self: flex-end; max-width: 86%; }
@@ -192,7 +212,10 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 .them .tbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 
 /* 干活中：对话流最下面一行浅字，秒数自己走 */
-.working { font-size: 12px; line-height: 18px; color: var(--ink-soft); }
+.working { display: flex; align-items: center; gap: 7px; min-height: 18px; font-size: 12px; line-height: 18px; color: var(--ink-soft); }
+/* 状态行前面的小转圈：跟全部对话里「还在跑」那个一样；只转 transform，不吃 CPU；系统关了动画就不转 */
+.working .spin { flex: none; width: 10px; height: 10px; box-sizing: border-box; border: 1.5px solid var(--ink-soft); border-top-color: transparent; border-radius: 50%; animation: hmark-spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .working .spin { animation: none; border-top-color: var(--ink-soft); opacity: .6; } }
 
 /* 干活中插进去的那句话：右对齐的气泡，下面一行 11px 灰字 */
 .steer { align-self: flex-end; max-width: 86%; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
@@ -200,7 +223,8 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 .steer .snote { font-size: 11px; line-height: 14px; color: var(--ink-soft); }
 
 .reply { font-size: 14px; line-height: 22px; word-break: break-word; }
-.reply .tail { display: block; margin-top: 6px; color: var(--red); font-size: 13px; font-weight: 700; }
+/* AI 生成的标识：每次回答做完，那一组最后一行 11px 淡字（11-27 定） */
+.ailabel { font-size: 11px; line-height: 14px; color: var(--ink-faint); }
 .note { font-size: 13px; line-height: 20px; color: var(--ink-soft); }
 /* 等待行：模型那边忙，等一会儿自己再试。左边一段照常折行的灰字（秒数自己倒数），右边一个「停下」 */
 .wait {
@@ -363,8 +387,6 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 #tags { display: flex; align-items: center; gap: 6px; overflow: hidden; flex: 1; min-width: 0; }
 /* 展开：换行摆出来，行距 6，超出三行就在这一块里自己滚 */
 #tags.expanded { flex-wrap: wrap; align-content: flex-start; row-gap: 6px; overflow-x: hidden; overflow-y: auto; }
-#tags.expanded::-webkit-scrollbar { width: 4px; }
-#tags.expanded::-webkit-scrollbar-thumb { background: var(--line); border-radius: 2px; }
 .tag {
   display: flex; align-items: center; gap: 4px; max-width: 160px; height: 26px; padding: 0 8px;
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; font-size: 12px; line-height: 18px;
@@ -451,13 +473,14 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 #send .ico { display: block; }
 #send[disabled] { opacity: .4; cursor: default; }
 #sendtext { display: none; }
-/* 停下：干活中才露出来，写字的药丸 */
+/* 停下（跟发送是同一个位置的同一个圆钮）：干活中、输入框空着时是方块「停止」；一打字就换回箭头「发送」（插话） */
 #stop {
   flex: none; display: flex; align-items: center; justify-content: center;
-  width: auto; height: 28px; padding: 0 12px; border-radius: 14px;
-  background: var(--ink); color: var(--paper); font-size: 12px; font-weight: 500; line-height: 18px;
+  width: 28px; height: 28px; border-radius: 14px; background: var(--ink); color: var(--paper);
 }
-#stop[hidden] { display: none; }
+#stop .ico { display: block; }
+#stop[hidden], #send[hidden] { display: none; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 #latest {
   position: absolute; right: 20px; bottom: 8px; z-index: 5; font-size: 12px; line-height: 18px;
   color: var(--ink-soft); border: 1px solid var(--line); border-radius: var(--radius-sm);
@@ -468,52 +491,23 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 #handlebar { flex: none; height: 14px; display: flex; align-items: center; justify-content: center; cursor: ns-resize; }
 #handle { width: 36px; height: 4px; border-radius: 2px; background: var(--line); }
 
-/* 换模型：展开时的输入区左下角小签（圆点 + 模型名 + ▾），字号颜色跟小字一致 */
-#modelchip {
-  display: flex; align-items: center; gap: 5px; height: 24px; padding: 1px 4px 1px 6px;
-  font-size: 12px; line-height: 14px; color: var(--ink-soft); border-radius: 4px;
+/* 拖着文件进窗：整窗一层毛玻璃，底下的对话糊着还看得见；压上去虚线变实线（跟着面板的圆角走，不盖到阴影余量） */
+#dropmask {
+  position: absolute; inset: 0; z-index: 50; display: flex; padding: 10px;
+  background: rgba(245, 241, 232, .5); backdrop-filter: blur(14px) saturate(1.1);
+  animation: drop-in .14s ease-out;
 }
-#modelchip:not([disabled]):hover { background: var(--paper); color: var(--ink); }
-#modelchip[disabled] { cursor: default; color: var(--ink-faint); }
-#modelchip .dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-#modelchip .nm { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#modelchip .caret { flex: none; font-size: 10px; line-height: 1; padding-top: 2px; }
-
-/* 换模型的弹出：在小签上方，宽 232、每行 41 高（名字 + 小字两行）；「思考」二级菜单贴在行的右边 */
-#modelmenu {
-  position: fixed; z-index: 45; width: 232px; display: flex; flex-direction: column; gap: 2px;
-  overflow-y: auto; padding: 6px; background: var(--card);
-  border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-pop);
+#dropmask .zone {
+  flex: 1; display: flex; align-items: center; justify-content: center;
+  border: 1.5px dashed rgba(95, 90, 82, .45); border-radius: 12px; transition: border-color .12s, background-color .12s;
 }
-#modelmenu .mhead { flex: none; padding: 4px 10px 2px; font-size: 11px; line-height: 13px; font-weight: 500; color: var(--ink-soft); }
-#modelmenu .mrow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 41px; padding: 6px 8px 6px 10px; border-radius: var(--radius-sm); text-align: left; }
-#modelmenu .mrow:hover { background: var(--paper); }
-/* 选中的那一项：左边一个灰色小圆点（模型和思考档位一样） */
-#modelmenu .pick, #modelsub .pick { flex: none; display: flex; align-items: center; justify-content: center; width: 12px; height: 12px; }
-#modelmenu .pick.on::before, #modelsub .pick.on::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-faint); }
-#modelmenu .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-#modelmenu .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 16px; color: var(--ink); }
-#modelmenu .mrow.now .nm { font-weight: 500; }
-#modelmenu .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 13px; color: var(--ink-soft); }
-#modelmenu .arr { flex: none; color: var(--ink-soft); font-size: 14px; line-height: 17px; }
-#modelmenu .msep { flex: none; height: 1px; margin: 4px 0; background: var(--line); }
-#modelmenu .mmanage { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 6px 8px 6px 10px; border-radius: var(--radius-sm); font-size: 13px; line-height: 16px; color: var(--ink-soft); text-align: left; }
-#modelmenu .mmanage:hover { background: var(--paper); }
-#modelsub {
-  position: fixed; z-index: 46; width: 150px; display: flex; flex-direction: column; gap: 2px; padding: 6px;
-  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-pop);
+#dropmask .zone b {
+  font-size: 14px; font-weight: 500; color: var(--ink); pointer-events: none;
+  padding: 8px 16px; border-radius: 999px; background: rgba(255, 255, 255, .6);
 }
-#modelsub .msub-head { padding: 4px 10px 2px; font-size: 11px; line-height: 13px; font-weight: 500; color: var(--ink-soft); }
-#modelsub button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 6px 8px 6px 10px; font-size: 13px; line-height: 16px; text-align: left; border-radius: var(--radius-sm); }
-#modelsub button:hover { background: var(--paper); }
-#modelsub button.now { font-weight: 500; }
-#modelsub .dflt { margin-left: auto; font-size: 11px; line-height: 13px; color: var(--ink-faint); }
-
-/* 拖着文件进窗：整窗一块，压上去变实线（跟着面板的圆角走，不盖到阴影余量） */
-#dropmask { position: absolute; inset: 0; z-index: 50; display: flex; background: rgba(245, 241, 232, .92); }
-#dropmask .zone { flex: 1; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--line); }
-#dropmask .zone b { font-size: 14px; font-weight: 500; color: var(--ink-soft); pointer-events: none; }
-#dropmask .zone.on { border: 2px solid var(--ink); background: var(--card); }
+#dropmask .zone.on { border: 1.5px solid var(--ink); background: rgba(255, 255, 255, .16); }
+@keyframes drop-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #dropmask { animation: none; } }
 
 /* 垂下来和收回：帘子往下拉开、往上收。
    页面第一帧是收起状态，壳说一声才垂下来；收回时帘子往上收，藏之前不重排。 */

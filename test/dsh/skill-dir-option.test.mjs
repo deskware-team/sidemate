@@ -90,8 +90,10 @@ test('换了 skillDir：模型看到的技能目录也跟着换', { timeout: 180
     }
   }
   const withOffice = await seen(join(root, 'app/skills'))
-  assert.ok(withOffice.includes('sidemate-office-check'), 'B 组的自查技能应该在模型看得见的地方')
+  // 看技能清单里那一条（「- `sidemate-office-check`: 说明」）：全局说明里也提了这个名字（11-28），只看名字分不出有没有这份技能
+  const listed = (text) => text.includes('`sidemate-office-check`:')
+  assert.ok(listed(withOffice), 'B 组的自查技能应该在模型看得见的地方')
   const withoutOffice = await seen(skillsWithoutOffice())
-  assert.equal(withoutOffice.includes('sidemate-office-check'), false, 'A 组不该看见自查技能')
+  assert.equal(listed(withoutOffice), false, 'A 组不该看见自查技能')
   assert.ok(withoutOffice.includes('sidemate-writing'), '别的技能照旧在')
 })

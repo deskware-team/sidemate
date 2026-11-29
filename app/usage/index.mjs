@@ -1,5 +1,6 @@
 // 用量记录：每个任务每一轮结束，把这一轮的用量记进 userData 下的 usage.json，
-// 设置页看「这个月一共用了多少」和「最近 10 个任务各用了多少」。只攒数，不乘单价、不算钱。
+// 设置页看最近 6 个月每月用了多少、每月怎么组成（缓存命中 / 没命中 / 输出）、哪个模型用了多少，
+// 和「最近 10 个任务各用了多少」。只攒数，不乘单价、不算钱（各条线路单价不一样，通行证也不收用户的钱）。
 // 纯 Node、不碰 electron：node --test 直接测；壳（app/byok/shell.mjs）起进程时把 userData 交进来。
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -57,11 +58,19 @@ function validRow(row) {
   return !!row && typeof row === 'object' && typeof row.at === 'number' && Number.isFinite(row.at)
 }
 
+// 现在还有的三类线路。0.4.0 那条下线了的线路留下的老记录：线路和模型都不认，当「没记」
+const ROUTES = new Set(['sidepass', 'deepseek', 'custom'])
+function knownRoute(row) {
+  if (typeof row.route !== 'string' || !row.route || ROUTES.has(row.route)) return row
+  const { route, model, ...rest } = row
+  return rest
+}
+
 function readRows(file) {
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8'))
     const rows = Array.isArray(parsed?.records) ? parsed.records : []
-    return rows.filter(validRow)
+    return rows.filter(validRow).map(knownRoute)
   } catch {
     return [] // 文件坏了当没有：设置页照常开，下一轮会把它写成好的
   }
@@ -86,6 +95,9 @@ export function createUsageStore({ file, now = () => Date.now() }) {
           cacheReadTokens: count(row.cacheReadTokens),
           cacheWriteTokens: count(row.cacheWriteTokens),
           searches: count(row.searches),
+          // 走的哪类线路、哪个模型（0.4.1 起才记；老记录没有，统计里算「没记」）
+          ...(typeof row.route === 'string' && row.route ? { route: row.route.slice(0, 16) } : {}),
+          ...(typeof row.model === 'string' && row.model ? { model: row.model.slice(0, 48) } : {}),
         })
         mkdirSync(dirname(file), { recursive: true })
         writeFileSync(file, `${JSON.stringify({ version: 1, records: rows }, null, 2)}\n`, 'utf8')
@@ -111,15 +123,74 @@ export function noteUsage(utterance, usage) {
   return store.add(usage, utterance)
 }
 
-// 设置页那份视图：当前月合计 + 最近 10 条，每条 任务名 · 日期（11-08）· 用量
+// 往前看几个月（含这个月）：设置页那排小柱子
+export const MONTHS_SHOWN = 6
+
+// 线路的名字（0.4.1 以前的记录没有线路，归「没记」）
+const ROUTE_KEYS = { sidepass: 'usage.routeSidepass', deepseek: 'usage.routeDeepseek', custom: 'usage.routeCustom' }
+
+// 一个月的明细（11-28：用量维度太单一）：合计、组成（缓存命中 / 没命中的输入 / 输出）、联网次数、按模型分。
+// 跟「分享统计数据」发给服务器的同一份记录（app/models/sidepass-account.mjs dailyStats），口径一样
+function monthDetail(rows) {
+  const parts = { hit: 0, miss: 0, output: 0 }
+  let searches = 0
+  const byModel = new Map()
+  for (const row of rows) {
+    parts.hit += count(row.cacheReadTokens)
+    parts.miss += count(row.inputTokens) + count(row.cacheWriteTokens)
+    parts.output += count(row.outputTokens)
+    searches += count(row.searches)
+    const route = ROUTE_KEYS[row.route] ? row.route : ''
+    // 通行证那条线路只认「桌伴通行证」，不写里面是哪个模型
+    const model = route === 'sidepass' ? '' : typeof row.model === 'string' ? row.model : ''
+    const key = `${route}|${model}`
+    const one = byModel.get(key) || { route, model, total: 0, rounds: 0 }
+    one.total += usageTotal(row)
+    one.rounds += 1
+    byModel.set(key, one)
+  }
+  const total = parts.hit + parts.miss + parts.output
+  const pct = (n) => (total > 0 ? Math.round((n / total) * 1000) / 10 : 0)
+  const models = [...byModel.values()].sort((a, b) => b.total - a.total).map((one) => ({
+    name: one.route === 'sidepass' ? t('usage.routeSidepass') : one.model || t('usage.modelUnknown'),
+    route: one.route && one.route !== 'sidepass' ? t(ROUTE_KEYS[one.route]) : '',
+    total: formatCount(one.total),
+    share: pct(one.total),
+    rounds: one.rounds,
+  }))
+  return {
+    total: formatCount(total),
+    raw: total,
+    parts: [
+      { id: 'hit', label: t('usage.partHit'), value: formatCount(parts.hit), share: pct(parts.hit) },
+      { id: 'miss', label: t('usage.partMiss'), value: formatCount(parts.miss), share: pct(parts.miss) },
+      { id: 'output', label: t('usage.partOutput'), value: formatCount(parts.output), share: pct(parts.output) },
+    ],
+    searches,
+    rounds: rows.length,
+    models,
+  }
+}
+
+// 设置页那份视图：最近 6 个月每月一根柱子，每个月的明细（组成、按模型分），最近 10 条任务。
+// heading / total 还是这个月的（老页面、测试照旧读）
 export function usageView(records, now = Date.now()) {
   const rows = (Array.isArray(records) ? records : []).filter(validRow).slice()
   rows.sort((a, b) => b.at - a.at)
   const month = monthKey(now)
-  const total = rows.filter((row) => monthKey(row.at) === month).reduce((sum, row) => sum + usageTotal(row), 0)
+  const base = new Date(now)
+  const months = []
+  for (let i = MONTHS_SHOWN - 1; i >= 0; i--) {
+    const d = new Date(base.getFullYear(), base.getMonth() - i, 1)
+    const key = monthKey(d.getTime())
+    months.push({ key, label: t('usage.monthLabel', { month: d.getMonth() + 1 }), current: key === month, ...monthDetail(rows.filter((row) => monthKey(row.at) === key)) })
+  }
+  const peak = Math.max(0, ...months.map((m) => m.raw))
+  for (const m of months) m.height = peak > 0 ? Math.round((m.raw / peak) * 100) : 0
   return {
-    heading: t('usage.heading', { month: new Date(now).getMonth() + 1 }),
-    total: formatCount(total),
+    heading: t('usage.heading', { month: base.getMonth() + 1 }),
+    total: months.at(-1).total,
+    months,
     recent: rows.slice(0, RECENT_MAX).map((row) => ({
       name: typeof row.name === 'string' && row.name ? row.name : t('usage.taskFallback'),
       date: dayLabel(row.at),

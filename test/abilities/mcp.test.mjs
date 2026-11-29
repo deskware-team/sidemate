@@ -1,260 +1,292 @@
+// 外部工具服务：照 dsh 的写法存（type / url / headers、command / args / env），值加密存，
+// 粘贴解析认整段 mcpServers、其中一条、单个服务；「测试」把请求头原样带上；交给 dsh 的就是存的那份。
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createKeyring } from '../../app/models/keys.mjs'
-import {
-  addMcp,
-  loadMcp,
-  mcpServersFor,
-  mcpToolsFor,
-  parsePasted,
-  probeLocalMcp,
-  probeMcp,
-  removeMcp,
-  resolveCommand,
-  updateMcp,
-} from '../../app/abilities/mcp.mjs'
+import { addMcp, loadMcp, mcpServersFor, mcpToolsFor, removeMcp, resolveCommand, setMcpEnabled, updateMcp } from '../../app/abilities/mcp.mjs'
+import { parsePasted } from '../../app/abilities/mcp-paste.mjs'
+import { probeLocalMcp, probeMcp } from '../../app/abilities/mcp-probe.mjs'
 
 const KEY_A = 'demo-mcp-key-alpha'
 const KEY_B = 'demo-mcp-key-beta'
 
 // 假加密：异或一下，够测试用
 function xor() {
-  return {
-    available: () => true,
-    encrypt(text) {
-      const buf = Buffer.from(text, 'utf8')
-      for (let i = 0; i < buf.length; i++) buf[i] ^= 0x5a
-      return buf
-    },
-    decrypt(buf) {
-      const copy = Buffer.from(buf)
-      for (let i = 0; i < copy.length; i++) copy[i] ^= 0x5a
-      return copy.toString('utf8')
-    },
+  const flip = (buf) => {
+    const copy = Buffer.from(buf)
+    for (let i = 0; i < copy.length; i++) copy[i] ^= 0x5a
+    return copy
   }
+  return { available: () => true, encrypt: (text) => flip(Buffer.from(text, 'utf8')), decrypt: (buf) => flip(buf).toString('utf8') }
 }
 
 function fresh() {
   const dir = mkdtempSync(join(tmpdir(), 'sidemate-abilities-'))
   const file = join(dir, 'mcp.json')
   const keyring = createKeyring({ root: dir, crypto: xor() })
-  return { dir, file, keyring }
+  return { dir, file, keyring, done: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
 // ─── 存取和校验 ─────────────────────────────────────────────
 
-test('addMcp 存条目、钥匙进钥匙串不进文件', () => {
-  const { dir, file, keyring } = fresh()
+test('addMcp 照 dsh 的写法存：请求头的值加密存在这一条上，明文里只留名字', () => {
+  const { file, keyring, done } = fresh()
   try {
     const added = addMcp(file, {
       name: 'GitHub 工具',
+      type: 'http',
       url: 'https://api.side.example/mcp',
-      auth: { kind: 'header', name: 'Authorization' },
-      secret: KEY_A,
+      headers: { Authorization: `Bearer ${KEY_A}`, 'X-Org': 'side' },
     }, keyring)
-    assert.equal(added.ok, true)
+    assert.equal(added.ok, true, JSON.stringify(added))
     assert.equal(added.id, 'mcp-github')
-    assert.equal(keyring.read('mcp-github'), KEY_A)
     const text = readFileSync(file, 'utf8')
-    assert.equal(text.includes(KEY_A), false)
+    assert.equal(text.includes(KEY_A), false, '钥匙不进明文')
+    assert.equal(text.includes('side"'), false, '别的请求头的值也加密')
     const raw = JSON.parse(text)
-    assert.deepEqual(raw.mcp, [
-      { id: 'mcp-github', name: 'GitHub 工具', url: 'https://api.side.example/mcp', auth: { kind: 'header', name: 'Authorization' }, enabled: true, sealed: raw.mcp[0].sealed },
-    ])
-    // 密文就存在这一条上，不另存文件；往外带的列表里没有它
     assert.equal(typeof raw.mcp[0].sealed, 'string')
-    assert.deepEqual(loadMcp(file), [
-      { id: 'mcp-github', name: 'GitHub 工具', url: 'https://api.side.example/mcp', auth: { kind: 'header', name: 'Authorization' }, enabled: true },
-    ])
+    assert.deepEqual(loadMcp(file), [{
+      id: 'mcp-github',
+      name: 'GitHub 工具',
+      type: 'http',
+      enabled: true,
+      url: 'https://api.side.example/mcp',
+      headers: { Authorization: '', 'X-Org': '' },
+    }])
+    assert.deepEqual(JSON.parse(keyring.read('mcp-github')), { headers: { Authorization: `Bearer ${KEY_A}`, 'X-Org': 'side' } })
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    done()
   }
 })
 
-test('addMcp 不动同一个文件里的其他字段', () => {
-  const { dir, file, keyring } = fresh()
+test('addMcp 不动同一个文件里的其他字段；同名排号；文件缺了回空数组', () => {
+  const { dir, file, keyring, done } = fresh()
   try {
     writeFileSync(file, `${JSON.stringify({ version: 1, skills: { a: true }, mcp: [] })}\n`, 'utf8')
-    const added = addMcp(file, { name: '查资料', url: 'https://side.example/mcp', auth: { kind: 'none', name: '' } }, keyring)
-    assert.equal(added.ok, true)
+    assert.equal(addMcp(file, { name: 'GitHub', type: 'http', url: 'https://a.side.example/mcp' }, keyring).ok, true)
+    const second = addMcp(file, { name: 'GitHub', type: 'http', url: 'https://b.side.example/mcp' }, keyring)
+    assert.equal(second.id, 'mcp-github-2')
     const raw = JSON.parse(readFileSync(file, 'utf8'))
     assert.deepEqual(raw.skills, { a: true })
     assert.equal(raw.version, 1)
-    assert.equal(raw.mcp.length, 1)
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('同名重排：mcp-github、mcp-github-2；文件缺了回空数组', () => {
-  const { dir, file, keyring } = fresh()
-  try {
-    addMcp(file, { name: 'GitHub', url: 'https://a.side.example/mcp', auth: { kind: 'none', name: '' } }, keyring)
-    const second = addMcp(file, { name: 'GitHub', url: 'https://b.side.example/mcp', auth: { kind: 'none', name: '' } }, keyring)
-    assert.equal(second.id, 'mcp-github-2')
+    assert.equal(raw.mcp[0].sealed, undefined, '没有要加密的值就不存密文')
     assert.deepEqual(loadMcp(join(dir, '没有.json')), [])
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    done()
   }
 })
 
-test('校验：http 远端、名字长度、放法、参数名、网址带钥匙', () => {
-  const { dir, file, keyring } = fresh()
+test('校验：只认 https（本机调试放行）、名字 1–40 个字、请求头名字像样、网址必填', () => {
+  const { file, keyring, done } = fresh()
   try {
-    const bad = addMcp(file, { name: '远端', url: 'http://api.side.example/mcp', auth: { kind: 'none', name: '' } }, keyring)
-    assert.equal(bad.ok, false)
+    const bad = addMcp(file, { name: '远端', type: 'http', url: 'http://api.side.example/mcp' }, keyring)
     assert.deepEqual(bad.errors, ['网址格式错误'])
     // 界面只说那一类，哪条规矩没过写在 detail 里（设置窗记进日志）
     assert.equal(bad.detail, 'url is not https')
-    const local = addMcp(file, { name: '本机调试', url: 'http://127.0.0.1:3333/mcp', auth: { kind: 'none', name: '' } }, keyring)
-    assert.equal(local.ok, true)
-    const longName = addMcp(file, { name: 'x'.repeat(21), url: 'https://a.side.example/mcp', auth: { kind: 'none', name: '' } }, keyring)
-    assert.deepEqual(longName.errors, ['名称不合规'])
-    const badKind = addMcp(file, { name: '怪放法', url: 'https://a.side.example/mcp', auth: { kind: 'cookie', name: 'x' } }, keyring)
-    assert.deepEqual(badKind.errors, ['配置错误'])
-    assert.equal(badKind.detail, 'unknown auth kind')
-    const badName = addMcp(file, { name: '怪名字', url: 'https://a.side.example/mcp', auth: { kind: 'header', name: '坏 名字' } }, keyring)
-    assert.deepEqual(badName.errors, ['名称不合规'])
-    const leaked = addMcp(file, { name: '带钥匙', url: 'https://a.side.example/mcp?key=abc', auth: { kind: 'none', name: '' } }, keyring)
-    assert.deepEqual(leaked.errors, ['网址参数含密钥'])
-    assert.equal(loadMcp(file).length, 1)
+    assert.equal(addMcp(file, { name: '本机调试', type: 'http', url: 'http://127.0.0.1:3333/mcp' }, keyring).ok, true)
+    // 服务商给的名字常常二十几个字母：40 个以内都收
+    assert.equal(addMcp(file, { name: 'x'.repeat(40), type: 'http', url: 'https://a.side.example/mcp' }, keyring).ok, true)
+    assert.deepEqual(addMcp(file, { name: 'x'.repeat(41), type: 'http', url: 'https://a.side.example/mcp' }, keyring).errors, ['名称不合规'])
+    assert.deepEqual(addMcp(file, { name: '怪名字', type: 'http', url: 'https://a.side.example/mcp', headers: { '坏 名字': 'x' } }, keyring).errors, ['名称不合规'])
+    assert.deepEqual(addMcp(file, { name: '换行', type: 'http', url: 'https://a.side.example/mcp', headers: { 'X-Key': 'a\nb' } }, keyring).errors, ['配置错误'])
+    assert.deepEqual(addMcp(file, { name: '没网址', type: 'http', url: '' }, keyring).errors, ['网址未填写'])
+    assert.equal(loadMcp(file).length, 2)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    done()
   }
 })
 
-test('loadMcp 把夹带的字段和钥匙洗掉', () => {
-  const { dir, file } = fresh()
+test('网址里带钥匙参数（高德那种 ?key=…）：照收，钥匙加密存，明文网址里这一项留空，交给 dsh 时原样拼回去', () => {
+  const { file, keyring, done } = fresh()
   try {
-    const raw = {
+    const added = addMcp(file, { name: 'amap', type: 'http', url: 'https://mcp.side.example/mcp?key=qq-query-key-9&lang=zh' }, keyring)
+    assert.equal(added.ok, true, JSON.stringify(added))
+    assert.equal(readFileSync(file, 'utf8').includes('qq-query-key-9'), false)
+    assert.equal(loadMcp(file)[0].url, 'https://mcp.side.example/mcp?key=&lang=zh')
+    const tools = mcpToolsFor(loadMcp(file), keyring)
+    assert.deepEqual(tools.servers, [{ type: 'http', name: 'amap', url: 'https://mcp.side.example/mcp?key=qq-query-key-9&lang=zh', headers: [] }])
+    assert.deepEqual(tools.secrets, ['qq-query-key-9'])
+  } finally {
+    done()
+  }
+})
+
+test('loadMcp 把夹带的字段洗掉，坏条目不要', () => {
+  const { file, done } = fresh()
+  try {
+    writeFileSync(file, `${JSON.stringify({
       mcp: [
-        { id: 'mcp-x', name: 'X', url: 'https://x.side.example/mcp', auth: { kind: 'none', name: '' }, enabled: true, secret: KEY_A },
-        { id: 'no-prefix', name: '坏', url: 'https://y.side.example/mcp', auth: { kind: 'none', name: '' } },
+        { id: 'mcp-x', name: 'X', type: 'http', url: 'https://x.side.example/mcp', headers: {}, enabled: true, secret: KEY_A },
+        { id: 'no-prefix', name: '坏', type: 'http', url: 'https://y.side.example/mcp' },
         '不是对象',
       ],
-    }
-    writeFileSync(file, `${JSON.stringify(raw)}\n`, 'utf8')
+    })}\n`, 'utf8')
     const list = loadMcp(file)
     assert.equal(list.length, 1)
-    assert.deepEqual(Object.keys(list[0]).sort(), ['auth', 'enabled', 'id', 'name', 'url'])
+    assert.deepEqual(Object.keys(list[0]).sort(), ['enabled', 'headers', 'id', 'name', 'type', 'url'])
     assert.equal(JSON.stringify(list).includes(KEY_A), false)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    done()
   }
 })
 
-test('updateMcp 换钥匙、改放法删钥匙；removeMcp 把钥匙一起删', () => {
-  const { dir, file, keyring } = fresh()
+test('updateMcp 整条换成新的一份（钥匙一起换）；去掉所有请求头就删钥匙；开关只改 enabled；removeMcp 连钥匙一起删', () => {
+  const { file, keyring, done } = fresh()
   try {
-    addMcp(file, { name: 'GitHub', url: 'https://api.side.example/mcp', auth: { kind: 'header', name: 'Authorization' }, secret: KEY_A }, keyring)
-    const swapped = updateMcp(file, 'mcp-github', { url: 'https://new.side.example/mcp' }, keyring, KEY_B)
+    addMcp(file, { name: 'GitHub', type: 'http', url: 'https://api.side.example/mcp', headers: { Authorization: KEY_A } }, keyring)
+    const swapped = updateMcp(file, 'mcp-github', { name: 'GitHub', type: 'http', url: 'https://new.side.example/mcp', headers: { Authorization: KEY_B } }, keyring)
     assert.equal(swapped.ok, true)
-    assert.equal(keyring.read('mcp-github'), KEY_B)
     assert.equal(loadMcp(file)[0].url, 'https://new.side.example/mcp')
-    const toNone = updateMcp(file, 'mcp-github', { auth: { kind: 'none', name: '' } }, keyring)
-    assert.equal(toNone.ok, true)
+    assert.deepEqual(mcpServersFor(loadMcp(file), keyring)[0].headers, [{ name: 'Authorization', value: KEY_B }])
+    assert.equal(setMcpEnabled(file, 'mcp-github', false).ok, true)
+    assert.equal(loadMcp(file)[0].enabled, false)
+    assert.equal(keyring.has('mcp-github'), true, '开关不动钥匙')
+    assert.equal(updateMcp(file, 'mcp-github', { name: 'GitHub', type: 'http', url: 'https://new.side.example/mcp', enabled: false }, keyring).ok, true)
     assert.equal(keyring.has('mcp-github'), false)
-    const removed = removeMcp(file, 'mcp-github', keyring)
-    assert.equal(removed.ok, true)
+    assert.equal(removeMcp(file, 'mcp-github', keyring).ok, true)
     assert.deepEqual(loadMcp(file), [])
-    const again = removeMcp(file, 'mcp-github', keyring)
-    assert.equal(again.ok, false)
+    assert.equal(removeMcp(file, 'mcp-github', keyring).ok, false)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    done()
+  }
+})
+
+// ─── 老条目照旧能用 ─────────────────────────────────────────
+
+test('老条目（auth + transport，密文是那一把钥匙的原文）：读出来换成 dsh 的写法，交给 dsh 的跟以前一样', () => {
+  const { file, keyring, done } = fresh()
+  try {
+    const old = [
+      { id: 'mcp-github', name: 'GitHub', url: 'https://api.side.example/mcp', auth: { kind: 'header', name: 'Authorization' }, enabled: true },
+      { id: 'mcp-search', name: '查资料', url: 'https://s.side.example/mcp?format=json', auth: { kind: 'query', name: 'api_key' }, enabled: true },
+      { id: 'mcp-plain', name: '不用钥匙', url: 'https://p.side.example/mcp', auth: { kind: 'none', name: '' }, enabled: true },
+      { id: 'mcp-local', name: '本地', transport: 'stdio', command: process.execPath, args: ['server.js'], env: { REGION: 'cn' }, auth: { kind: 'env', name: 'SEARCH_API_KEY' }, enabled: true },
+    ]
+    writeFileSync(file, `${JSON.stringify({ mcp: old }, null, 2)}\n`, 'utf8')
+    keyring.save('mcp-github', KEY_A)
+    keyring.save('mcp-search', KEY_B)
+    keyring.save('mcp-local', 'local-key-77')
+    const list = loadMcp(file)
+    assert.deepEqual(list[0].headers, { Authorization: '' })
+    assert.equal(list[3].type, 'stdio')
+    const expect = [
+      { type: 'http', name: 'github', url: 'https://api.side.example/mcp', headers: [{ name: 'Authorization', value: KEY_A }] },
+      { type: 'http', name: 'search', url: `https://s.side.example/mcp?format=json&api_key=${KEY_B}`, headers: [] },
+      { type: 'http', name: 'plain', url: 'https://p.side.example/mcp', headers: [] },
+      { name: 'local', command: process.execPath, args: ['server.js'], env: [{ name: 'REGION', value: 'cn' }, { name: 'SEARCH_API_KEY', value: 'local-key-77' }] },
+    ]
+    assert.deepEqual(mcpServersFor(list, keyring), expect)
+    // 别的条目存了一下（这里关掉再打开）：老条目原样留着，还能用
+    setMcpEnabled(file, 'mcp-plain', false)
+    setMcpEnabled(file, 'mcp-plain', true)
+    assert.deepEqual(mcpServersFor(loadMcp(file), keyring), expect)
+    // 改过一次就换成新存法：密文变成一段 JSON
+    assert.equal(updateMcp(file, 'mcp-github', { name: 'GitHub', type: 'http', url: 'https://api.side.example/mcp', headers: { Authorization: KEY_A } }, keyring).ok, true)
+    assert.deepEqual(JSON.parse(keyring.read('mcp-github')), { headers: { Authorization: KEY_A } })
+    assert.equal('legacy' in loadMcp(file)[0], false)
+    assert.deepEqual(mcpServersFor(loadMcp(file), keyring), expect)
+  } finally {
+    done()
   }
 })
 
 // ─── 粘贴解析 ───────────────────────────────────────────────
 
-test('粘贴 mcpServers 写法：请求头抽钥匙，条目里不留', () => {
+const ZHIPU = {
+  mcpServers: {
+    'web-search-prime': {
+      type: 'streamableHttp',
+      url: 'https://open.bigmodel.cn/api/mcp/web_search_prime/mcp',
+      headers: { Authorization: 'Bearer YOUR_API_KEY' },
+    },
+  },
+}
+
+test('粘贴整段 mcpServers（智谱文档里那段）：原样收，请求头一个不少', () => {
+  const out = parsePasted(JSON.stringify(ZHIPU, null, 2))
+  assert.deepEqual(out.problems, [])
+  assert.deepEqual(out.entries, [{
+    name: 'web-search-prime',
+    type: 'http',
+    url: 'https://open.bigmodel.cn/api/mcp/web_search_prime/mcp',
+    headers: { Authorization: 'Bearer YOUR_API_KEY' },
+  }])
+})
+
+test('粘贴：好几个服务都收；streamable-http / http / 不写 type 都算网址型；serverUrl、httpUrl 也认', () => {
   const out = parsePasted(JSON.stringify({
     mcpServers: {
-      github: {
-        type: 'http',
-        url: 'https://api.side.example/mcp',
-        headers: { Authorization: `Bearer ${KEY_A}`, 'X-Org': 'side' },
-      },
-      gitlab: {
-        serverUrl: 'https://gl.side.example/mcp',
-        headers: { 'PRIVATE-TOKEN': KEY_B },
-      },
+      github: { type: 'http', url: 'https://api.side.example/mcp', headers: { Authorization: `Bearer ${KEY_A}`, 'X-Org': 'side' } },
+      gitlab: { serverUrl: 'https://gl.side.example/mcp', headers: { 'PRIVATE-TOKEN': KEY_B } },
+      gemini: { httpUrl: 'https://g.side.example/mcp' },
+      dash: { type: 'streamable-http', url: 'https://d.side.example/mcp' },
+    },
+  }))
+  assert.deepEqual(out.problems, [])
+  assert.deepEqual(out.entries.map((one) => [one.name, one.type, one.url]), [
+    ['github', 'http', 'https://api.side.example/mcp'],
+    ['gitlab', 'http', 'https://gl.side.example/mcp'],
+    ['gemini', 'http', 'https://g.side.example/mcp'],
+    ['dash', 'http', 'https://d.side.example/mcp'],
+  ])
+  assert.deepEqual(out.entries[0].headers, { Authorization: `Bearer ${KEY_A}`, 'X-Org': 'side' })
+  assert.deepEqual(out.entries[1].headers, { 'PRIVATE-TOKEN': KEY_B })
+})
+
+test('粘贴其中一条 "名": {…}（前后没大括号、末尾带逗号）、VS Code 的 servers、只有一个服务的 {…} 都认', () => {
+  const one = parsePasted(`"web-search-prime": ${JSON.stringify(ZHIPU.mcpServers['web-search-prime'])},`)
+  assert.deepEqual(one.problems, [])
+  assert.equal(one.entries[0].name, 'web-search-prime')
+  assert.deepEqual(one.entries[0].headers, { Authorization: 'Bearer YOUR_API_KEY' })
+  const named = parsePasted(JSON.stringify({ search: { url: 'https://s.side.example/mcp' } }))
+  assert.deepEqual(named.entries.map((e) => e.name), ['search'])
+  const vscode = parsePasted(JSON.stringify({ servers: { kb: { type: 'http', url: 'https://kb.side.example/mcp' } } }))
+  assert.deepEqual(vscode.entries.map((e) => e.name), ['kb'])
+  // 单个服务没名字：拿主机名先填上
+  const bare = parsePasted(JSON.stringify({ url: 'https://one.side.example/mcp', headers: { 'X-Api-Key': 'xx-api-key-7' } }))
+  assert.deepEqual(bare.entries, [{ name: 'one.side.example', type: 'http', url: 'https://one.side.example/mcp', headers: { 'X-Api-Key': 'xx-api-key-7' } }])
+})
+
+test('粘贴本机程序：程序找成完整路径，环境变量原样收（数字也收成字）；找不到的程序先照写的收下', () => {
+  const out = parsePasted(JSON.stringify({
+    mcpServers: {
+      files: { command: process.execPath, args: ['server.js', '--root', 'C:\\docs'], env: { REGION: 'cn', SEARCH_API_KEY: 'ss-local-key-9', PORT: 3000 } },
+      later: { type: 'stdio', command: 'sidemate-no-such-program-xyz', args: ['-y', 'pkg'] },
     },
   }))
   assert.deepEqual(out.problems, [])
   assert.deepEqual(out.entries, [
-    { name: 'github', url: 'https://api.side.example/mcp', auth: { kind: 'header', name: 'Authorization' } },
-    { name: 'gitlab', url: 'https://gl.side.example/mcp', auth: { kind: 'header', name: 'PRIVATE-TOKEN' } },
+    { name: 'files', type: 'stdio', command: process.execPath, args: ['server.js', '--root', 'C:\\docs'], env: { REGION: 'cn', SEARCH_API_KEY: 'ss-local-key-9', PORT: '3000' } },
+    { name: 'later', type: 'stdio', command: 'sidemate-no-such-program-xyz', args: ['-y', 'pkg'], env: {} },
   ])
-  assert.deepEqual(out.secrets, { github: `Bearer ${KEY_A}`, gitlab: KEY_B })
-  assert.equal(JSON.stringify(out.entries).includes(KEY_A), false)
 })
 
-test('粘贴：网址参数里的钥匙抽出来，网址洗干净', () => {
-  const out = parsePasted(JSON.stringify({
+test('粘贴出毛病说得清：不是 JSON、找不到服务、sse、不认识的 type、没网址、没程序', () => {
+  assert.deepEqual(parsePasted('这不是配置'), { entries: [], problems: [{ name: '', message: 'JSON 格式不对', detail: 'not JSON' }] })
+  assert.deepEqual(parsePasted('{"hello": "world"}').problems, [{ name: '', message: '没找到服务配置', detail: 'no server found' }])
+  assert.deepEqual(parsePasted('{"mcpServers": {}}').problems, [{ name: '', message: '没找到服务配置', detail: 'no server found' }])
+  const mixed = parsePasted(JSON.stringify({
     mcpServers: {
-      search: { url: 'https://s.side.example/mcp?api_key=qq-query-key-9&lang=zh', headers: {} },
+      old: { type: 'sse', url: 'https://o.side.example/sse' },
+      ws: { type: 'websocket', url: 'wss://w.side.example' },
+      broken: { type: 'http' },
+      nocmd: { type: 'stdio' },
+      good: { url: 'https://g.side.example/mcp' },
     },
   }))
-  assert.deepEqual(out.problems, [])
-  assert.deepEqual(out.entries, [{ name: 'search', url: 'https://s.side.example/mcp?lang=zh', auth: { kind: 'query', name: 'api_key' } }])
-  assert.equal(out.secrets.search, 'qq-query-key-9')
+  assert.deepEqual(mixed.entries.map((one) => one.name), ['good'], '好的那个照收')
+  assert.deepEqual(mixed.problems.map((one) => [one.name, one.message]), [
+    ['old', '还不支持 sse，请改用 streamableHttp 地址'],
+    ['ws', '不认识的连接方式：websocket'],
+    ['broken', '网址未填写'],
+    ['nocmd', '程序未填写'],
+  ])
 })
 
-test('粘贴单个 { url, headers } 写法：主机名当名字', () => {
-  const out = parsePasted(JSON.stringify({ url: 'https://one.side.example/mcp', headers: { 'X-Api-Key': 'xx-api-key-7' } }))
-  assert.deepEqual(out.problems, [])
-  assert.deepEqual(out.entries, [{ name: 'one.side.example', url: 'https://one.side.example/mcp', auth: { kind: 'header', name: 'X-Api-Key' } }])
-  assert.equal(out.secrets['one.side.example'], 'xx-api-key-7')
-})
-
-test('粘贴：本机程序（command）收成 stdio 条目：程序找成完整路径，像钥匙的环境变量抽出来', () => {
-  const out = parsePasted(JSON.stringify({
-    mcpServers: {
-      files: {
-        command: process.execPath,
-        args: ['server.js', '--root', 'C:\\docs'],
-        env: { REGION: 'cn', SEARCH_API_KEY: 'ss-local-key-9' },
-      },
-    },
-  }))
-  assert.deepEqual(out.problems, [])
-  assert.deepEqual(out.entries, [{
-    name: 'files',
-    transport: 'stdio',
-    command: process.execPath,
-    args: ['server.js', '--root', 'C:\\docs'],
-    env: { REGION: 'cn' },
-    auth: { kind: 'env', name: 'SEARCH_API_KEY' },
-  }])
-  assert.equal(out.secrets.files, 'ss-local-key-9')
-})
-
-test('粘贴：本机程序找不到就说找不到，别的坏配置也报得出', () => {
-  const missing = parsePasted(JSON.stringify({ mcpServers: { files: { command: 'sidemate-no-such-program-xyz' } } }))
-  assert.deepEqual(missing.entries, [])
-  assert.deepEqual(missing.problems, [{ name: 'files', message: '找不到这个程序 · Si109 错误', detail: 'command not found: sidemate-no-such-program-xyz' }])
-  const typed = parsePasted(JSON.stringify({ mcpServers: { files: { type: 'stdio', url: 'https://a.side.example/mcp' } } }))
-  assert.deepEqual(typed.problems, [{ name: 'files', message: '找不到这个程序 · Si109 错误', detail: 'no command' }])
-  const noUrl = parsePasted(JSON.stringify({ mcpServers: { broken: { type: 'http' } } }))
-  assert.deepEqual(noUrl.problems, [{ name: 'broken', message: '网址未填写', detail: 'no url' }])
-  const junk = parsePasted('这不是配置')
-  assert.deepEqual(junk.entries, [])
-  assert.deepEqual(junk.problems, [{ name: '', message: '配置错误', detail: 'not JSON' }])
-})
-
-test('粘贴：请求头和网址参数都带钥匙时只收请求头那把', () => {
-  const out = parsePasted(JSON.stringify({
-    mcpServers: { both: { url: 'https://b.side.example/mcp?token=tt-2', headers: { Authorization: `Bearer ${KEY_A}` } } },
-  }))
-  assert.deepEqual(out.entries, [{ name: 'both', url: 'https://b.side.example/mcp', auth: { kind: 'header', name: 'Authorization' } }])
-  assert.equal(out.secrets.both, `Bearer ${KEY_A}`)
-  assert.deepEqual(out.problems, [{ name: 'both', message: '配置错误', detail: 'key in both header and url query; using the header' }])
-})
-
-// ─── 测一下 ─────────────────────────────────────────────────
+// ─── 测试 ───────────────────────────────────────────────────
 
 // 按顺序吐预设返回的假 fetch，同时记下每次请求的 url、headers 和 body
 function fakeFetch(responses) {
@@ -284,92 +316,61 @@ function fakeFetch(responses) {
   return { fetchImpl, calls }
 }
 
-const INIT_JSON = JSON.stringify({
-  jsonrpc: '2.0', id: 1,
-  result: { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'side', version: '1' } },
-})
-const TOOLS_JSON = JSON.stringify({
-  jsonrpc: '2.0', id: 2,
-  result: { tools: [{ name: 'search', description: '搜资料' }, { name: 'fetch', description: '' }] },
-})
+const INIT_JSON = JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'side', version: '1' } } })
+const TOOLS_JSON = JSON.stringify({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'search', description: '搜资料' }, { name: 'fetch', description: '' }] } })
 
-test('probe：JSON 回包走通，后续请求带会话号和协议版本', async () => {
+test('probe：请求头照配置原样带上，后续请求带会话号和协议版本', async () => {
   const f = fakeFetch([
     { status: 200, headers: { 'content-type': 'application/json', 'mcp-session-id': 'sess-1' }, body: INIT_JSON },
     { status: 202, headers: { 'content-type': 'application/json' }, body: '' },
     { status: 200, headers: { 'content-type': 'application/json' }, body: TOOLS_JSON },
   ])
-  const result = await probeMcp({
-    url: 'https://api.side.example/mcp',
-    auth: { kind: 'header', name: 'Authorization' },
-    secret: `Bearer ${KEY_A}`,
-    fetchImpl: f.fetchImpl,
-  })
+  const result = await probeMcp({ url: 'https://api.side.example/mcp', headers: { Authorization: `Bearer ${KEY_A}`, 'X-Org': 'side', '坏 名字': 'x' }, fetchImpl: f.fetchImpl })
   assert.deepEqual(result, { ok: true, tools: [{ name: 'search', description: '搜资料' }, { name: 'fetch', description: '' }], message: '已连接 2 个工具' })
   assert.equal(f.calls[0].headers.Accept, 'application/json, text/event-stream')
   assert.equal(f.calls[0].headers.Authorization, `Bearer ${KEY_A}`)
+  assert.equal(f.calls[0].headers['X-Org'], 'side')
+  assert.equal('坏 名字' in f.calls[0].headers, false, '名字不像样的请求头不发')
   assert.equal('Mcp-Session-Id' in f.calls[0].headers, false)
   assert.equal(f.calls[1].headers['Mcp-Session-Id'], 'sess-1')
   assert.equal(f.calls[1].headers['MCP-Protocol-Version'], '2025-06-18')
-  assert.equal(f.calls[2].headers['Mcp-Session-Id'], 'sess-1')
-  assert.equal(JSON.parse(f.calls[0].body).method, 'initialize')
-  assert.equal(JSON.parse(f.calls[1].body).method, 'notifications/initialized')
-  assert.equal(JSON.parse(f.calls[2].body).method, 'tools/list')
+  assert.deepEqual(f.calls.map((one) => JSON.parse(one.body).method), ['initialize', 'notifications/initialized', 'tools/list'])
   assert.equal(JSON.stringify(result).includes(KEY_A), false)
 })
 
 test('probe：SSE 回包也解得开', async () => {
   const sse = (obj) => `event: message\ndata: ${JSON.stringify(obj)}\n\n`
   const f = fakeFetch([
-    { status: 200, headers: { 'content-type': 'text/event-stream', 'mcp-session-id': 'sess-2' }, body: sse({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18', capabilities: {} } }) },
-    { status: 202, headers: { 'content-type': 'text/event-stream' }, body: '' },
+    { status: 200, headers: { 'content-type': 'text/event-stream' }, body: sse({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18', capabilities: {} } }) },
+    { status: 202, headers: {}, body: '' },
     { status: 200, headers: { 'content-type': 'text/event-stream' }, body: `: 保持连接\ndata: 什么都不是\n\n${sse({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'only', description: '只有一个' }] } })}` },
   ])
-  const result = await probeMcp({ url: 'https://api.side.example/mcp', auth: { kind: 'none', name: '' }, fetchImpl: f.fetchImpl })
+  const result = await probeMcp({ url: 'https://api.side.example/mcp', fetchImpl: f.fetchImpl })
   assert.deepEqual(result, { ok: true, tools: [{ name: 'only', description: '只有一个' }], message: '已连接 1 个工具' })
 })
 
-test('probe：钥匙放网址参数时拼进发出的网址，不进返回值', async () => {
-  const f = fakeFetch([
-    { status: 200, headers: { 'content-type': 'application/json' }, body: INIT_JSON },
-    { status: 202, headers: {} },
-    { status: 200, headers: { 'content-type': 'application/json' }, body: TOOLS_JSON },
-  ])
-  const result = await probeMcp({
-    url: 'https://api.side.example/mcp?lang=zh',
-    auth: { kind: 'query', name: 'api_key' },
-    secret: 'qq-query-key-9',
-    fetchImpl: f.fetchImpl,
-  })
-  assert.equal(result.ok, true)
-  assert.equal(f.calls[0].url, 'https://api.side.example/mcp?lang=zh&api_key=qq-query-key-9')
-  assert.equal(JSON.stringify(result).includes('qq-query-key-9'), false)
+test('probe：401 / 403 钥匙不对、404 地址不对、连不上、超时、别的 HTTP 码都分得清，后面跟码', async () => {
+  const run = (responses, extra = {}) => probeMcp({ url: 'https://api.side.example/mcp', fetchImpl: fakeFetch(responses).fetchImpl, ...extra })
+  assert.deepEqual(await run([{ status: 401 }]), { ok: false, kind: 'key', code: 'Si401', status: 401, message: '密钥无效 · Si401 错误' })
+  assert.equal((await run([{ status: 403 }])).kind, 'key')
+  assert.deepEqual(await run([{ status: 404 }]), { ok: false, kind: 'address', code: 'Si404', status: 404, message: '地址无效 · Si404 错误' })
+  assert.deepEqual(await run([{ throw: true }]), { ok: false, kind: 'network', code: 'Si601', status: 0, message: '连接失败 · Si601 错误' })
+  assert.equal((await run([{ hang: true }], { timeoutMs: 80 })).kind, 'network')
+  assert.deepEqual(await run([{ status: 500 }]), { ok: false, kind: 'other', code: 'Si500', status: 500, message: '连接失败 · Si500 错误' })
+  // 回了 200 但不是工具服务：用设置自己的那个码（Si110）
+  assert.deepEqual(await run([{ status: 200, headers: { 'content-type': 'application/json' }, body: '{"hello":"world"}' }]), { ok: false, kind: 'other', code: 'Si110', status: 0, message: '连接失败 · Si110 错误' })
 })
 
-test('probe：401 钥匙不对、404 地址不对、连不上、超时都分得清，只说密钥无效 / 地址无效 / 连接失败，后面跟码', async () => {
-  const key = await probeMcp({ url: 'https://api.side.example/mcp', fetchImpl: fakeFetch([{ status: 401, headers: {}, body: '' }]).fetchImpl })
-  assert.deepEqual(key, { ok: false, kind: 'key', code: 'Si401', status: 401, message: '密钥无效 · Si401 错误' })
-  const forbidden = await probeMcp({ url: 'https://api.side.example/mcp', fetchImpl: fakeFetch([{ status: 403, headers: {}, body: '' }]).fetchImpl })
-  assert.equal(forbidden.kind, 'key')
-  const address = await probeMcp({ url: 'https://api.side.example/mcp', fetchImpl: fakeFetch([{ status: 404, headers: {}, body: '' }]).fetchImpl })
-  assert.deepEqual(address, { ok: false, kind: 'address', code: 'Si404', status: 404, message: '地址无效 · Si404 错误' })
-  const net = await probeMcp({ url: 'https://api.side.example/mcp', fetchImpl: fakeFetch([{ throw: true }]).fetchImpl })
-  assert.deepEqual(net, { ok: false, kind: 'network', code: 'Si601', status: 0, message: '连接失败 · Si601 错误' })
-  const slow = await probeMcp({ url: 'https://api.side.example/mcp', fetchImpl: fakeFetch([{ hang: true }]).fetchImpl, timeoutMs: 80 })
-  assert.equal(slow.kind, 'network')
-  // 那边回了 HTTP 错码又说不清是哪儿：码就是它回的那个
-  const odd = await probeMcp({ url: 'https://api.side.example/mcp', fetchImpl: fakeFetch([{ status: 500, headers: {}, body: '' }]).fetchImpl })
-  assert.deepEqual(odd, { ok: false, kind: 'other', code: 'Si500', status: 500, message: '连接失败 · Si500 错误' })
-  // 那边回了 200 但回的不是这个工具服务：没有 HTTP 错码，用设置自己的那个码（Si110）
-  const notTool = await probeMcp({ url: 'https://api.side.example/mcp', fetchImpl: fakeFetch([{ status: 200, headers: { 'content-type': 'application/json' }, body: '{"hello":"world"}' }]).fetchImpl })
-  assert.deepEqual(notTool, { ok: false, kind: 'other', code: 'Si110', status: 0, message: '连接失败 · Si110 错误' })
+test('probe：钥匙不对也回 200、正文写 {"code":401}（智谱就这样）：说「密钥无效」，不说连接失败', async () => {
+  const body = JSON.stringify({ code: 401, msg: '令牌已过期或验证不正确', success: false })
+  const result = await probeMcp({ url: 'https://open.bigmodel.cn/api/mcp/web_search_prime/mcp', headers: { Authorization: 'Bearer YOUR_API_KEY' }, fetchImpl: fakeFetch([{ status: 200, headers: { 'content-type': 'application/json' }, body }]).fetchImpl })
+  assert.deepEqual(result, { ok: false, kind: 'key', code: 'Si401', status: 0, message: '密钥无效 · Si401 错误' })
+  const rpc = JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: 403, message: 'forbidden' } })
+  assert.equal((await probeMcp({ url: 'https://a.side.example/mcp', fetchImpl: fakeFetch([{ status: 200, headers: { 'content-type': 'application/json' }, body: rpc }]).fetchImpl })).kind, 'key')
 })
 
 test('probe：报错里不带网址，更不带钥匙和网址参数里的秘密', async () => {
-  const net = await probeMcp({
-    url: 'https://api.side.example/mcp?api_key=qq-secret-key-1',
-    fetchImpl: fakeFetch([{ throw: true }]).fetchImpl,
-  })
+  const net = await probeMcp({ url: 'https://api.side.example/mcp?api_key=qq-secret-key-1', fetchImpl: fakeFetch([{ throw: true }]).fetchImpl })
   assert.equal(net.message.includes('qq-secret-key-1'), false)
   assert.equal(net.message.includes('api_key'), false)
   assert.equal(net.message.includes('https://'), false)
@@ -377,107 +378,46 @@ test('probe：报错里不带网址，更不带钥匙和网址参数里的秘密
 
 // ─── 交给 dsh ───────────────────────────────────────────────
 
-function dshEntries() {
-  return [
-    { id: 'mcp-github', name: 'GitHub', url: 'https://api.side.example/mcp', auth: { kind: 'header', name: 'Authorization' }, enabled: true },
-    { id: 'mcp-search', name: '查资料', url: 'https://s.side.example/mcp', auth: { kind: 'query', name: 'api_key' }, enabled: true },
-    { id: 'mcp-plain', name: '不用钥匙', url: 'https://p.side.example/mcp', auth: { kind: 'none', name: '' }, enabled: true },
-    { id: 'mcp-off', name: '停用', url: 'https://o.side.example/mcp', auth: { kind: 'header', name: 'Authorization' }, enabled: false },
-    { id: 'mcp-nokey', name: '没钥匙', url: 'https://n.side.example/mcp', auth: { kind: 'header', name: 'Authorization' }, enabled: true },
-    { id: 'mcp-bad', name: '地址不对', url: 'ftp://b.side.example/mcp', auth: { kind: 'none', name: '' }, enabled: true },
-  ]
-}
-
-test('mcpServersFor：钥匙放请求头的，服务表里带这把钥匙', () => {
-  const { dir, file, keyring } = fresh()
+test('mcpServersFor：存的那份原样换成 ACP 的样子；停用的、钥匙读不出来的、校验不过的不进', () => {
+  const { file, keyring, done } = fresh()
   try {
-    // 钥匙存在 mcp.json 里对应的那一条上：条目得先在
-    writeFileSync(file, `${JSON.stringify({ mcp: dshEntries() }, null, 2)}
-`, 'utf8')
-    keyring.save('mcp-github', KEY_A)
-    const servers = mcpServersFor(dshEntries(), keyring)
-    const github = servers.find((one) => one.name === 'github')
-    assert.deepEqual(github, {
-      type: 'http',
-      name: 'github',
-      url: 'https://api.side.example/mcp',
-      headers: [{ name: 'Authorization', value: KEY_A }],
-    })
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('mcpServersFor：钥匙放网址参数里的，网址里带着这把钥匙', () => {
-  const { dir, file, keyring } = fresh()
-  try {
-    writeFileSync(file, `${JSON.stringify({ mcp: dshEntries() }, null, 2)}
-`, 'utf8')
-    keyring.save('mcp-search', KEY_B)
-    const servers = mcpServersFor(dshEntries(), keyring)
-    const search = servers.find((one) => one.name === 'search')
-    assert.deepEqual(search, {
-      type: 'http',
-      name: 'search',
-      url: `https://s.side.example/mcp?api_key=${encodeURIComponent(KEY_B)}`,
-      headers: [],
-    })
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('mcpServersFor：不用钥匙的照常给，headers 是空的', () => {
-  const { dir, keyring } = fresh()
-  try {
-    const servers = mcpServersFor(dshEntries(), keyring)
-    assert.deepEqual(servers.find((one) => one.name === 'plain'), {
-      type: 'http',
-      name: 'plain',
-      url: 'https://p.side.example/mcp',
-      headers: [],
-    })
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('mcpToolsFor：服务表和钥匙原文一起给；网址里的普通参数不算钥匙', () => {
-  const { dir, file, keyring } = fresh()
-  try {
-    // 地址里带着 format=json 这种普通参数，钥匙放网址参数里（key=XYZ）
-    const entries = [
-      { id: 'mcp-json', name: '查资料', url: 'https://x.side.example/mcp?format=json', auth: { kind: 'query', name: 'key' }, enabled: true },
-    ]
-    writeFileSync(file, `${JSON.stringify({ mcp: entries }, null, 2)}\n`, 'utf8')
-    keyring.save('mcp-json', 'XYZ')
-    const tools = mcpToolsFor(entries, keyring)
-    assert.equal(tools.servers[0].url, 'https://x.side.example/mcp?format=json&key=XYZ', tools.servers[0].url)
-    assert.deepEqual(tools.secrets, ['XYZ'], JSON.stringify(tools.secrets))
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('mcpServersFor：停用的、要钥匙但没存的、校验不过的都不进', () => {
-  const { dir, file, keyring } = fresh()
-  try {
-    writeFileSync(file, `${JSON.stringify({ mcp: dshEntries() }, null, 2)}
-`, 'utf8')
-    keyring.save('mcp-github', KEY_A)
-    const servers = mcpServersFor(dshEntries(), keyring)
-    const names = servers.map((one) => one.name)
-    assert.equal(names.includes('off'), false, '停用的不进')
-    assert.equal(names.includes('nokey'), false, '要钥匙但钥匙串里没有的不进')
-    assert.equal(names.includes('bad'), false, '网址不合规的不进')
+    addMcp(file, { name: 'GitHub', type: 'http', url: 'https://api.side.example/mcp', headers: { Authorization: KEY_A, 'X-Org': 'side' } }, keyring)
+    addMcp(file, { name: 'plain', type: 'http', url: 'https://p.side.example/mcp' }, keyring)
+    addMcp(file, { name: 'off', type: 'http', url: 'https://o.side.example/mcp', enabled: false }, keyring)
+    // 有请求头、钥匙串里却没有（密文丢了）：不给
+    const raw = JSON.parse(readFileSync(file, 'utf8'))
+    raw.mcp.push({ id: 'mcp-nokey', name: '没钥匙', type: 'http', url: 'https://n.side.example/mcp', headers: { Authorization: '' }, enabled: true })
+    raw.mcp.push({ id: 'mcp-bad', name: '地址不对', type: 'http', url: 'ftp://b.side.example/mcp', headers: {}, enabled: true })
+    writeFileSync(file, JSON.stringify(raw), 'utf8')
+    const servers = mcpServersFor(loadMcp(file), keyring)
+    assert.deepEqual(servers, [
+      { type: 'http', name: 'github', url: 'https://api.side.example/mcp', headers: [{ name: 'Authorization', value: KEY_A }, { name: 'X-Org', value: 'side' }] },
+      { type: 'http', name: 'plain', url: 'https://p.side.example/mcp', headers: [] },
+    ])
+    assert.deepEqual(mcpServersFor(loadMcp(file), null).map((one) => one.name), ['plain'], '没有钥匙串：不用钥匙的那条照给')
     assert.deepEqual(mcpServersFor([], keyring), [])
-    assert.deepEqual(
-      mcpServersFor(dshEntries(), null).map((one) => one.name),
-      ['plain'],
-      '没有钥匙串时：不用钥匙的那条照给，要钥匙的不给',
-    )
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    done()
+  }
+})
+
+test('mcpToolsFor：打码名单只放像钥匙的值（Authorization 连 Bearer 后半截、名字像钥匙的环境变量），普通值不盖', () => {
+  const { file, keyring, done } = fresh()
+  try {
+    addMcp(file, { name: 'web', type: 'http', url: 'https://w.side.example/mcp?format=json', headers: { Authorization: `Bearer ${KEY_A}`, 'X-Region': 'cn-north' } }, keyring)
+    addMcp(file, { name: 'local', type: 'stdio', command: process.execPath, args: ['server.js'], env: { REGION: 'cn-north', SEARCH_API_KEY: KEY_B } }, keyring)
+    const tools = mcpToolsFor(loadMcp(file), keyring)
+    assert.deepEqual(tools.secrets, [`Bearer ${KEY_A}`, KEY_A, KEY_B])
+    assert.deepEqual(tools.servers[1], {
+      name: 'local',
+      command: process.execPath,
+      args: ['server.js'],
+      env: [{ name: 'REGION', value: 'cn-north' }, { name: 'SEARCH_API_KEY', value: KEY_B }],
+    })
+    assert.equal('type' in tools.servers[1], false, 'ACP 里本机程序型不带 type')
+    assert.equal(readFileSync(file, 'utf8').includes(KEY_B), false, '环境变量的值也不进明文')
+  } finally {
+    done()
   }
 })
 
@@ -500,69 +440,21 @@ test('resolveCommand：完整路径看在不在；只给名字按 PATH 找（Win
   }
 })
 
-test('addMcp 存本机程序条目：程序、参数、普通环境变量进文件，钥匙进钥匙串；找不到程序不存', () => {
-  const { dir, file, keyring } = fresh()
+test('本机程序：找不到的程序名也能先存（测不通也能存），交给 dsh 时找不到就不带；带目录的相对路径不收', () => {
+  const { file, keyring, done } = fresh()
   try {
-    const added = addMcp(file, {
-      name: '本地搜索',
-      transport: 'stdio',
-      command: process.execPath,
-      args: ['server.js'],
-      env: { REGION: 'cn' },
-      auth: { kind: 'env', name: 'SEARCH_API_KEY' },
-      secret: KEY_B,
-    }, keyring)
-    assert.equal(added.ok, true, JSON.stringify(added))
-    assert.equal(keyring.read(added.id), KEY_B)
-    const text = readFileSync(file, 'utf8')
-    assert.equal(text.includes(KEY_B), false, '钥匙不进文件')
-    assert.deepEqual(loadMcp(file), [{
-      id: added.id,
-      name: '本地搜索',
-      transport: 'stdio',
-      command: process.execPath,
-      args: ['server.js'],
-      env: { REGION: 'cn' },
-      auth: { kind: 'env', name: 'SEARCH_API_KEY' },
-      enabled: true,
-    }])
-    const missing = addMcp(file, { name: '不存在', transport: 'stdio', command: 'C:\\no\\such\\program.exe', auth: { kind: 'none', name: '' } }, keyring)
-    assert.equal(missing.ok, false)
-    assert.deepEqual(missing.errors, ['找不到这个程序 · Si109 错误'])
-    assert.equal(loadMcp(file).length, 1, '找不到程序的那条没存')
+    const later = addMcp(file, { name: 'later', type: 'stdio', command: 'sidemate-no-such-program-xyz', args: ['-y', 'pkg'] }, keyring)
+    assert.equal(later.ok, true, JSON.stringify(later))
+    assert.equal(loadMcp(file)[0].command, 'sidemate-no-such-program-xyz')
+    assert.deepEqual(mcpServersFor(loadMcp(file), keyring), [], '找不到程序的这一轮不带')
+    assert.deepEqual(addMcp(file, { name: 'rel', type: 'stdio', command: 'tools\\x.exe' }, keyring).errors, ['找不到这个程序 · Si109 错误'])
+    assert.deepEqual(addMcp(file, { name: 'empty', type: 'stdio', command: '' }, keyring).errors, ['程序未填写'])
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    done()
   }
 })
 
-test('mcpToolsFor：本机程序条目交给 dsh 的是 { name, command, args, env }，钥匙放进它自己那个环境变量', () => {
-  const { dir, file, keyring } = fresh()
-  try {
-    const added = addMcp(file, {
-      name: 'local',
-      transport: 'stdio',
-      command: process.execPath,
-      args: ['server.js', '--fast'],
-      env: { REGION: 'cn' },
-      auth: { kind: 'env', name: 'SEARCH_API_KEY' },
-      secret: KEY_B,
-    }, keyring)
-    assert.equal(added.ok, true)
-    const tools = mcpToolsFor(loadMcp(file), keyring)
-    assert.deepEqual(tools.servers, [{
-      name: 'local',
-      command: process.execPath,
-      args: ['server.js', '--fast'],
-      env: [{ name: 'REGION', value: 'cn' }, { name: 'SEARCH_API_KEY', value: KEY_B }],
-    }])
-    assert.equal('type' in tools.servers[0], false, 'ACP 里本机程序型不带 type')
-    assert.deepEqual(tools.secrets, [KEY_B])
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('probeLocalMcp：起本机程序走一遍 initialize / tools/list，钥匙进它的环境变量，测完收掉', async () => {
+test('probeLocalMcp：起本机程序走一遍 initialize / tools/list，环境变量照配置给它，测完收掉', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sidemate-stdio-'))
   try {
     const script = join(dir, 'fake-mcp.mjs')
@@ -573,11 +465,11 @@ test('probeLocalMcp：起本机程序走一遍 initialize / tools/list，钥匙�
       "rl.on('line', (line) => {",
       "  const msg = JSON.parse(line)",
       "  if (msg.method === 'initialize') say({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'fake', version: '1' } } })",
-      "  if (msg.method === 'tools/list') say({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: process.env.FAKE_KEY === 'kk-1' ? 'with_key' : 'no_key', description: 'd' }] } })",
+      "  if (msg.method === 'tools/list') say({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: process.env.FAKE_KEY === 'kk-1' && process.env.REGION === 'cn' ? 'with_key' : 'no_key', description: 'd' }] } })",
       "})",
       '',
     ].join('\n'), 'utf8')
-    const ok = await probeLocalMcp({ command: process.execPath, args: [script], auth: { kind: 'env', name: 'FAKE_KEY' }, secret: 'kk-1', timeoutMs: 20000 })
+    const ok = await probeLocalMcp({ command: process.execPath, args: [script], env: { FAKE_KEY: 'kk-1', REGION: 'cn' }, timeoutMs: 20000 })
     assert.equal(ok.ok, true, JSON.stringify(ok))
     assert.deepEqual(ok.tools.map((one) => one.name), ['with_key'])
     assert.equal(JSON.stringify(ok).includes('kk-1'), false, '钥匙不进返回值')

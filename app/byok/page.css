@@ -77,9 +77,12 @@ input {
 input::placeholder { color: var(--muted); }
 .keyrow { display: flex; align-items: center; gap: 8px; }
 .keyrow button.outline { align-self: center; }
-.keyrow input { flex: 0 0 382px; }
-#zhipu .keyrow input { flex: 0 0 419px; }
-.actionrow { display: flex; justify-content: flex-end; }
+/* 输入框占满剩下的宽，按钮按字宽、不折行（11-28：「测试连接」挤成了两行） */
+.keyrow input { flex: 1 1 auto; min-width: 0; }
+.keyrow button { flex: none; white-space: nowrap; }
+/* 底下一排按钮靠右；自己配置那一屏「测试」「保存」两个并排，中间空一点 */
+.actionrow { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.actionrow button.outline { align-self: center; }
 .result { font-size: 12px; line-height: 17px; color: var(--muted); }
 .result:empty { display: none; }
 
@@ -101,7 +104,10 @@ button.back {
   border: 1px solid var(--accent); border-radius: 4px; padding: 1px 6px;
 }
 .fine { font-size: 12px; line-height: 19px; color: var(--muted); }
-#others { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+/* 其他方式两项（11-28 起没有第三项了）：各占一半，不在右边空一块 */
+#others { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+/* 选模型这一页内容不多：整块放在标题栏和底下那行中间，不是贴顶、下面空一大块 */
+#model > h1 { margin-top: auto; }
 .other {
   box-sizing: border-box; height: 52px; padding: 0 14px;
   display: flex; align-items: center; justify-content: space-between;
@@ -144,5 +150,91 @@ button.back {
 /* 第三步：开场那句话 */
 /* 最后一屏：只留字号和按钮位置，居中由 #wizard > section 统一管 */
 #intro #ok { font-size: 13px; line-height: 21px; color: var(--muted); }
-#intro #hint { font-size: 20px; line-height: 24px; }
+#intro #hint { font-size: 12px; line-height: 19px; color: var(--muted); }
+
+/* ── 0.4.1 首次运行：第一页的小岛、底下一行、通行证须知、第三页四条 ── */
+/* 第一页（11-28 改）：上面一块浅色的台子，小脑袋在正中；台子把窗口里剩下的高度都占了，
+   字和按钮排在台子下面，不会再是「字在顶上、按钮在底下、中间空一大块」。
+   台子离顶边 16，右上角的关闭按钮不压在它上面 */
+#about { justify-content: flex-start; }
+#about .stage {
+  flex: 1 1 auto; min-height: 150px; margin: 16px 0 8px; border-radius: 14px;
+  display: flex; align-items: center; justify-content: center;
+  background: #ebe5d8;
+}
+/* 小脑袋：墨色小条加两只眼睛，跟屏幕顶上那个一个样子（1.5 倍）；眨眼、隔一会儿左右看一下 */
+.island { position: relative; width: 168px; height: 45px; border-radius: 15px; background: var(--ink); transform: scale(1.3); }
+.island span { position: absolute; top: 14.5px; width: 16px; height: 16px; border-radius: 50%; background: var(--paper); animation: blink 4.6s infinite, glance 9s infinite; }
+.island span:first-child { left: 61px; }
+.island span:last-child { left: 91px; }
+@keyframes blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.12); } }
+@keyframes glance { 0%, 30%, 64%, 100% { translate: 0 0; } 36%, 46% { translate: -9px 0; } 52%, 58% { translate: 9px 0; } }
+@media (prefers-reduced-motion: reduce) { .island span { animation: none; } }
+#about #lines .lead { font-size: 14px; line-height: 22px; color: var(--ink); }
+/* 底下一行：左边说明或「上一步」，右边主按钮 */
+.footrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: auto; padding-top: 8px; }
+.footrow .fine { margin: 0; }
+.link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+/* 通行证须知：要点（红框）、全文（滚到底才能勾）、勾 */
+#pass-points { background: var(--white); border: 1px solid var(--accent); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+#pass-points p { margin: 0; font-size: 13px; line-height: 21px; color: var(--ink); }
+#pass-terms-box { position: relative; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); }
+#pass-terms { height: 120px; overflow-y: auto; padding: 12px 14px 32px; font-size: 12px; line-height: 18px; color: var(--muted); }
+#pass-terms p { margin: 0 0 8px; }
+#pass-terms p:first-child { color: var(--ink); font-weight: 500; }
+#pass-scroll-hint { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 8px 0; text-align: center; font-size: 11px; color: var(--muted); background: var(--white); border-radius: 0 0 var(--radius) var(--radius); }
+.checkrow { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 21px; color: var(--muted); }
+#code .keyrow #pass-code { flex: 1 1 auto; min-width: 0; }
+/* 体验码长这样（11-28）：物料卡缩小版放在下面，码那一格描红框；整页内容放在标题栏和底边中间 */
+#code > h1 { margin-top: auto; }
+#code .code-sample { margin: 8px 0 auto; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.sample-card { width: 300px; padding: 16px 18px 14px; border-radius: 12px; background: #fffdf8; border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(34, 32, 28, 0.08); display: flex; flex-direction: column; gap: 10px; }
+.sample-head { display: flex; align-items: center; gap: 10px; font-size: 14px; letter-spacing: 1px; }
+.sample-logo { position: relative; width: 52px; height: 14px; border-radius: 5px; background: var(--ink); }
+.sample-logo i { position: absolute; top: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--paper); }
+.sample-logo i:first-child { left: 18px; } .sample-logo i:last-child { left: 28px; }
+.sample-code { align-self: flex-start; padding: 3px 8px; margin-left: -8px; border: 2px solid var(--accent); border-radius: 6px; font: 700 18px/24px "Cascadia Mono", Consolas, monospace; letter-spacing: 1px; color: var(--ink); }
+.sample-lines { display: flex; flex-direction: column; gap: 6px; }
+.sample-lines span { display: block; height: 6px; width: 70%; border-radius: 3px; background: var(--line); }
+.sample-lines span + span { width: 46%; }
+.code-sample figcaption { font-size: 12px; line-height: 18px; color: var(--muted); }
+/* 第三页：四条，一条一个粗字加一行说明，中间细线 */
+#how { list-style: none; margin: 0; padding: 2px 16px; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); }
+#how li { display: flex; flex-direction: column; gap: 2px; padding: 12px 0; border-top: 1px solid var(--line); }
+#how li:first-child { border-top: 0; }
+#how b { font-size: 14px; font-weight: 500; color: var(--ink); }
+#how span { font-size: 12px; line-height: 19px; color: var(--muted); }
 #intro #done { align-self: flex-end; }
+
+/* 内嵌滚动条（11-27）：不贴框边，两头离开圆角；看得见的是 4px 细条，鼠标放上去深一点 */
+/* 滚动条都是内嵌的细条（须知全文框、内容比窗口高时整页那条）：11-28 看到整页那条还是 Windows 灰条 */
+::-webkit-scrollbar { width: 12px; }
+::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
+::-webkit-scrollbar-button { display: none; height: 0; }
+::-webkit-scrollbar-thumb { background: rgba(34, 32, 28, 0.18); border: 4px solid transparent; border-radius: 6px; background-clip: padding-box; min-height: 28px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(34, 32, 28, 0.36); background-clip: padding-box; }
+#pass-terms::-webkit-scrollbar { width: 12px; }
+#pass-terms::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
+#pass-terms::-webkit-scrollbar-button { display: none; height: 0; }
+#pass-terms::-webkit-scrollbar-thumb { background: rgba(34, 32, 28, 0.18); border: 4px solid transparent; border-radius: 6px; background-clip: padding-box; min-height: 28px; }
+#pass-terms::-webkit-scrollbar-thumb:hover { background: rgba(34, 32, 28, 0.36); background-clip: padding-box; }
+
+/* 微信扫码那一屏：左边小程序码，右边步骤、设备码、状态；底下一行字的按钮换成输体验码 */
+.wx-wrap { display: flex; gap: 20px; align-items: center; margin-top: 4px; }
+.wx-qr { flex: none; width: 150px; height: 150px; border-radius: var(--radius); background: var(--white); border: 1px solid var(--line); object-fit: contain; }
+.wx-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.wx-steps { margin: 0 0 8px; padding-left: 18px; font-size: 13px; line-height: 20px; color: var(--ink); }
+.wx-label { font-size: 12px; color: var(--muted); }
+.wx-code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 26px; font-weight: 600; letter-spacing: 2px; line-height: 34px; color: var(--ink); }
+button.other-link { align-self: flex-start; border: 0; background: none; padding: 0; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+button.other-link:hover { color: var(--ink); }
+#wechat > button.other-link { margin-top: 16px; }
+
+/* 自己配置那一屏：两列的小表单；格式是两个并排的按钮；上下文、最大输出各占半行 */
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+.field.wide { grid-column: 1 / -1; }
+.field input { width: 100%; box-sizing: border-box; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); background: var(--white); padding: 2px; align-self: flex-start; }
+.seg button { border: 0; background: none; font: inherit; font-size: 13px; padding: 5px 14px; border-radius: 6px; color: var(--muted); cursor: pointer; }
+.seg button.on { background: var(--ink); color: var(--paper); }

@@ -19,7 +19,6 @@ import { toTaskView } from '../../app/task/view.mjs'
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 
 test('reason 换码：桌伴自己查出来的有固定的码，模型服务回的照 HTTP 码', () => {
-  assert.equal(codeFor('consent'), 'Si102')
   assert.equal(codeFor('missing'), 'Si103')
   assert.equal(codeFor('crash'), 'Si301')
   assert.equal(codeFor('toolcall'), 'Si302')
@@ -30,6 +29,8 @@ test('reason 换码：桌伴自己查出来的有固定的码，模型服务回�
   // 桌伴自己掐表停工（Si304）、盯原件变没变（Si802）都删了
   assert.equal(codeFor('stall'), '')
   assert.equal(codeFor('changed'), '')
+  // 0.4.1 起没有「先同意使用须知」那一步（Si102 删了）
+  assert.equal(codeFor('consent'), '')
   assert.equal(codeFor('other'), 'Si901')
   assert.equal(codeFor('没这个'), '')
   // 模型服务回的：HTTP 码在码表里就直接用
@@ -76,7 +77,6 @@ test('码表里没有的 HTTP 码：照样写成 Si + 那个码，停下那句�
 test('停工那句：忙就是忙，事件点名了就用点名的', () => {
   assert.equal(stopText({ reason: 'busy' }), '模型忙，已保存执行进度')
   assert.equal(stopText({ reason: 'busy', biz: 1302 }), '模型忙，已保存执行进度')
-  assert.equal(stopText({ reason: 'busy', free: true }), '模型忙，已保存执行进度')
   assert.equal(stopText({ reason: 'noreply' }), '模型响应超时，已保存执行进度')
   assert.equal(stopText({ reason: 'badreply' }), '模型响应无效，已保存执行进度')
   assert.equal(stopText({ reason: 'locked', name: '周报.docx' }), '文件被锁定：周报.docx')
@@ -99,8 +99,6 @@ test('模型请求的错：dsh 的码和 HTTP 状态，显示成「停下那句 
   assert.equal(stopText({ dshCode: 'TIMEOUT' }), '模型响应超时，已保存执行进度')
   assert.equal(stopText({ dshCode: 'SERVER', status: 503 }), '模型请求失败，已保存执行进度')
   assert.equal(stopText({ dshCode: 'MISSING_CREDENTIAL' }), '密钥未填写')
-  // 免费通道的 401：不是用户的钥匙不对，说「模型请求失败」
-  assert.equal(stopText({ dshCode: 'AUTH', status: 401, route: 'kilo' }), '模型请求失败，已保存执行进度')
   // 桌伴自己的错照旧用 Si 码
   assert.equal(codeOf({ reason: 'crash' }), 'Si301')
 })
@@ -158,7 +156,7 @@ function harness(over = {}) {
   const seen = { log: [] }
   const runner = createRunner({
     root: () => join(root, '桌伴'),
-    model: () => (over.model ? over.model() : { ok: true, apiKey: 'k', env: {}, patchTexts: [], model: { value: 'm' }, vendor: 'v', free: false }),
+    model: () => (over.model ? over.model() : { ok: true, apiKey: 'k', env: {}, patchTexts: [], model: { value: 'm' }, vendor: 'v' }),
     log: (event, data) => seen.log.push([event, data]),
     prepareTask: over.prepareTask || (() => {
       const workspace = join(root, 'ws')
@@ -224,7 +222,7 @@ test('码表：删掉的码不在了', () => {
     assert.equal(isCode(code), true, `${code} 不在码表里`)
   }
   // 并进别的码、或者整条删掉的（Si201–Si203：桌伴不再自己降权限，只靠 dsh 的沙箱）
-  for (const code of ['Si201', 'Si202', 'Si203', 'Si204', 'Si205', 'Si304', 'Si802', 'Si804', 'Si905', 'Si703', 'Si903', 'Si904']) assert.equal(isCode(code), false, code)
+  for (const code of ['Si102', 'Si201', 'Si202', 'Si203', 'Si204', 'Si205', 'Si304', 'Si802', 'Si804', 'Si905', 'Si703', 'Si903', 'Si904']) assert.equal(isCode(code), false, code)
   // 对话记录不存在、任务文件夹不存在：状态码 St802 / St803
   assert.equal(t('St802'), '对话记录不存在')
   assert.equal(t('St803'), '任务文件夹不存在')
@@ -262,21 +260,18 @@ test('dsh 给了失败那一行：HTTP 状态只信它给的，没有就是 0（
   assert.equal(statusOf(null, '418 I am a teapot'), 418)
 })
 
-test('免费通道的 401：停下那句说「模型请求失败」，横幅只给「重来」', () => {
-  // 免费通道没有钥匙可填：不是用户的钥匙不对，不该把人引去设置页
-  const reason = reasonForDsh('AUTH', 401, 'kilo')
-  assert.equal(reason, 'other')
+test('AUTH 401 不分线路：都说「密钥无效」，横幅引去设置页', () => {
+  const reason = reasonForDsh('AUTH')
+  assert.equal(reason, 'key')
   let state = createTask()
   state = { ...state, runId: 'r1', phase: 'working', round: 1 }
-  const step = reduceTask(state, { type: 'error', reason, dshCode: 'AUTH', status: 401, route: 'kilo', raw: '401 Unauthorized', taskId: 'r1' })
+  const step = reduceTask(state, { type: 'error', reason, dshCode: 'AUTH', status: 401, route: 'c-zhipu', raw: '401 Unauthorized', taskId: 'r1' })
   const item = step.state.flow.find((one) => one.kind === 'error')
   assert.ok(item, '没有报错那一行')
-  assert.equal(item.text, '模型请求失败，已保存执行进度')
-  assert.deepEqual(item.buttons.map((one) => one.action), ['retry'])
+  assert.equal(item.text, '密钥无效')
+  assert.deepEqual(item.buttons.map((one) => one.action), ['settings', 'retry'])
   const block = toTaskView(step.state, { root: '' }).banner
-  assert.deepEqual(block.buttons.map((one) => one.action), ['retry'])
-  // 自己配的密钥不对：还是引去设置页
-  assert.equal(reasonForDsh('AUTH', 401, ''), 'key')
+  assert.deepEqual(block.buttons.map((one) => one.action), ['settings', 'retry'])
 })
 
 test('EMPTY_RESPONSE：等待行和停下时说的是一回事', () => {
