@@ -28,7 +28,7 @@ sidemate is developed on DeepSeek Harness. It sits at the top edge of the screen
 
 ## What it does
 
-- **Drop files, say a sentence, get a document**: drop Word, Excel or PDF files on the island and say what you want. It reads them, writes the result and hands back a Word, PowerPoint or Excel file, or a PDF if you ask. It does not make up times, places or numbers that are not in your materials; it writes "TBD" and tells you instead.
+- **Drop files, say a sentence, get a document**: drop Word, Excel or PDF files on the island and say what you want. It reads them, writes the result and hands back a Word, PowerPoint or Excel file. It does not make up times, places or numbers that are not in your materials; it writes "TBD" and tells you instead.
 - **Task window**: add a message while it works; each result is a card in the conversation that you can preview, save elsewhere or drag to the desktop; type again to keep refining.
 - **Preview**: read Word, PowerPoint, PDF, Excel, image and web files inside sidemate, with zoom and "Save as".
 - **Visuals in the conversation**: charts, flowcharts and formulas show up right in the reply; right-click a chart to save it as an image.
