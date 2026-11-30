@@ -36,6 +36,7 @@ import { createNewsEntry } from '../pet/news.mjs'
 import { appPaths, appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
 import { deviceIdentity, passHeaders } from '../models/sidepass-account.mjs'
 import { bindCounts, count } from '../usage/counts.mjs'
+import { bindUsageStore } from '../usage/index.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '..', '..')
@@ -343,6 +344,8 @@ else {
   app.whenReady().then(() => {
     // 每天的次数（任务结果、功能用量、稳定性、首次运行）记在 data\counts.json，分享统计数据时跟用量一起发
     bindCounts(dataPaths().counts)
+    // 用量记录（token、每一轮的结果）也在这里绑：以前只在设置窗第一次打开时绑，开机自启后没开过设置的那些任务一轮都没记
+    bindUsageStore(dataPaths().dir)
     // 事件循环卡顿观察：一直开着
     startStallWatch()
     // dsh 每轮干完留下的临时目录：起来时收拾一次。

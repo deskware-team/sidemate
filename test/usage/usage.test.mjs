@@ -343,3 +343,24 @@ test('做出了几个文件：只数模型交稿的，这一轮动过的文件�
   assert.equal(counted()['feature.sheet'], undefined, '这一轮动过的文件不算交稿')
   bindCounts(null)
 })
+
+test('任务编号：传进来的是对话目录的完整路径，只留最后一段，不同任务分得开，也不把用户名记下来', () => {
+  const dir = scratch('sm-usage-task-')
+  const file = join(dir, 'usage.json')
+  const store = createUsageStore({ file, now: () => NOV })
+  const base = 'C:\\Users\\zhangsanfeng\\AppData\\Local\\sidemate\\tasks'
+  store.add({ inputTokens: 1, task: `${base}\\20261130213831` }, '第一个任务')
+  store.add({ inputTokens: 1, task: `${base}\\20261130214502` }, '第二个任务')
+  store.add({ inputTokens: 1, task: 't-mfx1abc-q8z2kd' }, '还没记成对话的')
+  store.addRound({ outcome: 'done', task: `${base}\\20261130213831` })
+  store.addRound({ outcome: 'stopped', task: `${base}/20261130214502/` })
+  assert.deepEqual(store.read().map((one) => one.task), ['20261130213831', '20261130214502', 't-mfx1abc-q8z2kd'])
+  assert.deepEqual(store.rounds().map((one) => one.task), ['20261130213831', '20261130214502'])
+  assert.equal(readFileSync(file, 'utf8').includes('zhangsanfeng'), false, '用户名不落盘')
+})
+
+test('用量记录在主进程起来时就绑上，不等设置窗打开（开机自启后没开过设置的任务也要记）', () => {
+  const main = readFileSync(new URL('../../app/main/main.mjs', import.meta.url), 'utf8')
+  const ready = main.slice(main.indexOf('app.whenReady().then('))
+  assert.match(ready.slice(0, 2000), /bindUsageStore\(dataPaths\(\)\.dir\)/)
+})

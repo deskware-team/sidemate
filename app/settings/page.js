@@ -117,9 +117,7 @@ const userHandlers = {
   async onManagePcs() {
     openManageDialog({ qr: await window.settings.userWxacode() })
   },
-  // 体验码登录的那张小程序卡（11-28）
-  wxacode: () => window.settings.userWxacode(),
-  // 卡上「绑到微信」：走微信扫码登录，把这台电脑上的体验码一起带进微信账号，不用再输码
+  // 体验码登录的那张小程序卡上「绑到微信」：走微信扫码登录，把这台电脑上的体验码一起带进微信账号，不用再输码
   async onCarry() {
     if (!(await passTerms())) return
     const ok = await openWechatDialog({ title: t('userPage.carryTitle'), start: () => window.settings.userWechatStart({ carry: true }), poll: (poll) => window.settings.userWechatPoll(poll) })

@@ -403,7 +403,7 @@ ul.card {
   border: 1px solid var(--line); border-radius: var(--r-item); background: var(--wash);
 }
 .news-want:focus { outline: none; border-color: var(--sub); }
-.news-hint { font-size: var(--fs-tag); line-height: 15px; color: var(--note); }
+.news-hint { font-size: var(--fs-small); line-height: 17px; color: var(--note); }
 .news-when { display: flex; align-items: center; gap: 8px; }
 .news-days {
   height: 26px; padding: 4px 8px; font-family: inherit; font-size: 13px; line-height: 16px;
@@ -796,7 +796,6 @@ button.btn.dark:hover { border-color: var(--ink); opacity: .9; }
 .pass-note { margin: 4px 0 0; font-size: var(--fs-small); line-height: 19px; color: var(--ink-faint); }
 /* 体验码登录的：左边小程序码，右边两句话（11-28） */
 .pass-mini { display: flex; align-items: center; gap: 16px; }
-.pass-mini-qr { flex: none; width: 96px; height: 96px; border-radius: 8px; background: var(--face); border: 1px solid var(--line); object-fit: contain; }
 .pass-mini-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .pass-mini .pass-note { margin: 0; }
 /* 分享统计数据：左两行字，右开关（照「开机时自动打开桌伴」那张卡） */

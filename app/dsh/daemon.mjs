@@ -420,8 +420,10 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
     const servers = Array.isArray(mcpServers) ? mcpServers : []
     // 指纹只留哈希：服务表里有钥匙原文，不在内存里多存一份
     const stamp = createHash('sha256').update(JSON.stringify(servers)).digest('hex')
+    let replacing = false
     if (sessionId && loaded.has(String(sessionId))) {
       if (loaded.get(String(sessionId)) === stamp) return { sessionId }
+      replacing = true
       await request('session/close', { sessionId }).catch(() => null)
       loaded.delete(String(sessionId))
     }
@@ -431,9 +433,10 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
         try {
           resumed = await request('session/resume', { sessionId, cwd, mcpServers: list })
         } catch (error) {
-          // 已经开着（比如这个进程里别处接回过）：直接接着用
+          // 已经开着（比如这个进程里别处接回过）：直接接着用。
+          // 要是刚为了换服务表关过它、它还开着（没关掉），挂的还是旧那份：记成「不知道」，下一轮再关一次再接
           if (!/already active/i.test(String(error?.message || ''))) throw error
-          loaded.set(String(sessionId), stamp)
+          loaded.set(String(sessionId), replacing ? '' : stamp)
           return { sessionId }
         }
         const id = resumed?.sessionId || sessionId

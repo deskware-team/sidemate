@@ -172,6 +172,7 @@ function taskOf(peer, options = {}) {
     lowRoot: options.lowRoot,
     prompt: options.prompt ?? '说一声好了',
     sessionId: options.sessionId,
+    mcpServers: options.mcpServers,
     apiKey: options.apiKey ?? 'sidemate-test-key',
     model: options.model,
     // 用户给的文件：看图的会话再带上图片本身
@@ -465,6 +466,24 @@ test('常驻进程里接着说第二句：开着的会话不再 resume（dsh 会
     assert.equal((await third.handle.done).status, 'done', JSON.stringify(third.events))
     trace = readTrace(peer.tracePath)
     assert.equal(trace.filter((one) => one.kind === 'resume' && one.sessionId === sessionId).length, 1, JSON.stringify(trace))
+  })
+})
+
+test('MCP 变了要换会话、可 close 没关掉（resume 回 already active）：不当换好了，下一轮再关一次再接', { timeout: 120_000 }, async () => {
+  // 假对端收到 session/close 只回个空结果、会话还开着：跟 dsh 那头关不掉一样
+  const peer = fakePeer({})
+  await withOwnHome(async () => {
+    const workspace = scratch('sidemate-daemon-ws-')
+    const http = (name) => [{ type: 'http', name, url: `http://127.0.0.1:9/${name}`, headers: [] }]
+    const first = taskOf(peer, { taskId: 'mcp-one', workspace, prompt: '第一句' })
+    assert.equal((await first.handle.done).status, 'done')
+    const sessionId = first.handle.sessionId
+    const second = taskOf(peer, { taskId: 'mcp-two', workspace, prompt: '第二句', sessionId, mcpServers: http('a') })
+    assert.equal((await second.handle.done).status, 'done', JSON.stringify(second.events))
+    const third = taskOf(peer, { taskId: 'mcp-three', workspace, prompt: '第三句', sessionId, mcpServers: http('a') })
+    assert.equal((await third.handle.done).status, 'done', JSON.stringify(third.events))
+    const resumes = readTrace(peer.tracePath).filter((one) => one.kind === 'resume' && one.sessionId === sessionId)
+    assert.equal(resumes.length, 2, '第二句换的时候没换成，第三句还得再试一次')
   })
 })
 
