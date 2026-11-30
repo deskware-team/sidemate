@@ -145,7 +145,7 @@ function makeDocument() {
 }
 
 // 新建弹窗的那份表单（跟主进程 mcpForm(null) 一样）
-const NEW_FORM = { id: '', name: '', type: 'http', url: '', headers: [{ name: 'Authorization', saved: false }], command: '', args: '', env: [], enabled: true }
+const NEW_FORM = { id: '', name: '', type: 'http', url: '', headers: [{ name: 'Authorization', value: '' }], command: '', args: '', env: [], enabled: true }
 
 // 摆一个「加一个 MCP」弹窗出来，返回整棵弹窗树
 function openDialog() {
@@ -217,6 +217,31 @@ test('MCP 弹窗：不摆永远灰着的占位按钮', () => {
   probe.textContent = '＋ 检查器用的假按钮'
   dialog.append(probe)
   assert.equal(findAll(dialog, isPlaceholder).length, 1, '检查器能认出占位按钮（反向验证）')
+})
+
+// 11-30：值看得见才查得出自己少填了 Bearer（以前是密码框，存过的只写「已保存，留空不修改」）
+test('MCP 弹窗：值是明文框，改的时候显示存着的原文；Authorization 那格灰字提示带上 Bearer，别的名字不提示', () => {
+  const edit = { ...NEW_FORM, id: 'mcp-one', name: '搜索', url: 'https://a.example.test/mcp', headers: [{ name: 'Authorization', value: 'sk-abc' }, { name: 'X-Org', value: 'side' }] }
+  const h = harness(edit)
+  try {
+    const headerField = findNode(h.dialog, (one) => (one.children || []).some((kid) => kid.textContent === '请求头（选填）'))
+    const [authName, authValue, orgName, orgValue] = findAll(headerField, (one) => one.tagName === 'INPUT')
+    assert.equal(authValue.getAttribute('type'), 'text', '不是密码框')
+    assert.equal(authValue.value, 'sk-abc', '存着的原文直接显示')
+    assert.equal(orgValue.value, 'side')
+    assert.equal(authValue.getAttribute('placeholder'), '例如 Bearer 你的密钥')
+    assert.equal(orgValue.getAttribute('placeholder') || '', '', '别的请求头不提示')
+    assert.equal(findByText(h.dialog, '已保存，留空不修改'), null, '不再写「已保存，留空不修改」')
+    // 名字改了，提示跟着变
+    orgName.value = 'authorization'
+    orgName.dispatch('input')
+    assert.equal(orgValue.getAttribute('placeholder'), '例如 Bearer 你的密钥')
+    authName.value = 'X-Key'
+    authName.dispatch('input')
+    assert.equal(authValue.getAttribute('placeholder') || '', '')
+  } finally {
+    cleanup()
+  }
 })
 
 test('MCP 弹窗：钥匙那行不再摆「加密存在这台电脑上」那句小字', () => {

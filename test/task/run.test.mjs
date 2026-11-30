@@ -387,8 +387,11 @@ test('j 文件夹拖进来不记最近、在里面开干了才记；recent 只�
   h.runner.act({ type: 'send', text: '整理一下' })
   await settled(h.runner, 'done')
   assert.deepEqual(h.seen.recent[h.seen.recent.length - 1], [folder, 'C:/旧的'])
+  // 发出去了：小签上不再摆（在气泡里）；点一个不在列表里的「最近」什么都不变
+  const before = JSON.stringify(h.runner.view())
+  assert.equal(h.runner.view().tags.length, 0)
   h.runner.act({ type: 'recent', dir: 'C:/没在列表里' })
-  assert.equal(h.runner.view().tags.length, 2)
+  assert.equal(JSON.stringify(h.runner.view()), before)
   h.runner.act({ type: 'preview-folder', path: folder })
   assert.equal(h.seen.previewFolder, folder)
   h.seen.open = null

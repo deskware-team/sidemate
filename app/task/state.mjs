@@ -6,7 +6,7 @@ import { waitLine } from './wait.mjs'
 import { t } from '../copy/copy.mjs'
 import { rawText } from '../copy/line.mjs'
 import { codeOf, errorText, stopText } from './codes.mjs'
-import { pendingFiles } from './pending.mjs'
+import { pendingFiles, sentNames } from './pending.mjs'
 
 export { addRecent, fitName, fitPath } from './paths.mjs'
 export { toTaskView } from './view.mjs'
@@ -56,14 +56,18 @@ function startRun(state, prompt, runId, round, resume, cards, extra) {
   delete more.carry
   const said = typeof more.said === 'string' && more.said ? more.said : prompt
   const flow = state.flow.map((one) => ({ ...one, ask: false, buttons: [] }))
-  // 这一轮带的文件：先摆名字，工作区里那份拷贝到了再补上（见 chipsOf）
-  const files = state.files.map((one) => ({ name: one.name, path: '', kind: '' }))
+  // 这一轮带的文件：接着同一个会话说的只摆这一句新带的（发过的模型那边有，session.mjs 也只给新拷进去的）；
+  // 开新会话的（第一句、出错后、重来）全部重发，全摆。先摆名字，工作区里那份拷贝到了再补上（见 chipsOf）
+  const going = resume ? pendingFiles(state) : state.files
+  const files = going.map((one) => ({ name: one.name, path: '', kind: '' }))
   flow.push(item('user', said, round, [], { files }))
-  // 发下一句：输入框上方那行提示收起
-  const next = { ...state, phase: 'working', runId, prompt: carry ? state.prompt : prompt, round, flow, look: false, cards, startedAt: Date.now(), step: '', stepAt: 0, pulse: '', quietSince: 0, notice: null }
+  // 发下一句：输入框上方那行提示收起；挂着的都算发出去了（小签上不再摆）
+  const sent = state.files.map((one) => (one.sent === true ? one : { ...one, sent: true }))
+  const next = { ...state, phase: 'working', runId, prompt: carry ? state.prompt : prompt, round, flow, files: sent, look: false, cards, startedAt: Date.now(), step: '', stepAt: 0, pulse: '', quietSince: 0, notice: null }
   // utterance：用户要的那句。接着干的那句不算，用用户原来那句（用量的任务名看它）
   const utterance = carry && state.prompt ? state.prompt : prompt
-  const start = { runId, round, prompt, utterance, resume, place: { kind: state.place.kind, dir: state.place.dir }, files: state.files.map((one) => one.path), model: state.model ?? null, ...more }
+  // files：挂过的全部（工作区副本照这份对，小签上去掉的才删）；shown：这一句气泡里摆哪几份
+  const start = { runId, round, prompt, utterance, resume, place: { kind: state.place.kind, dir: state.place.dir }, files: state.files.map((one) => one.path), shown: going.map((one) => one.path), model: state.model ?? null, ...more }
 
   return result(next, 'work', '', { start })
 }
@@ -152,17 +156,24 @@ function setStep(state, line, at) {
 }
 
 // 挂上一批文件（拖进来的、贴的）：已经挂着的不重复，新的接在后面；没东西可挂返回 null。
+// 发过的那份等这一轮完了再拖一次：挪到后面重新挂上，跟下一句一起发（不然小签上看不见、拖了像没反应）；
+// 干活中又拖到这一轮刚带着的那份，照旧不重复挂。
+// 名字跟发过的撞了的记 sent: false（待发按名字对气泡，不记就当发过了）。
 // 干活中挂上的先不发：跟下一句、或者插进去的那句一起发出去（跟开工前拖进来一样）。
 function attach(state, list) {
-  const seen = new Set(state.files.map((one) => key(one.path)))
+  const taken = new Set((state.phase === 'working' ? state.files : pendingFiles(state)).map((one) => key(one.path)))
+  const said = sentNames(state)
+  const again = new Set()
   const fresh = []
   for (const one of list) {
-    if (!one || !one.path || seen.has(key(one.path))) continue
-    seen.add(key(one.path))
-    fresh.push(one)
+    if (!one || !one.path || taken.has(key(one.path))) continue
+    taken.add(key(one.path))
+    again.add(key(one.path))
+    fresh.push(said.has(one.name) ? { ...one, sent: false } : one)
   }
   if (!fresh.length) return null
-  return { ...state, phase: state.phase === 'empty' ? 'ready' : state.phase, files: [...state.files, ...fresh] }
+  const kept = state.files.filter((one) => !again.has(key(one.path)))
+  return { ...state, phase: state.phase === 'empty' ? 'ready' : state.phase, files: [...kept, ...fresh] }
 }
 
 // 装一次拖进来的东西；没东西可装返回 null。带文件夹就清空重装。
@@ -553,7 +564,11 @@ export function reduceTask(state, event) {
       const id = typeof event.id === 'string' ? event.id : ''
       const files = Array.isArray(event.files) ? event.files : []
       const one = item('steer', text, state.round, [], { steerId: id, status: '', files })
-      return result({ ...state, flow: [...state.flow, one] }, state.phase === 'working' ? 'work' : null)
+      // 跟这句一起发出去的那几份：从小签上走（任务文件夹还没建好、没拷进去的不算，留在小签上等下一句）
+      const went = new Set(files.map((f) => f?.name))
+      const waiting = new Set(pendingFiles(state))
+      const marked = state.files.map((f) => (waiting.has(f) && went.has(f.name) ? { ...f, sent: true } : f))
+      return result({ ...state, flow: [...state.flow, one], files: marked }, state.phase === 'working' ? 'work' : null)
     }
     // 插话走通了哪条路：steer 插进这一步了 / queue 排队等这轮干完
     case 'steer-status': {

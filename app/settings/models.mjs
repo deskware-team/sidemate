@@ -2,7 +2,7 @@
 // 不碰 electron，node --test 直接测。钥匙原文只留在 keyring，rows 和返回值里都不带。
 
 import { defaults, loadCatalog, removeEntry, removeModel as removeModelFromCatalog, saveCatalog, setDefault, updateEntry } from '../models/catalog.mjs'
-import { SIDEPASS_CONCURRENCY, isSidepass, passNote } from '../models/sidepass.mjs'
+import { SIDEPASS_CONCURRENCY, isSidepass } from '../models/sidepass.mjs'
 import { t } from '../copy/copy.mjs'
 
 // 默认那条选不了（没钥匙）时，页面顶上提醒这一句
@@ -29,8 +29,8 @@ function noteOf(entry, kind, { withKey, broken, maskedKey }) {
 const ORDER = { deepseek: 0, sidepass: 1, custom: 2 }
 
 // 每行的数据：id、kind、name、note、tags（名字旁的小标）、withKey、isDefault、canBeDefault、whyNot、buttons。
-// hasKey 是函数，passQuota 是通行证上一次问到的本周已用（可以没有）。
-export function modelRows({ catalog, hasKey, brokenKey, maskedKey, passQuota = null } = {}) {
+// hasKey 是函数。
+export function modelRows({ catalog, hasKey, brokenKey, maskedKey } = {}) {
   const base = catalog && Array.isArray(catalog.entries) ? catalog : defaults()
   const has = typeof hasKey === 'function' ? hasKey : () => false
   const isBroken = typeof brokenKey === 'function' ? brokenKey : () => false
@@ -39,13 +39,13 @@ export function modelRows({ catalog, hasKey, brokenKey, maskedKey, passQuota = n
     if (!entry) continue
     const kind = entry.kind === 'deepseek' ? 'deepseek' : isSidepass(entry) ? 'sidepass' : 'custom'
     const withKey = has(entry.id) === true
-    // 桌伴通行证：登录了才有这一行；登录、退出都在「用户」页，这一行只有「去用户页」
+    // 桌伴通行证：登录了才有这一行；只有名字和「去通行证页」（额度、有效期只在「通行证」页，这里不写）
     if (kind === 'sidepass') {
       if (!withKey) continue
       const isDefault = base.default?.entry === entry.id
       rows.push({
         id: entry.id, kind, name: entry.name || entry.id,
-        note: passNote(passQuota),
+        note: '',
         tags: isDefault ? [t('modelPage.tagDefault')] : [],
         withKey: true, broken: false, isDefault, canBeDefault: true, whyNot: null,
         concurrency: SIDEPASS_CONCURRENCY, canSetConcurrency: false, models: [],
@@ -61,6 +61,8 @@ export function modelRows({ catalog, hasKey, brokenKey, maskedKey, passQuota = n
       buttons.push({ id: 'change-key', label: t('modelPage.changeKey') })
       buttons.push({ id: 'remove-key', label: t('modelPage.removeKey') })
     }
+    // 没填密钥：先给「填写密钥」（点了展开密钥框）；一条能用的都没有时下面直接展开、不摆这个按钮
+    if (kind === 'deepseek' && !withKey) buttons.push({ id: 'change-key', label: t('modelPage.fillKey') })
     if (kind === 'custom') {
       buttons.push({ id: 'add-model', label: t('modelPage.addModel') })
       buttons.push({ id: 'remove', label: t('modelPage.remove') })
@@ -79,15 +81,26 @@ export function modelRows({ catalog, hasKey, brokenKey, maskedKey, passQuota = n
       isDefault,
       canBeDefault,
       whyNot: canBeDefault ? null : broken ? KEY_BROKEN_TEXT : WHY_NOT_KEY,
-      // 这一条线路同一时间最多几个请求：0 表示不限，都能改。
+      // 这一条线路同一时间最多几个请求：0 表示不限。用得了的才摆（没密钥的摆了也没用，还占地方）
       concurrency: Number.isInteger(entry.concurrency) && entry.concurrency > 0 ? entry.concurrency : 0,
-      canSetConcurrency: true,
+      canSetConcurrency: canBeDefault,
+      // DeepSeek 的密钥框一开始展不展开：一条能用的都没有才展开（下面统一算）
+      keyOpen: false,
       // 这一把钥匙底下的模型：界面上一个一个列出来，各自带一个「改」
       models: kind === 'custom'
         ? (entry.models || []).map((model) => ({ id: model.id, name: model.name || model.id }))
         : [],
       buttons,
     })
+  }
+  // DeepSeek 没填密钥：别的都用不了就直接展开密钥框（第一件事就是填它）；
+  // 别的能用（11-30：用着公司模型，DeepSeek 那个空框最抢眼）就收起来，只留「填写密钥」
+  if (!rows.some((row) => row.canBeDefault)) {
+    for (const row of rows) {
+      if (row.kind !== 'deepseek' || row.withKey) continue
+      row.keyOpen = true
+      row.buttons = row.buttons.filter((one) => one.id !== 'change-key')
+    }
   }
   // 次序：三块固定，同一类里照清单原来的先后
   return rows.map((row, i) => ({ row, i })).sort((a, b) => (ORDER[a.row.kind] - ORDER[b.row.kind]) || (a.i - b.i)).map((x) => x.row)
@@ -106,7 +119,6 @@ function viewOf(files, keyring, view) {
   return {
     hasKey:
       typeof given.hasKey === 'function' ? given.hasKey : (id) => keyring?.has(id) === true,
-    passQuota: given.passQuota ?? null,
   }
 }
 

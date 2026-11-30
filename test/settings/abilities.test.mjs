@@ -470,25 +470,29 @@ test('mcpStatus：只动那一个字段，结果只留四个字段；给 null �
   }
 })
 
-test('弹窗表单：新建给一排空着的 Authorization；改的时候一排排请求头只说存没存过值，不带值', () => {
+// 11-30：存过的值直接显示全文（以前只写「已保存，留空不修改」，看不出自己填的 Authorization 少了 Bearer）
+test('弹窗表单：新建给一排空着的 Authorization；改的时候请求头、环境变量、网址都带存着的原文', () => {
   const empty = mcpForm(null)
   assert.equal(empty.id, '')
   assert.equal(empty.type, 'http')
-  assert.deepEqual(empty.headers, [{ name: 'Authorization', saved: false }])
+  assert.deepEqual(empty.headers, [{ name: 'Authorization', value: '' }])
   assert.deepEqual(empty.env, [])
   const entry = { id: 'mcp-one', name: '另一家搜索', type: 'http', url: 'https://a.example.test/mcp?key=', headers: { Authorization: '', 'X-Org': '' }, enabled: false }
   const filled = mcpForm(entry, { type: 'http', url: 'https://a.example.test/mcp?key=kk', headers: { Authorization: 'Bearer kk', 'X-Org': '' } })
-  assert.equal(filled.url, 'https://a.example.test/mcp?key=', '网址里的钥匙打着码')
-  assert.deepEqual(filled.headers, [{ name: 'Authorization', saved: true }, { name: 'X-Org', saved: false }])
+  assert.equal(filled.url, 'https://a.example.test/mcp?key=kk', '网址带着钥匙原文')
+  assert.deepEqual(filled.headers, [{ name: 'Authorization', value: 'Bearer kk' }, { name: 'X-Org', value: '' }])
   assert.equal(filled.enabled, false)
-  assert.equal(JSON.stringify(filled).includes('kk'), false, '表单里没有钥匙')
+  // 钥匙串读不出来：值是空的，网址是打了码的那个
+  const unread = mcpForm(entry, null)
+  assert.equal(unread.url, 'https://a.example.test/mcp?key=')
+  assert.deepEqual(unread.headers, [{ name: 'Authorization', value: '' }, { name: 'X-Org', value: '' }])
   const local = mcpForm({ id: 'mcp-l', name: '本地', type: 'stdio', command: 'C:\\t\\s.exe', args: ['serve', '--fast'], env: { API_KEY: '' }, enabled: true }, { type: 'stdio', env: { API_KEY: 'x1' } })
   assert.equal(local.type, 'stdio')
   assert.equal(local.args, 'serve\n--fast')
-  assert.deepEqual(local.env, [{ name: 'API_KEY', saved: true }])
+  assert.deepEqual(local.env, [{ name: 'API_KEY', value: 'x1' }])
 })
 
-test('表单收成完整的一份：空着名字的、值空着又没存过的那排不要；值空着就用存着的；网址没改就用存着的完整网址', () => {
+test('表单收成完整的一份：照页面上看到的收，空着名字的、空着值的那排不要；网址还是打了码的那个就用存着的完整网址', () => {
   const base = { id: '', name: ' 另一家搜索 ', type: 'http', url: ' https://a.example.test/mcp ', enabled: true }
   assert.deepEqual(serverFromForm({ ...base, headers: [{ name: 'Authorization', value: ' Bearer abc ' }, { name: '', value: 'x' }, { name: 'X-Empty', value: '' }] }), {
     name: '另一家搜索', enabled: true, type: 'http', url: 'https://a.example.test/mcp', headers: { Authorization: 'Bearer abc' },
@@ -496,11 +500,11 @@ test('表单收成完整的一份：空着名字的、值空着又没存过的�
   // 名称没填：拿主机名、程序名
   assert.equal(serverFromForm({ ...base, name: '', headers: [] }).name, 'a.example.test')
   assert.equal(serverFromForm({ type: 'stdio', name: '', command: 'C:\\tools\\search.exe', args: '' }).name, 'search')
-  // 改的时候：值空着沿用旧值，网址还是打了码的那个就用旧的完整网址
+  // 改的时候：页面上显示着原文，清空了就是不要了（不再偷偷沿用旧值）；网址还是打了码的那个就用旧的完整网址
   const current = { id: 'mcp-one', name: '一', type: 'http', url: 'https://a.example.test/mcp?key=', headers: { Authorization: '', 'X-Org': '' }, enabled: true }
   const secrets = { url: 'https://a.example.test/mcp?key=kk', headers: { Authorization: 'Bearer old', 'X-Org': 'side' } }
-  const kept = serverFromForm({ id: 'mcp-one', name: '一', type: 'http', url: 'https://a.example.test/mcp?key=', headers: [{ name: 'Authorization', value: '' }, { name: 'X-New', value: 'n' }] }, current, secrets)
-  assert.deepEqual(kept, { name: '一', enabled: true, type: 'http', url: 'https://a.example.test/mcp?key=kk', headers: { Authorization: 'Bearer old', 'X-New': 'n' } })
+  const kept = serverFromForm({ id: 'mcp-one', name: '一', type: 'http', url: 'https://a.example.test/mcp?key=', headers: [{ name: 'Authorization', value: '' }, { name: 'X-Org', value: 'side' }, { name: 'X-New', value: 'n' }] }, current, secrets)
+  assert.deepEqual(kept, { name: '一', enabled: true, type: 'http', url: 'https://a.example.test/mcp?key=kk', headers: { 'X-Org': 'side', 'X-New': 'n' } })
   const changed = serverFromForm({ id: 'mcp-one', name: '一', type: 'http', url: 'https://b.example.test/mcp', headers: [{ name: 'Authorization', value: 'Bearer new' }] }, current, secrets)
   assert.equal(changed.url, 'https://b.example.test/mcp')
   assert.deepEqual(changed.headers, { Authorization: 'Bearer new' })
@@ -524,7 +528,7 @@ test('「保存」写盘失败：是那一句、那一个码（Si907）', () => 
   }
 })
 
-test('弹窗那份 payload：新建给空表单，改给填好的（存过值的那排只说存过），没有的条目报错', () => {
+test('弹窗那份 payload：新建给空表单，改给填好的（存过的值带原文），没有的条目报错', () => {
   const s = stage()
   try {
     const keyring = fakeKeyring()
@@ -534,8 +538,7 @@ test('弹窗那份 payload：新建给空表单，改给填好的（存过值的
     const edit = mcpDialogPayload(s.mcpFile, saved.id, keyring)
     assert.equal(edit.ok, true)
     assert.equal(edit.form.name, '另一家搜索')
-    assert.deepEqual(edit.form.headers, [{ name: 'Authorization', saved: true }])
-    assert.equal(JSON.stringify(edit).includes('abc123'), false)
+    assert.deepEqual(edit.form.headers, [{ name: 'Authorization', value: 'abc123' }])
     assert.equal(mcpDialogPayload(s.mcpFile, 'mcp-nope', keyring).ok, false)
   } finally {
     s.done()
@@ -561,10 +564,13 @@ test('「保存」测没测通都能存：没测过不记结果（未测试）�
     assert.deepEqual(rows.map((one) => one.note), ['未测试', '没测通，先存下了', '已连接 2 个工具'])
     // 必填的没填还是拦：网址空着
     assert.deepEqual(saveMcpForm(s.mcpFile, { ...form, url: '' }, null, keyring).errors, ['网址未填写'])
-    // 改的时候没带测试结果：旧结果清掉，回到「未测试」
-    saveMcpForm(s.mcpFile, { ...form, id: passed.id, name: '测通的', headers: [{ name: 'Authorization', value: '' }] }, null, keyring)
+    // 改的时候没带测试结果：旧结果清掉，回到「未测试」（页面上显示着原文，没动就原样交回来）
+    saveMcpForm(s.mcpFile, { ...form, id: passed.id, name: '测通的', headers: [{ name: 'Authorization', value: 'Bearer k1' }] }, null, keyring)
     assert.equal(loadMcpStatus(s.mcpFile)[passed.id], undefined)
-    assert.deepEqual(JSON.parse(keyring.dump().get(passed.id)), { headers: { Authorization: 'Bearer k1' } }, '值空着沿用旧钥匙')
+    assert.deepEqual(JSON.parse(keyring.dump().get(passed.id)), { headers: { Authorization: 'Bearer k1' } }, '没动就是原来那把')
+    // 值清空了就是不要了：那一排请求头去掉，钥匙一起删
+    saveMcpForm(s.mcpFile, { ...form, id: passed.id, name: '测通的', headers: [{ name: 'Authorization', value: '' }] }, null, keyring)
+    assert.equal(keyring.dump().has(passed.id), false, '清空就删')
     // 别的文件不动
     assert.deepEqual(JSON.parse(readFileSync(s.stateFile, 'utf8')).skills, { 'bundled:a': true })
   } finally {

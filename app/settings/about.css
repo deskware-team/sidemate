@@ -9,7 +9,7 @@
 #update-toggle .pref-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #update-toggle .pref-title { font-size: var(--fs-row); font-weight: 500; line-height: 21px; color: var(--ink); }
 #update-toggle .switch input:focus-visible + .track { outline: 2px solid var(--ink); outline-offset: 2px; }
-/* 同意分享统计数据：跟自动检查更新同一个样子，上面一道细线隔开 */
+/* 分享统计数据：跟自动检查更新同一个样子，上面一道细线隔开 */
 #share-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 39px; padding-top: 10px; border-top: 1px solid var(--line); cursor: pointer; }
 #share-toggle .pref-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #share-toggle .pref-title { font-size: var(--fs-row); font-weight: 500; line-height: 21px; color: var(--ink); }

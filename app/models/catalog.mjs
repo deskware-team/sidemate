@@ -100,8 +100,11 @@ export function normalizeEntry(entry) {
   const kind = src.kind === 'deepseek' ? 'deepseek' : 'custom'
   // keyless 那个字段没有了（旧清单里还带着的，读进来就丢掉）
   const { keyless, ...rest } = src
+  // lastTest：这条线路最后一次「测试」的结果（'ok' / 'failed'），别的值丢掉
+  const { lastTest, ...others } = rest
   return {
-    ...rest,
+    ...others,
+    ...(lastTest === 'ok' || lastTest === 'failed' ? { lastTest } : {}),
     kind,
     // 桌伴通行证同时固定 10 个、不给改（11-27；数跟 app/models/sidepass.mjs 的 SIDEPASS_CONCURRENCY 一致），
     // beta.1 存下的 0 读出来也按 10

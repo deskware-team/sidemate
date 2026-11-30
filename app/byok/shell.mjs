@@ -22,6 +22,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { loginSidepass, saveSidepass } from '../models/sidepass-login.mjs'
 import { deviceIdentity, fetchConfig, passHeaders, wechatPoll, wechatStart } from '../models/sidepass-account.mjs'
 import { dataPaths } from '../paths.mjs'
+import { noteFirstRun } from '../usage/counts.mjs'
 import { app } from 'electron'
 
 // 桌伴通行证须知的版本：改了须知要加版本，用户要重新同意
@@ -47,6 +48,12 @@ let firstWin
 // 内容区基准尺寸（CSS 像素）：字号档位放大的是它，超过工作区就贴工作区
 // 0.4.1 选模型那页多了说明和底下一行：窗口加高到 600，通行证须知那页长一点、要往下滚
 const BASE_SIZE = { width: 560, height: 600 }
+
+// 首次运行走到哪一步、选了哪条线路（分享统计数据时报一次）：哪种存成了就记成那种
+const chose = (route) => (back) => {
+  if (back?.ok === true) noteFirstRun('model', route)
+  return back
+}
 
 // 同意了《桌伴通行证使用须知》：记在本机（须知版本和时间），不上传；写不下也不拦着用，下次进设置再补
 function agreePass() {
@@ -99,6 +106,7 @@ function open() {
     firstWin.focus()
     return
   }
+  noteFirstRun('opened')
   firstWin = new BrowserWindow(windowOptions())
   stack.addFront(firstWin)
   taskbarIcon(firstWin)
@@ -129,11 +137,11 @@ function bind() {
   ipcMain.handle('byok:open-privacy', () => openSettings('about'))
   // DeepSeek：先测后存，钥匙只在主进程过手，不回传页面
   ipcMain.handle('byok:save-deepseek', (_event, key) =>
-    saveDeepseek({ files: modelFiles(), keyring: openKeyring(), key, probe: probeDeepseek }),
+    Promise.resolve(saveDeepseek({ files: modelFiles(), keyring: openKeyring(), key, probe: probeDeepseek })).then(chose('deepseek')),
   )
   // 智谱：测试并保存一条自定义条目，再把默认换到 glm-4.7-flash
   ipcMain.handle('byok:save-zhipu', (_event, key) =>
-    saveZhipu({ files: modelFiles(), keyring: openKeyring(), key, test: testAndSave, probe: probeEndpoint }),
+    Promise.resolve(saveZhipu({ files: modelFiles(), keyring: openKeyring(), key, test: testAndSave, probe: probeEndpoint })).then(chose('custom')),
   )
   // 桌伴通行证：须知全文，和「同意以后输码」
   ipcMain.handle('byok:pass-terms', () => {
@@ -147,6 +155,7 @@ function bind() {
     const back = await loginSidepass({ files: modelFiles(), keyring: openKeyring(), code, name: t('firstRun.passTitle'), headers: passHeaders({ device: deviceIdentity(dataPaths().device), version: app.getVersion() }) })
     if (!back.ok) return { ok: false, message: t(CODE_ERRORS[back.kind] || CODE_ERRORS.other) }
     agreePass()
+    noteFirstRun('model', 'sidepass')
     return { ok: true, message: back.until > 0 ? t('firstRun.passDone', { date: new Date(back.until * 1000).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' }) }) : '' }
   })
   // 微信扫码：服务器开关开着才走这一屏；跟设置窗「用户」页同一套接口
@@ -166,13 +175,14 @@ function bind() {
     const saved = saveSidepass({ files: modelFiles(), keyring: openKeyring(), key: back.key, name: t('firstRun.passTitle') })
     if (!saved.ok) return { status: 'other' }
     agreePass()
+    noteFirstRun('model', 'sidepass')
     return { status: 'bound' }
   })
   // 自己配置：表单直接在首次运行这一页。「测试」只测不存；
   // 「保存」测没测通都存、设为默认（跟设置窗同一套），tested 是页面上最后一次测试的结果
   ipcMain.handle('byok:probe-custom', (_event, input) => probeCustom({ input, probe: probeEndpoint }))
   ipcMain.handle('byok:save-custom', (_event, input, tested) =>
-    saveCustom({ files: modelFiles(), keyring: openKeyring(), input, tested: tested === 'failed' ? 'failed' : '' }),
+    Promise.resolve(saveCustom({ files: modelFiles(), keyring: openKeyring(), input, tested: tested === 'failed' ? 'failed' : '' })).then(chose('custom')),
   )
   // 「配好了」：设置里选的默认模型能用才算数。没配好只说「配置未完成」：
   // 用户选的是自定义，默认还停在 DeepSeek 时，不能回一句「DeepSeek 密钥未填写」
@@ -193,6 +203,7 @@ function bind() {
     // 只放这一次：放过就记着，不再来一遍
     const played = store.introPlayed()
     store.markIntro()
+    noteFirstRun('done')
     await playIntroOnce(played, playIntro)
     return INTRO_HINT
   })

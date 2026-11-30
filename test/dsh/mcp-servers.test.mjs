@@ -10,7 +10,8 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { after, describe } from 'node:test'
-import { payloadLayout, runTask } from '../../app/dsh/index.mjs'
+import { dshLaunch, payloadLayout, runTask } from '../../app/dsh/index.mjs'
+import { daemonFor, stopDaemon } from '../../app/dsh/daemon.mjs'
 import { startFake } from './fake-messages.mjs'
 
 const KEY = 'sidemate-test-key'
@@ -208,6 +209,42 @@ describe('外部工具服务走 mcpServers', { concurrency: 1 }, () => {
       assert.equal(tools.includes('mcp__local__with_key'), true, JSON.stringify(tools))
       assert.deepEqual(filesWithKey(lowRoot), [], 'dsh 家的文件里不该有钥匙')
     } finally {
+      await fake.close()
+    }
+  })
+
+  // 11-30 18:15：任务第一轮时还没配好 MCP，配好以后接着说，模型说「没有接 MCP」。
+  // 会话还开在同一个 dsh 进程里，第二轮直接接着用，新的服务表没交给 dsh。
+  test('接着说之前改了服务表：这一轮按新的那份带上（同一个 dsh 进程里会话还开着也一样）；没改就不重开', { timeout: 180_000 }, async () => {
+    ensureNode()
+    const mcp = await fakeMcp({ tools: [{ name: 'echo', description: '回一句', inputSchema: { type: 'object', properties: {} } }] })
+    const fake = await startFake({ expectKey: KEY, respond: () => ({ kind: 'text', text: '好了' }) })
+    const lowRoot = scratch('sidemate-mcpsrv-later-')
+    const shared = { apiKey: KEY, baseUrl: fake.url, workspace: scratch('sidemate-mcpsrv-ws-'), lowRoot }
+    // 跟桌伴一样的常驻进程：几轮之间一直开着（不然每轮跑完就收了，第二轮是新进程，复现不出来）
+    daemonFor(join(lowRoot, 'dsh'), () => dshLaunch({ lowRoot, taskId: 'daemon', apiKey: KEY, baseUrl: fake.url }), { keepAlive: true }).hold()
+    const toolsOf = (call) => (call?.tools || []).map((one) => one?.name ?? one?.function?.name)
+    const servers = [{ type: 'http', name: 'fake', url: mcp.url, headers: [{ name: 'Authorization', value: MCP_KEY }] }]
+    try {
+      const first = runTask({ ...shared, taskId: 'mcp-later-1', prompt: '第一轮', mcpServers: [], onEvent: () => {} })
+      assert.equal((await first.done).status, 'done')
+      assert.equal(toolsOf(fake.calls.at(-1)).some((name) => String(name).startsWith('mcp__')), false, '第一轮没配 MCP')
+
+      const secondEvents = []
+      const second = runTask({ ...shared, taskId: 'mcp-later-2', sessionId: first.sessionId, prompt: '第二轮', mcpServers: servers, onEvent: (event) => secondEvents.push(event) })
+      assert.equal((await second.done).status, 'done', JSON.stringify(secondEvents.map((event) => event.type)))
+      assert.equal(second.sessionId, first.sessionId, '还是同一个会话')
+      assert.equal(toolsOf(fake.calls.at(-1)).includes('mcp__fake__echo'), true, JSON.stringify(toolsOf(fake.calls.at(-1))))
+      assert.match(JSON.stringify(fake.calls.at(-1)), /第一轮/, '前面说过的还在')
+
+      // 服务表没变：接着用开着的会话，不再去连一遍那个服务
+      const before = mcp.hits.length
+      const third = runTask({ ...shared, taskId: 'mcp-later-3', sessionId: first.sessionId, prompt: '第三轮', mcpServers: servers, onEvent: () => {} })
+      assert.equal((await third.done).status, 'done')
+      assert.equal(toolsOf(fake.calls.at(-1)).includes('mcp__fake__echo'), true)
+      assert.equal(mcp.hits.filter((one, i) => i >= before && /"initialize"/.test(one.body)).length, 0, '没变就不重开')
+    } finally {
+      stopDaemon(join(lowRoot, 'dsh'))
       await fake.close()
     }
   })

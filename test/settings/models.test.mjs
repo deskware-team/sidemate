@@ -144,15 +144,20 @@ test('没钥匙时两类行的小字，圆点都不能选', () => {
     const deepseek = rowOf(rows, 'deepseek')
     assert.equal(deepseek.note, '未填写密钥')
     assert.equal(deepseek.canBeDefault, false)
+    // 一条能用的都没有：DeepSeek 的密钥框直接展开，不另摆按钮
+    assert.equal(deepseek.keyOpen, true)
     assert.deepEqual(deepseek.buttons, [])
     assert.equal(deepseek.isDefault, true)
     assert.deepEqual(deepseek.tags, ['默认'])
+    // 用不了的不摆「同时请求数」
+    assert.equal(deepseek.canSetConcurrency, false)
     const custom = rowOf(rows, s.customId)
     assert.equal(custom.kind, 'custom')
     assert.equal(custom.note, 'Anthropic 格式，2 个模型，未填写密钥')
     assert.equal(custom.canBeDefault, false)
+    assert.equal(custom.canSetConcurrency, false)
     assert.deepEqual(custom.buttons, [
-      { id: 'add-model', label: '加模型' },
+      { id: 'add-model', label: '添加模型' },
       { id: 'remove', label: '删除' },
     ])
     assert.deepEqual(custom.tags, ['自定义'])
@@ -168,6 +173,7 @@ test('有钥匙时小字换成状态，圆点能选，按钮齐全', () => {
     const deepseek = rowOf(rows, 'deepseek')
     assert.equal(deepseek.note, 'sk-xx***xxxx')
     assert.equal(deepseek.canBeDefault, true)
+    assert.equal(deepseek.keyOpen, false)
     assert.deepEqual(deepseek.buttons, [
       { id: 'change-key', label: '修改密钥' },
       { id: 'remove-key', label: '删除密钥' },
@@ -176,10 +182,25 @@ test('有钥匙时小字换成状态，圆点能选，按钮齐全', () => {
     assert.equal(custom.note, 'OpenAI 格式，1 个模型')
     assert.equal(custom.canBeDefault, true)
     assert.deepEqual(custom.buttons, [
-      { id: 'add-model', label: '加模型' },
+      { id: 'add-model', label: '添加模型' },
       { id: 'remove', label: '删除' },
     ])
     assert.equal(rowsWarning(rows), null)
+  } finally {
+    s.done()
+  }
+})
+
+// 11-30：用的是公司模型，DeepSeek 没填密钥那一行却整个展开一个空密钥框，最抢眼的是用不上的东西
+test('DeepSeek 没填密钥、别的能用：密钥框收起来，只给一个「填写密钥」，不摆「同时请求数」', () => {
+  const s = stage({ deepseekKey: false, custom: CUSTOM_TWO, customKey: true, defaultEntry: 'custom' })
+  try {
+    const rows = modelRows({ catalog: loadCatalog(s.files.catalog), ...s.view })
+    const deepseek = rowOf(rows, 'deepseek')
+    assert.equal(deepseek.keyOpen, false)
+    assert.deepEqual(deepseek.buttons, [{ id: 'change-key', label: '填写密钥' }])
+    assert.equal(deepseek.canSetConcurrency, false)
+    assert.equal(rowOf(rows, s.customId).canSetConcurrency, true)
   } finally {
     s.done()
   }
@@ -284,6 +305,7 @@ test('removeKey 后该行变回还没填钥匙，删的是默认时顶上提醒'
     const deepseek = rowOf(back.rows, 'deepseek')
     assert.equal(deepseek.note, '未填写密钥')
     assert.equal(deepseek.canBeDefault, false)
+    assert.equal(deepseek.keyOpen, true, '一条能用的都没了：密钥框直接展开')
     assert.deepEqual(deepseek.buttons, [])
     assert.equal(deepseek.isDefault, true)
     assert.equal(back.warning, BROKEN_DEFAULT_TEXT)
@@ -366,7 +388,7 @@ test('并发上限：每个条目都能改，DeepSeek 默认不限', () => {
   assert.equal(zhipu.canSetConcurrency, true)
 })
 
-test('：三块固定次序；通行证登录了才有那一行，不是自定义、不能删、不能改请求数，只有「去用户页」', async () => {
+test('：三块固定次序；通行证登录了才有那一行，不是自定义、不能删、不能改请求数，只有名字和「去通行证页」（不写额度和有效期）', async () => {
   const { normalizeEntry } = await import('../../app/models/catalog.mjs')
   const { sidepassEntry } = await import('../../app/models/sidepass.mjs')
   const base = defaults()
@@ -374,7 +396,7 @@ test('：三块固定次序；通行证登录了才有那一行，不是自定�
   const catalog = { ...custom.catalog, entries: [normalizeEntry(sidepassEntry('桌伴通行证')), ...custom.catalog.entries] }
   const out = modelRows({ catalog, hasKey: () => false })
   assert.equal(out.some((r) => r.kind === 'sidepass'), false, '没登录：没有通行证那一行')
-  const rows = modelRows({ catalog, hasKey: () => true, passQuota: { usedPercent: 37, until: 1798302992 } })
+  const rows = modelRows({ catalog, hasKey: () => true })
   assert.deepEqual(rows.map((r) => r.kind), ['deepseek', 'sidepass', 'custom'])
   const pass = rows[1]
   assert.deepEqual(pass.buttons.map((b) => b.id), ['go-user'])
@@ -382,5 +404,6 @@ test('：三块固定次序；通行证登录了才有那一行，不是自定�
   assert.equal(pass.concurrency, 10)
   assert.equal(pass.tags.includes('自定义'), false)
   assert.deepEqual(pass.models, [])
-  assert.match(pass.note, /本周已用 37%/)
+  assert.equal(pass.note, '')
+  assert.equal(pass.buttons[0].label, '去通行证页')
 })

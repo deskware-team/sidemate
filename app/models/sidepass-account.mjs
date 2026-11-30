@@ -3,7 +3,7 @@
 // · 请求头：通行证那条线路的每个请求带设备号、电脑名、桌伴版本（dsh 的线路配置里写死，见 app/dsh/models.mjs）。
 // · 本周已用：问服务器（只回百分比、日期、在用哪份权益、绑了哪几台电脑），结果在内存里留一份给模型页、任务窗用。
 // · 微信扫码：要一个 8 位设备码，等小程序那边绑好，拿到这台电脑的凭据（sm- 开头）。
-// · 分享统计数据（用户自己打开才发）：本机用量记录按天加总，只发 token 数、任务数和桌伴版本，不发任务名和内容。
+// · 分享统计数据（默认开，用户能关）：本机用量记录按天加总，只发 token 数、任务数、轮数和桌伴版本，不发任务名和内容。
 
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -102,22 +102,29 @@ export async function wechatPoll({ poll, base = SIDEPASS_BASE_URL, fetchImpl = f
   return { status: r.status === 0 ? 'net' : 'other' }
 }
 
-// 用量记录按天加总（北京时间），最近 days 天。输入 = 没命中缓存的（含缓存写），缓存命中单独一项
+// 用量记录按天加总（北京时间），最近 days 天。输入 = 没命中缓存的（含缓存写），缓存命中单独一项。
+// 一条记录是一个任务的一轮：turns 是条数；tasks 是那天有几个不同的任务（0.4.2 起记录带本机任务编号，
+// 更早的记录没编号，一条算一个任务）。0.4.1 以前发的 tasks 其实是轮数，服务器那边按有没有 turns 分
 export function dailyStats(records, { now = Date.now(), days = 7 } = {}) {
   const dayOf = (at) => new Date(at + 8 * 3600 * 1000).toISOString().slice(0, 10)
   const oldest = dayOf(now - (days - 1) * 86_400_000)
   const byDay = new Map()
+  const taskSets = new Map()
   for (const row of Array.isArray(records) ? records : []) {
     if (!row || typeof row.at !== 'number') continue
     const day = dayOf(row.at)
     if (day < oldest) continue
-    const one = byDay.get(day) || { day, input: 0, cacheHit: 0, output: 0, tasks: 0, searches: 0, routes: [] }
+    const one = byDay.get(day) || { day, input: 0, cacheHit: 0, output: 0, tasks: 0, turns: 0, searches: 0, routes: [] }
     const input = num(row.inputTokens) + num(row.cacheWriteTokens)
     one.input += input
     one.cacheHit += num(row.cacheReadTokens)
     one.output += num(row.outputTokens)
     one.searches += num(row.searches)
-    one.tasks += 1
+    one.turns += 1
+    const seen = taskSets.get(day) || new Set()
+    taskSets.set(day, seen)
+    if (typeof row.task !== 'string' || !row.task) one.tasks += 1
+    else if (!seen.has(row.task)) { seen.add(row.task); one.tasks += 1 }
     // 按线路、模型再分一层（0.4.1 起；老记录没线路，记成 unknown）：看多少人用自己的密钥、用哪些模型
     const route = typeof row.route === 'string' && row.route ? row.route : 'unknown'
     const model = typeof row.model === 'string' ? row.model.slice(0, 48) : ''

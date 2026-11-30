@@ -238,3 +238,108 @@ test('usage.json 存的形状一眼能看懂', () => {
   assert.match(text, /"name": "一个任务"/)
   assert.match(text, /"searches": 5/)
 })
+
+test('任务数、轮数、任务结果：同一个任务的几轮记同一个本机任务编号；每轮收场记一次结果，出错按哪一类记', async () => {
+  const { bindCounts } = await import('../../app/usage/counts.mjs')
+  const home = scratch('sidemate-userdata-')
+  bindUsageStore(home)
+  const countsFile = join(scratch('sidemate-counts-'), 'counts.json')
+  bindCounts(countsFile)
+  const root = scratch('sidemate-run-')
+  const workspace = join(root, 'task-ws')
+  let mode = 'ok'
+  const runner = createRunner({
+    root: () => join(root, '桌伴'),
+    model: () => ({ ok: true, apiKey: 'test-key', env: {}, patchTexts: [], model: { value: 'deepseek/chat', effort: null }, vendor: 'DeepSeek', free: false, route: 'deepseek', modelId: 'deepseek-chat' }),
+    extensions: ['.docx', '.txt'],
+    recent: [],
+    log: () => {},
+    prepareTask: () => ({ kind: 'none', workspace, copied: [], skipped: [], originals: [], snapshot: [] }),
+    finishTask: () => ({ ok: true, changed: [], snapshot: [], outputs: [] }),
+    deliverOutput: (input) => ({ to: join(root, '产出', input.name), name: input.name, locked: false }),
+    clearWorkspace: () => {},
+    snapshotWorkspace: () => [],
+    runTask: (options) => {
+      if (mode === 'busy') {
+        options.onEvent({ type: 'error', taskId: options.taskId, at: NOV, reason: 'busy', dshCode: 'RATE_LIMIT', status: 429 })
+        return { sessionId: 's1', cancel() {}, done: Promise.resolve({ type: 'end', taskId: options.taskId, at: 9, status: 'error' }) }
+      }
+      options.onEvent({ type: 'usage', taskId: options.taskId, at: NOV, inputTokens: 10, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, searches: 0 })
+      return { sessionId: 's1', cancel() {}, done: Promise.resolve({ type: 'end', taskId: options.taskId, at: 9, status: 'done' }) }
+    },
+  })
+  const settle = async () => { for (let i = 0; i < 400 && runner.view().phase === 'working'; i += 1) await new Promise((done) => setTimeout(done, 5)) }
+  const counted = () => { try { return Object.values(JSON.parse(readFileSync(countsFile, 'utf8')).days)[0] || {} } catch { return {} } }
+  runner.act({ type: 'send', text: '写个周报' })
+  for (let i = 0; i < 400 && !counted()['result.deepseek.done']; i += 1) await new Promise((done) => setTimeout(done, 5))
+  await settle()
+  runner.act({ type: 'send', text: '再短一点' })
+  for (let i = 0; i < 400 && counted()['result.deepseek.done'] !== 2; i += 1) await new Promise((done) => setTimeout(done, 5))
+  await settle()
+  mode = 'busy'
+  runner.act({ type: 'send', text: '再来一版' })
+  for (let i = 0; i < 400 && !counted()['result.deepseek.error']; i += 1) await new Promise((done) => setTimeout(done, 5))
+  const rows = JSON.parse(readFileSync(join(home, 'usage.json'), 'utf8')).records
+  assert.equal(rows.length, 2)
+  assert.ok(rows[0].task && rows[0].task === rows[1].task, '同一个任务的两轮是同一个编号')
+  assert.deepEqual(counted(), { 'result.deepseek.done': 2, 'result.deepseek.error': 1, 'result.deepseek.error.rate': 1 })
+  bindCounts(null)
+})
+
+test('dsh 意外退出（interrupted）：记成中途停止，不记出错类', async () => {
+  const { bindCounts } = await import('../../app/usage/counts.mjs')
+  const countsFile = join(scratch('sidemate-counts-'), 'counts.json')
+  bindCounts(countsFile)
+  const root = scratch('sidemate-run-')
+  const runner = createRunner({
+    root: () => join(root, '桌伴'),
+    model: () => ({ ok: true, apiKey: 'test-key', env: {}, patchTexts: [], model: { value: 'deepseek/chat', effort: null }, vendor: 'DeepSeek', free: false, route: 'deepseek', modelId: 'deepseek-chat' }),
+    extensions: ['.docx', '.txt'],
+    recent: [],
+    log: () => {},
+    prepareTask: () => ({ kind: 'none', workspace: join(root, 'task-ws'), copied: [], skipped: [], originals: [], snapshot: [] }),
+    finishTask: () => ({ ok: true, changed: [], snapshot: [], outputs: [] }),
+    clearWorkspace: () => {},
+    snapshotWorkspace: () => [],
+    runTask: (options) => ({ sessionId: 's1', cancel() {}, done: Promise.resolve({ type: 'end', taskId: options.taskId, at: 9, status: 'interrupted' }) }),
+  })
+  const counted = () => { try { return Object.values(JSON.parse(readFileSync(countsFile, 'utf8')).days)[0] || {} } catch { return {} } }
+  runner.act({ type: 'send', text: '写个周报' })
+  for (let i = 0; i < 400 && !counted()['result.deepseek.stopped']; i += 1) await new Promise((done) => setTimeout(done, 5))
+  assert.deepEqual(counted(), { 'result.deepseek.stopped': 1 }, '中途停止，不记出错')
+  bindCounts(null)
+})
+
+test('做出了几个文件：只数模型交稿的，这一轮动过的文件不算', async () => {
+  const { bindCounts } = await import('../../app/usage/counts.mjs')
+  const countsFile = join(scratch('sidemate-counts-'), 'counts.json')
+  bindCounts(countsFile)
+  const root = scratch('sidemate-run-')
+  const workspace = join(root, 'task-ws')
+  mkdirSync(workspace, { recursive: true })
+  writeFileSync(join(workspace, '本周周报.docx'), '交稿')
+  writeFileSync(join(workspace, '随手记.xlsx'), '动的')
+  const runner = createRunner({
+    root: () => join(root, '桌伴'),
+    model: () => ({ ok: true, apiKey: 'test-key', env: {}, patchTexts: [], model: { value: 'deepseek/chat', effort: null }, vendor: 'DeepSeek', free: false, route: 'deepseek', modelId: 'deepseek-chat' }),
+    extensions: ['.docx', '.xlsx'],
+    recent: [],
+    log: () => {},
+    prepareTask: () => ({ kind: 'none', workspace, copied: [], skipped: [], originals: [], snapshot: [] }),
+    finishTask: () => ({ ok: true, changed: [], snapshot: [], outputs: [] }),
+    clearWorkspace: () => {},
+    snapshotWorkspace: () => [],
+    runTask: (options) => {
+      // 模型交稿一份（docx），另外一份只是这一轮动过的（xlsx）
+      options.onEvent({ type: 'present', files: [{ path: '本周周报.docx' }] })
+      options.onEvent({ type: 'artifact', path: join(workspace, '随手记.xlsx'), name: '随手记.xlsx' })
+      return { sessionId: 's1', cancel() {}, done: Promise.resolve({ type: 'end', taskId: options.taskId, at: 9, status: 'done' }) }
+    },
+  })
+  runner.act({ type: 'send', text: '写个周报' })
+  const counted = () => { try { return Object.values(JSON.parse(readFileSync(countsFile, 'utf8')).days)[0] || {} } catch { return {} } }
+  for (let i = 0; i < 400 && !counted()['feature.doc']; i += 1) await new Promise((done) => setTimeout(done, 5))
+  assert.equal(counted()['feature.doc'], 1, '交稿的那份算一个 Word')
+  assert.equal(counted()['feature.sheet'], undefined, '这一轮动过的文件不算交稿')
+  bindCounts(null)
+})

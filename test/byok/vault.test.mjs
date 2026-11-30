@@ -93,7 +93,7 @@ test('字号和小岛大小两档：写一项不冲掉别的', () => {
   }
 })
 
-test('同意分享统计数据（11-29）：默认开、不登录也算；用户关了记 false，再打开回到默认（文件里不留这一项）', () => {
+test('分享统计数据（11-29）：默认开、不登录也算；用户关了记 false，再打开回到默认（文件里不留这一项）', () => {
   const root = mkdtempSync(join(tmpdir(), 'vault-share-'))
   try {
     const vault = createVault({ root })

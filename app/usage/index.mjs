@@ -10,6 +10,8 @@ import { t } from '../copy/copy.mjs'
 export const USAGE_FILE = 'usage.json'
 const NAME_MAX = 20
 const RECENT_MAX = 10
+// 每一轮的结果留最近多少条（诊断只看最近 10 个任务）
+const ROUNDS_MAX = 500
 
 // 合计公式（能跟 DeepSeek 后台对上的数）：
 //   inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens
@@ -60,6 +62,8 @@ function validRow(row) {
 
 // 现在还有的三类线路。0.4.0 那条下线了的线路留下的老记录：线路和模型都不认，当「没记」
 const ROUTES = new Set(['sidepass', 'deepseek', 'custom'])
+// 这一轮的结果（app/task/session.mjs 记的）：完成 / 出错 / 拒答 / 停下
+const OUTCOMES = new Set(['done', 'error', 'refused', 'stopped'])
 function knownRoute(row) {
   if (typeof row.route !== 'string' || !row.route || ROUTES.has(row.route)) return row
   const { route, model, ...rest } = row
@@ -76,12 +80,27 @@ function readRows(file) {
   }
 }
 
+// 每一轮的结果（0.4.2 起，诊断要用）：跟 token 记录分开放，出错的轮次也能记
+function readRounds(file) {
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    const rounds = Array.isArray(parsed?.rounds) ? parsed.rounds : []
+    return rounds.filter((one) => one && typeof one === 'object' && typeof one.at === 'number' && Number.isFinite(one.at))
+  } catch {
+    return []
+  }
+}
+
 // 一份记录文件：add 一轮，read 全部。读写任一处失败都不抛，只回 false / 空表
 export function createUsageStore({ file, now = () => Date.now() }) {
   return {
     file,
     read() {
       return readRows(file)
+    },
+    // 每一轮的结果（诊断要看）：只记结果、出错类、状态码、用时，不记 token
+    rounds() {
+      return readRounds(file)
     },
     add(usage, utterance = '') {
       try {
@@ -98,15 +117,44 @@ export function createUsageStore({ file, now = () => Date.now() }) {
           // 走的哪类线路、哪个模型（0.4.1 起才记；老记录没有，统计里算「没记」）
           ...(typeof row.route === 'string' && row.route ? { route: row.route.slice(0, 16) } : {}),
           ...(typeof row.model === 'string' && row.model ? { model: row.model.slice(0, 48) } : {}),
+          // 本机的任务编号（0.4.2 起）：同一个任务的几轮记同一个，统计里任务数、轮数才分得开。只在本机，不发
+          ...(typeof row.task === 'string' && row.task ? { task: row.task.slice(0, 40) } : {}),
         })
-        mkdirSync(dirname(file), { recursive: true })
-        writeFileSync(file, `${JSON.stringify({ version: 1, records: rows }, null, 2)}\n`, 'utf8')
+        writeAll(file, { records: rows, rounds: readRounds(file) })
         return true
       } catch {
         return false // 写不进（盘满、目录只读）就丢这一轮的记录，不能崩
       }
     },
+    // 记一轮的结果（诊断用）：token 那边照旧，失败的轮次也有结果
+    addRound(round) {
+      try {
+        const one = round || {}
+        const outcome = OUTCOMES.has(one.outcome) ? one.outcome : ''
+        if (!outcome) return false
+        const rounds = readRounds(file)
+        rounds.push({
+          at: Number.isFinite(one.at) ? one.at : now(),
+          ...(typeof one.task === 'string' && one.task ? { task: one.task.slice(0, 40) } : {}),
+          ...(typeof one.route === 'string' && one.route ? { route: one.route.slice(0, 16) } : {}),
+          outcome,
+          ...(typeof one.errorKind === 'string' && one.errorKind ? { errorKind: one.errorKind.slice(0, 16) } : {}),
+          ...(Number.isFinite(one.status) && one.status > 0 ? { status: Math.round(one.status) } : {}),
+          ...(Number.isFinite(one.ms) && one.ms >= 0 ? { ms: Math.round(one.ms) } : {}),
+        })
+        writeAll(file, { records: readRows(file), rounds: rounds.slice(-ROUNDS_MAX) })
+        return true
+      } catch {
+        return false
+      }
+    },
   }
+}
+
+// 写 usage.json：token 记录和每一轮的结果放一个文件里
+function writeAll(file, { records, rounds }) {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${JSON.stringify({ version: 1, records, rounds }, null, 2)}\n`, 'utf8')
 }
 
 let store = null
@@ -121,6 +169,12 @@ export function bindUsageStore(dir) {
 export function noteUsage(utterance, usage) {
   if (!store) return false
   return store.add(usage, utterance)
+}
+
+// app/task/session.mjs 每轮收场调用这一处：这一轮的结果（诊断要看每个任务的结果）
+export function noteRound(round) {
+  if (!store) return false
+  return store.addRound(round)
 }
 
 // 往前看几个月（含这个月）：设置页那排小柱子

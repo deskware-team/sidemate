@@ -3,9 +3,12 @@
 import { app, BrowserWindow, clipboard, ipcMain, Menu, dialog, safeStorage, screen, shell } from 'electron'
 import { t } from '../copy/copy.mjs'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { release } from 'node:os'
 import { dirname, join } from 'node:path'
+import { registerFeedbackIpc } from './feedback-ipc.mjs'
 import { fileURLToPath } from 'node:url'
 import { bindUsageStore, createUsageStore, usageView } from '../usage/index.mjs'
+import { createCounts } from '../usage/counts.mjs'
 import { loadCatalog, removeEntry, removeModel as removeModelFrom, saveCatalog, stripSecrets } from '../models/catalog.mjs'
 import { setDefault } from '../models/catalog.mjs'
 import { createKeyring, keyBroken, maskKey } from '../models/keys.mjs'
@@ -15,7 +18,7 @@ import { createVault } from '../byok/vault.mjs'
 import { busy as tasksBusy, daemonState, interrupt as interruptTasks, planChange, refreshConfig, restart as restartDaemon, waitHotReload } from '../models/restart-service.mjs'
 import { SIDEPASS_ENTRY_ID, isSidepass, normalizeCode, searchRoute } from '../models/sidepass.mjs'
 import { checkCode, logoutSidepass, saveSidepass, withSidepass, withoutSidepass } from '../models/sidepass-login.mjs'
-import { deviceIdentity, fetchConfig, fetchQuota, forgetQuota, lastQuota, passHeaders, wechatPoll, wechatStart } from '../models/sidepass-account.mjs'
+import { deviceIdentity, fetchConfig, fetchQuota, forgetQuota, passHeaders, wechatPoll, wechatStart } from '../models/sidepass-account.mjs'
 import { createDailySync } from '../main/daily-sync.mjs'
 
 // 桌伴通行证须知的版本（跟首次运行那边 app/byok/shell.mjs 一致；改了须知要一起加版本，用户得重新同意）
@@ -89,6 +92,9 @@ export function dailySync() {
       records: () => createUsageStore({ file: dataPaths().usage }).read(), device: () => deviceIdentity(dataPaths().device),
       // 分享统计数据里带上装了几个技能、配了几个外部工具服务（只有个数）
       abilities: () => abilityCounts(buildAbilitiesView(abilitiesPaths())),
+      // 每天的次数和首次运行、Windows 版本号（比如 10.0.26200）和 x64 / arm64
+      counts: createCounts({ file: dataPaths().counts }),
+      os: () => ({ release: release().slice(0, 32), arch: process.arch }),
     })
   }
   return syncer
@@ -300,8 +306,6 @@ function bind() {
       brokenKey: (id) => keyBroken(modelKeyring(), id),
       // 存着的密钥在界面上只露头尾四个
       maskedKey: (id) => maskKey(modelKeyring().read(id)),
-      // 桌伴通行证那一行的小字：上一次问到的本周已用（用户页每次打开会问一遍）
-      passQuota: lastQuota(),
     }
   }
   function modelsAnswer(ok, message) {
@@ -309,13 +313,6 @@ function bind() {
     return { ok, message, rows, warning: rowsWarning(rows) }
   }
   ipcMain.handle('settings:models', () => modelsAnswer(true, ''))
-  // 模型页打开时问一次通行证的本周已用（11-28：看剩余额度时才问）：没登录通行证回 null，问到了回新的一份模型页
-  ipcMain.handle('settings:models-quota', async () => {
-    const ring = modelKeyring()
-    if (!(loadCatalog(modelFiles().catalog).entries || []).some(isSidepass) || !ring.has(SIDEPASS_ENTRY_ID)) return null
-    const back = await fetchQuota({ key: ring.read(SIDEPASS_ENTRY_ID), device: deviceIdentity(dataPaths().device), version: app.getVersion(), minGapMs: quotaGap() })
-    return back.ok ? modelsAnswer(true, '') : null
-  })
   ipcMain.handle('settings:choose-default', async (_event, id, options) => {
     const files = modelFiles()
     const catalog = loadCatalog(files.catalog)
@@ -488,8 +485,11 @@ function bind() {
     pendingAsk = null
     return { ok: true, user: await userView(), ...(ask ? { ask } : {}) }
   })
+
+  // 问题反馈和诊断信息：收诊断、选截图、提交、我的反馈、导出到桌面，在 ./feedback-ipc.mjs
+  registerFeedbackIpc({ log, device, modelKeyring, searchOn: () => Boolean(currentSearchRoute()) })
   // 「关于」页检查更新那张卡：现在的状态、马上问一次（开着分享统计数据的，统计一起报）、两个开关、去官网。
-  // 回的每一份都带上「同意分享统计数据」开没开（11-29：这个开关挪到这张卡里，默认开）
+  // 回的每一份都带上「分享统计数据」开没开（11-29：这个开关挪到这张卡里，默认开）
   const updateView = (v) => ({ ...v, share: createVault({ root: appRoot() }).shareStats() })
   ipcMain.handle('settings:update', () => updateView(dailySync().view()))
   ipcMain.handle('settings:update-check', async () => updateView(await dailySync().run({ force: true })))
@@ -497,7 +497,7 @@ function bind() {
     createVault({ root: appRoot() }).setCheckUpdates(on !== false)
     return updateView(on !== false ? await dailySync().run() : dailySync().view())
   })
-  // 同意分享统计数据：存开关；打开了马上发一次（跟每天同步是同一个请求）
+  // 分享统计数据：存开关；打开了马上发一次（跟每天同步是同一个请求）
   ipcMain.handle('settings:user-share', async (_event, on) => {
     createVault({ root: appRoot() }).setShareStats(on === true)
     if (on === true) void dailySync().run({ force: true, wantLatest: false })
@@ -528,7 +528,7 @@ function bind() {
     const isConfirmed = confirmed(options)
     let plan = null
     const back = await saveForm(modelFiles(), modelKeyring(), form, {
-      tested: options?.tested === 'failed' ? 'failed' : '',
+      tested: options?.tested === 'ok' ? 'ok' : options?.tested === 'failed' ? 'failed' : '',
       guard: async (change) => {
         const got = planChange(modelFiles(), modelKeyring(), change)
         plan = got.plan

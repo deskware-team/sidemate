@@ -35,7 +35,7 @@ export function isSidepass(entry) {
   return Boolean(entry && entry.id === SIDEPASS_ENTRY_ID && entry.pass === true)
 }
 
-// 通行证那一行的小字（设置 · 模型页、任务窗换模型菜单）：本周已用 X% · 有效期到 X 月 X 日。
+// 通行证额度的一句话：本周已用 X% · 有效期到 X 月 X 日（0.4.2 起模型页不写额度，只在「通行证」页）。
 // quota 是上一次问到的（app/models/sidepass-account.mjs 的 lastQuota），还没问到就空着
 // 服务器说本周用完了、到期了（quota.state）：换成那一句；任务窗里（withUntil 是 false）用短的
 // 按月的码（服务器回 period=month，11-29）用「本月」那一套字

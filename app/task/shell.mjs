@@ -35,6 +35,7 @@ import { applyOnTop } from '../pet/on-top.mjs'
 import { stack } from '../main/stack.mjs'
 import { RECALL_TOP_MS } from '../pet/recall.mjs'
 import { createReloadGuard } from './reload-guard.mjs'
+import { count } from '../usage/counts.mjs'
 import { createCloseCycle } from './close.mjs'
 import { createPicker } from './pick.mjs'
 import { createToggler } from './toggle.mjs'
@@ -266,6 +267,7 @@ function createWindow() {
     const exitCode = details?.exitCode ?? null
     log('render-gone', { reason, exitCode })
     if (!win || win.isDestroyed() || reason === 'clean-exit') return
+    count('stable.crash') // 任务窗崩溃重开几次（只记次数）
     const plan = guard.gone({ reason, exitCode })
     if (!plan.reload) {
       log('render-gave-up', { reason, exitCode, count: plan.count })
@@ -274,6 +276,8 @@ function createWindow() {
     log('render-reload', { reason, exitCode, count: plan.count })
     win.webContents.loadFile(join(dir, 'task.html'))
   })
+  // 任务窗卡住没响应（Windows 上标「未响应」那种）：记一行日志、记一次「卡住」
+  win.on('unresponsive', () => { log('unresponsive', {}); count('stable.hang') })
   win.loadFile(join(dir, 'task.html'))
   applyOnTop(win, onTop)
   stack.setTask(() => win)
@@ -431,7 +435,7 @@ function bind() {
     if (!mine(event)) return
     runner.act(action)
   })
-  ipcMain.on('task:drop', (event, payload) => { if (mine(event)) runner.drop(payload?.paths) })
+  ipcMain.on('task:drop', (event, payload) => { if (mine(event)) runner.drop(payload?.paths, { dragged: true }) })
   // 页面里按 Esc：弹层、下拉、菜单都没开的时候收任务窗（跟点小岛收起一样）
   ipcMain.on('task:hide', (event) => { if (mine(event)) hideWindow() })
   // 成品卡上点右键：弹系统原生菜单（四项：预览 / 打开 / 在文件夹里显示 / 另存为）

@@ -10,7 +10,7 @@ import { t } from '../copy/copy.mjs'
 
 // 跟 app/settings/abilities.mjs 里同一套话（渲染进程引不了那个文件，这里抄一份）
 const MCP_EMPTY_TEXT = t('abilities.mcpEmpty')
-const SAVED_KEY_PLACEHOLDER = t('mcp.keySaved')
+const AUTH_PLACEHOLDER = t('mcp.authPlaceholder')
 const HOW_TO_FILL_TEXT = t('mcp.howToText')
 const MCP_WARN_TEXT = t('mcp.warn')
 
@@ -143,14 +143,17 @@ let openOverlay = null
 const pairsOf = (map) => Object.entries(map && typeof map === 'object' ? map : {}).map(([name, value]) => ({ name, value: String(value ?? '') }))
 
 // 一排排「名字 + 值」：请求头、环境变量都用它，照 dsh 的写法一个名字一个值。
-// 存过值的那一排值框空着、写「已保存，留空不修改」；名字空着的那一排不算。
+// 值是明文（11-30：看得见才查得出少填了 Bearer），存过的原文直接填在框里；名字空着的那一排不算。
+// 名字是 Authorization 的那一排，值框灰字提示「例如 Bearer 你的密钥」（名字改了跟着变）。
 function pairList() {
   const box = el('div', {})
   let rows = []
   const add = (one = {}) => {
     const nameInput = el('input', { type: 'text', value: one.name || '', spellcheck: 'false' })
-    const valueInput = el('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', value: one.value || '' })
-    if (one.saved === true) valueInput.placeholder = SAVED_KEY_PLACEHOLDER
+    const valueInput = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', value: one.value || '' })
+    const hint = () => valueInput.setAttribute('placeholder', nameInput.value.trim().toLowerCase() === 'authorization' ? AUTH_PLACEHOLDER : '')
+    hint()
+    nameInput.addEventListener('input', hint)
     const row = { nameInput, valueInput }
     row.node = el('div', { class: 'keyrow' },
       el('label', { class: 'keyname' }, el('span', { class: 'klabel', text: t('common.name') }), nameInput),
