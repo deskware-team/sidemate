@@ -36,6 +36,8 @@ export const INCLUDE = [
   'docs/release-0.4.0.en.md',
   'docs/release-0.4.1.md',
   'docs/release-0.4.1.en.md',
+  // 发版说明的标准模板（11-30）
+  'docs/release-template.md',
 ]
 
 // 明确不拷的（白名单之外也要挡一道，免得以后有人把它加进白名单）。
