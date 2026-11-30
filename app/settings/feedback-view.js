@@ -78,7 +78,7 @@ export function renderFeedback(box, h) {
     })
     if (shots.length < MAX_SHOTS) {
       shotRow.append(button(t('feedback.addShot'), 'btn', async () => {
-        const back = await h.pick(MAX_SHOTS - shots.length)
+        const back = await Promise.resolve(h.pick(MAX_SHOTS - shots.length)).catch(() => null)
         if (back?.kind) msg.textContent = failText(back.kind)
         const picked = Array.isArray(back?.files) ? back.files : []
         shots = [...shots, ...picked].slice(0, MAX_SHOTS)
@@ -105,10 +105,11 @@ export function renderFeedback(box, h) {
   const send = button(t('feedback.submit'), 'btn dark', async () => {
     const text = area.value.trim()
     if (!text) { msg.textContent = failText('empty'); return }
-    if (count(text) > MAX_CHARS) return
+    if (count(text) > MAX_CHARS) { msg.textContent = t('feedback.tooLong', { max: MAX_CHARS }); return }
     send.disabled = true
     msg.textContent = t('feedback.sending')
-    const back = await h.submit({ text, shots: shots.map((one) => one.path), diag: withDiag.checked ? diagText || true : false })
+    // 主进程那头抛了也要把按钮放开（不然一直灰着、停在「正在提交」），按「没提交上」说
+    const back = await Promise.resolve(h.submit({ text, shots: shots.map((one) => one.path), diag: withDiag.checked ? diagText || true : false })).catch(() => null)
     send.disabled = false
     if (!back?.ok) { msg.textContent = failText(back?.kind); return }
     area.value = ''

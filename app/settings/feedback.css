@@ -24,7 +24,7 @@
 .fb-shots button.btn { height: 28px; padding: 5px 14px; }
 .fb-full { font-size: var(--fs-small); color: var(--ink-faint); }
 .fb-diag { display: flex; align-items: center; gap: 12px; }
-.fb-diag .pass-check { display: flex; align-items: center; gap: 8px; font-size: var(--fs-small); line-height: 19px; color: var(--ink); cursor: pointer; }
+.fb-diag .pass-check { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: var(--fs-small); line-height: 19px; color: var(--ink); cursor: pointer; }
 .fb-diag button.link { font-size: var(--fs-small); }
 .fb-acts { display: flex; align-items: center; gap: 12px; }
 .fb-acts button.btn { height: 28px; padding: 5px 14px; }

@@ -117,18 +117,16 @@ export function renderUser(box, view, h) {
   if (view.login === 'wechat') card.append(el('p', 'pass-note', t('userPage.rightsNote')))
   box.append(card)
 
-  // 体验码登录的：介绍小程序，让他把码兑换进微信账号（11-28）。跟「微信扫码登录」听同一个服务器开关，小程序上线前不显示
+  // 体验码登录的：介绍小程序，让他把码兑换进微信账号（11-28）。跟「微信扫码登录」听同一个服务器开关，小程序上线前不显示。
+  // 卡上不摆小程序码（11-30）：摆着像是扫了就能绑，其实要点「绑到微信」才生成带这台电脑的那张码
   if (view.login === 'code' && view.wechat === true) {
     const mini = el('div', 'card pass-mini')
-    const img = el('img', 'pass-mini-qr')
-    img.alt = ''
-    Promise.resolve(h.wxacode?.()).then((src) => { if (src) img.src = src }).catch(() => {})
     const side = el('div', 'pass-mini-side')
     // 「绑到微信」：扫码登录时这台电脑上的码一起带进微信账号，不用再输那一长串（11-28）
     const acts = el('div', 'pass-actions')
     acts.append(button(t('userPage.carry'), 'btn dark', () => h.onCarry()))
     side.append(el('h3', 'pass-sub', t('userPage.miniTitle')), el('p', 'pass-intro', t('userPage.miniIntro')), el('p', 'pass-note', t('userPage.miniNote')), acts)
-    mini.append(img, side)
+    mini.append(side)
     box.append(mini)
   }
 

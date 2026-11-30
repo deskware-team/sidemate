@@ -91,6 +91,13 @@ function readRounds(file) {
   }
 }
 
+// 本机的任务编号：会话那头给的是对话目录的完整路径（…\sidemate\tasks\20261130213831），
+// 只留最后一段。整条截 40 个字的话同一台机器上所有任务都截成一样的前缀，任务数永远是 1，还把用户名记下来了
+function taskId(value) {
+  if (typeof value !== 'string') return ''
+  return value.replace(/[\\/]+$/, '').split(/[\\/]/).pop().slice(0, 40)
+}
+
 // 一份记录文件：add 一轮，read 全部。读写任一处失败都不抛，只回 false / 空表
 export function createUsageStore({ file, now = () => Date.now() }) {
   return {
@@ -118,7 +125,7 @@ export function createUsageStore({ file, now = () => Date.now() }) {
           ...(typeof row.route === 'string' && row.route ? { route: row.route.slice(0, 16) } : {}),
           ...(typeof row.model === 'string' && row.model ? { model: row.model.slice(0, 48) } : {}),
           // 本机的任务编号（0.4.2 起）：同一个任务的几轮记同一个，统计里任务数、轮数才分得开。只在本机，不发
-          ...(typeof row.task === 'string' && row.task ? { task: row.task.slice(0, 40) } : {}),
+          ...(taskId(row.task) ? { task: taskId(row.task) } : {}),
         })
         writeAll(file, { records: rows, rounds: readRounds(file) })
         return true
@@ -135,7 +142,7 @@ export function createUsageStore({ file, now = () => Date.now() }) {
         const rounds = readRounds(file)
         rounds.push({
           at: Number.isFinite(one.at) ? one.at : now(),
-          ...(typeof one.task === 'string' && one.task ? { task: one.task.slice(0, 40) } : {}),
+          ...(taskId(one.task) ? { task: taskId(one.task) } : {}),
           ...(typeof one.route === 'string' && one.route ? { route: one.route.slice(0, 16) } : {}),
           outcome,
           ...(typeof one.errorKind === 'string' && one.errorKind ? { errorKind: one.errorKind.slice(0, 16) } : {}),

@@ -113,3 +113,33 @@ test('问题反馈：失败说对应那一句；截图最多 3 张，满了不�
   await tick()
   assert.ok(byText(box, '今天提交得太多了，明天再试'))
 })
+
+test('问题反馈：主进程那头抛了（IPC 失败）按钮不卡住、字还在；超过 300 字点提交说一句，不交', async () => {
+  setup()
+  const box = new FakeNode('div')
+  let calls = 0
+  renderFeedback(box, {
+    pick: async () => { throw new Error('ipc gone') },
+    diag: async () => ({ text: '{}' }),
+    submit: async () => { calls += 1; throw new Error('ipc gone') },
+    list: async () => ({ ok: true, list: [] }),
+  })
+  await tick()
+  byText(box, '添加截图').dispatch('click')
+  await tick()
+  assert.ok(byText(box, '添加截图'), '选图失败了按钮还在')
+  const area = byClass(box, 'fb-text')
+  const submit = byText(box, '提交')
+  area.value = '新闻一直没出来'
+  submit.dispatch('click')
+  await tick()
+  await tick()
+  assert.equal(submit.disabled, false, '按钮不卡在灰着')
+  assert.equal(area.value, '新闻一直没出来', '字还在')
+  assert.ok(byText(box, '没提交上，再试一次'))
+  area.value = '字'.repeat(301)
+  submit.dispatch('click')
+  await tick()
+  assert.equal(calls, 1, '超了不交')
+  assert.ok(byText(box, '最多 300 字，删掉一些再提交'))
+})
