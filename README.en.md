@@ -124,7 +124,7 @@ For what changed in each version, see [Releases](https://github.com/deskware-tea
 The installer is not signed. Click "More info", then "Run anyway". Each installer on the Releases page comes with a `.sha256` file you can use to check your download.
 
 **Is there a Mac version?**
-No. sidemate is Windows only and has been tested only on Windows 10 / 11.
+Not yet. sidemate has been tested only on Windows 10 / 11. Mac and Linux versions are planned for 0.6.
 
 **Where are the finished files?**
 On the result card in the conversation: "Preview" opens it, "Save as" copies it wherever you like, or drag the card to the desktop. Right-click the card for "Show in folder".
