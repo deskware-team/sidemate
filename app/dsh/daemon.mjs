@@ -11,6 +11,7 @@
 // 起进程的时候插件只装一次（插话、模式、重试播报合在一个插件里），所有会话共用。
 
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -179,8 +180,8 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
   const stderrTail = [] // dsh 最后说的那些话（stderr）：记崩溃记录时留尾巴
   const pending = new Map()
   const sessions = new Map()
-  // 这个 dsh 进程里开着的会话号：进程没了（崩了、重起）就清空
-  const loaded = new Set()
+  // 这个 dsh 进程里开着的会话号 → 开的时候要的那份外部工具服务表（指纹）：进程没了（崩了、重起）就清空
+  const loaded = new Map()
   const sinks = new Set()
   // 正在问模型的会话：一个会话同一时间只跑一句
   const busy = new Set()
@@ -410,12 +411,20 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
 
   // 开一个会话：接着说就 resume，新任务就 new。会话自己的文件夹、自己的模型都在会话里定。
   // 外部工具服务按 ACP 原生做法随 mcpServers 参数传。
-  // 这个进程里已经开着的会话（新开的、接回来的）：同一个会话接着说时不再 resume——
+  // 这个进程里已经开着的会话（新开的、接回来的）：服务表跟开的时候一样就直接接着用——
   // dsh 对已经开着的会话再 resume 会回「session is already active」。
+  // 服务表变了（上一轮以后加了、改了、关了 MCP）：先 session/close 再带新的那份 resume，
+  // 不然这一轮还是开会话时那份（11-30：配好 MCP 接着说，模型说没有 MCP）。
   const open = async ({ sessionId, cwd, mcpServers } = {}) => {
     await start()
-    if (sessionId && loaded.has(String(sessionId))) return { sessionId }
     const servers = Array.isArray(mcpServers) ? mcpServers : []
+    // 指纹只留哈希：服务表里有钥匙原文，不在内存里多存一份
+    const stamp = createHash('sha256').update(JSON.stringify(servers)).digest('hex')
+    if (sessionId && loaded.has(String(sessionId))) {
+      if (loaded.get(String(sessionId)) === stamp) return { sessionId }
+      await request('session/close', { sessionId }).catch(() => null)
+      loaded.delete(String(sessionId))
+    }
     const openWith = async (list) => {
       if (sessionId) {
         let resumed
@@ -424,15 +433,15 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
         } catch (error) {
           // 已经开着（比如这个进程里别处接回过）：直接接着用
           if (!/already active/i.test(String(error?.message || ''))) throw error
-          loaded.add(String(sessionId))
+          loaded.set(String(sessionId), stamp)
           return { sessionId }
         }
         const id = resumed?.sessionId || sessionId
-        loaded.add(String(id))
+        loaded.set(String(id), stamp)
         return { sessionId: id, configOptions: resumed?.configOptions }
       }
       const created = await request('session/new', { cwd, mcpServers: list })
-      if (created?.sessionId) loaded.add(String(created.sessionId))
+      if (created?.sessionId) loaded.set(String(created.sessionId), stamp)
       return { sessionId: created?.sessionId, configOptions: created?.configOptions }
     }
     try {

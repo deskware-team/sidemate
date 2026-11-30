@@ -221,9 +221,9 @@ export function toTaskView(state, options = {}) {
   const cards = state.cards.map(cardOf)
   // 顶栏那个「预览」按钮：这次对话有成品或材料才显示（主进程算好，页面只管显示）
   const preview = options.preview && typeof options.preview.path === 'string' ? options.preview : { path: '', count: 0 }
-  // 干活中：还没发出去的（干活中挂上的）不锁，其余锁住
-  const waiting = phase === 'working' ? new Set(pendingFiles(state).map((one) => one.path)) : null
-  const tags = state.files.map((one) => tagOf(one, Boolean(waiting) && !waiting.has(one.path)))
+  // 输入框上面的小签只摆下一句会带的（11-30：发出去的在气泡里，这里只放发送前的）：
+  // 还没发出去的那几份；出错停下时下一句、重来都开新会话、全部重发，就全摆（有问题的那份能去掉）
+  const tags = (phase === 'error' ? state.files : pendingFiles(state)).map((one) => tagOf(one, false))
   // 输入框上方那句话：图、扫描件现在的模型看不了（带一个入口）
   const remind = remindOf(state, options)
   // 拦着：现在的模型看不了图，而这几份还没发出去：发送钮灰着，回车也发不出去

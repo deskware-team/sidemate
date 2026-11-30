@@ -70,6 +70,8 @@ export function dataPaths(root = appRoot()) {
     device: join(dir, 'device.json'),
     // 每天同步一次（检查更新 + 统计）：上次什么时候、服务器说现在哪一版、提示过哪一版
     sync: join(dir, 'sync.json'),
+    // 每天的次数（任务结果、功能用量、稳定性、首次运行）：分享统计数据时跟用量一起发
+    counts: join(dir, 'counts.json'),
   }
 }
 

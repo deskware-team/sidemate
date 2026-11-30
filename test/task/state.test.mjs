@@ -148,21 +148,54 @@ test('2d 干活中拖进来、贴进来的：挂在输入框上当待发的，�
   // 干活中贴的图也挂上
   s = reduceTask(s, { type: 'paste', files: [{ path: 'C:/贴的/贴的图-9.png', name: '贴的图-9.png', kind: 'image' }] }).state
   assert.deepEqual(s.files.map((one) => one.name), ['一.pdf', '二.pdf', '三.md', '贴的图-9.png'])
-  // 小签：这一轮带着的锁住，干活中挂上的没锁（能去掉）
-  assert.deepEqual(toTaskView(s).tags.map((one) => [one.name, one.lock]), [['一.pdf', true], ['二.pdf', false], ['三.md', false], ['贴的图-9.png', false]])
+  // 小签只摆还没发出去的（11-30：发出去的在气泡里，输入框上面只放发送前的）：这一轮带着的一.pdf 不在上面
+  assert.deepEqual(toTaskView(s).tags.map((one) => [one.name, one.lock]), [['二.pdf', false], ['三.md', false], ['贴的图-9.png', false]])
   // 干活中去掉：这一轮带着的去不掉，挂上的能去
   assert.equal(reduceTask(s, { type: 'remove', path: 'C:/材料/一.pdf' }).state, s)
   s = reduceTask(s, { type: 'remove', path: 'C:/周材料/三.md' }).state
   assert.deepEqual(s.files.map((one) => one.name), ['一.pdf', '二.pdf', '贴的图-9.png'])
-  // 插一句：挂上的跟着这句发，气泡里摆成小块；发出去以后就锁住了
+  // 插一句：挂上的跟着这句发，气泡里摆成小块；发出去以后就从小签上走了
   s = reduceTask(s, { type: 'steer', taskId: 'g1', id: 'st1', text: '加上这两份', files: [{ name: '二.pdf', path: 'C:/ws/二.pdf', kind: '' }] }).state
   assert.deepEqual(toTaskView(s).blocks.find((one) => one.kind === 'steer').files.map((one) => one.name), ['二.pdf'])
-  assert.deepEqual(toTaskView(s).tags.map((one) => [one.name, one.lock]), [['一.pdf', true], ['二.pdf', true], ['贴的图-9.png', false]])
-  // 这一轮做完、发下一句：所有挂着的都跟着发（模型那头新的那几份由 run.mjs 拷进工作区）
+  assert.deepEqual(toTaskView(s).tags.map((one) => [one.name, one.lock]), [['贴的图-9.png', false]])
+  // 这一轮做完：小签上只剩还没发的贴图
   s = reduceTask(s, { type: 'end', taskId: 'g1', status: 'done' }).state
+  assert.deepEqual(toTaskView(s).tags.map((one) => one.name), ['贴的图-9.png'])
+  // 发下一句：挂过的都交给壳（工作区副本照这份对，去掉的才删；模型那头只给新拷进去的，见 session.mjs）；
+  // 气泡里只摆这一句新带的
   const next = reduceTask(s, { type: 'send', text: '再补一段', runId: 'g2' })
   assert.deepEqual(next.start.files, ['C:/材料/一.pdf', 'C:/材料/二.pdf', 'C:/贴的/贴的图-9.png'])
+  assert.deepEqual(next.start.shown, ['C:/贴的/贴的图-9.png'])
   assert.equal(next.start.resume, true)
+  assert.deepEqual(next.state.flow.at(-1).files.map((one) => one.name), ['贴的图-9.png'])
+  assert.deepEqual(toTaskView(next.state).tags, [], '发出去了，输入框上面空了')
+})
+
+test('2e 小签只摆发送前的：发出去就走；出错停下时下一句开新会话、全部重发，小签照全摆（能去掉有问题的那份）；发过的再拖一次又挂上', () => {
+  let s = reduceTask(createTask(), { type: 'paste', files: [{ path: 'C:/贴的/111.png', name: '111.png', kind: 'image' }] }).state
+  assert.deepEqual(toTaskView(s).tags.map((one) => one.name), ['111.png'])
+  s = reduceTask(s, { type: 'send', text: '帮我转成excel', runId: 'r1' }).state
+  assert.deepEqual(toTaskView(s).tags, [], '干活中：发出去的不在上面')
+  s = reduceTask(s, { type: 'end', taskId: 'r1', status: 'done' }).state
+  assert.deepEqual(toTaskView(s).tags, [], '做完了：还是空的')
+  // 接着说：气泡里不再摆 111.png
+  let next = reduceTask(s, { type: 'send', text: '帮我搜一下北京7日天气', runId: 'r2' })
+  assert.deepEqual(next.state.flow.at(-1).files, [])
+  assert.deepEqual(next.start.shown, [])
+  // 出错停下：小签照全摆（下一句、重来都开新会话，全部重发），能去掉
+  s = reduceTask(next.state, { type: 'error', taskId: 'r2', reason: 'network' }).state
+  assert.equal(s.phase, 'error')
+  assert.deepEqual(toTaskView(s).tags.map((one) => [one.name, one.lock]), [['111.png', false]])
+  const retry = reduceTask(s, { type: 'retry', runId: 'r3' })
+  assert.deepEqual(retry.start.shown, ['C:/贴的/111.png'], '重来是新会话：气泡里摆全部')
+  // 发过的那份再拖一次：又挂上，跟下一句一起发
+  s = reduceTask(retry.state, { type: 'end', taskId: 'r3', status: 'done' }).state
+  assert.deepEqual(toTaskView(s).tags, [])
+  s = reduceTask(s, { type: 'drop', files: ['C:/贴的/111.png'] }).state
+  assert.deepEqual(toTaskView(s).tags.map((one) => one.name), ['111.png'])
+  next = reduceTask(s, { type: 'send', text: '再看看这张', runId: 'r4' })
+  assert.deepEqual(next.start.shown, ['C:/贴的/111.png'])
+  assert.deepEqual(next.state.flow.at(-1).files.map((one) => one.name), ['111.png'])
 })
 
 test('2b 贴的图和长文字：当文件加小签，不重开任务；收下以后也能去掉', () => {

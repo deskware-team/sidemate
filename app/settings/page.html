@@ -4,6 +4,7 @@
 <title data-t="nav.title"></title>
 <link rel="stylesheet" href="page.css">
 <link rel="stylesheet" href="about.css">
+<link rel="stylesheet" href="feedback.css">
 <link rel="stylesheet" href="code-boxes.css">
 <link rel="stylesheet" href="usage.css">
 <link rel="stylesheet" href="news.css">
@@ -35,9 +36,12 @@
     <div id="page-user" class="page" hidden>
       <h1 data-t="nav.pass"></h1>
       <div id="user-pass"></div>
+      <!-- 问题反馈和我的反馈：登录了、问到额度了才有（画法在 feedback-view.js） -->
+      <div id="user-feedback" hidden></div>
     </div>
     <div id="page-models" class="page" hidden>
       <h1 data-t="nav.models"></h1>
+      <p id="models-intro" class="fine" data-t="modelPage.intro"></p>
       <p id="models-warn" class="warn" hidden></p>
       <p id="models-message" class="fine"></p>
       <ul id="models-list" class="card"></ul>
@@ -127,7 +131,7 @@
             </span>
             <span class="switch"><input type="checkbox" id="update-input"><span class="track"></span></span>
           </label>
-          <!-- 同意分享统计数据（11-29）：跟自动检查更新放一起，默认开，不登录也有；发什么写在《隐私与使用说明》第四条 -->
+          <!-- 分享统计数据（11-29）：跟自动检查更新放一起，默认开，不登录也有；发什么写在《隐私与使用说明》第四条 -->
           <label id="share-toggle" for="share-input">
             <span class="pref-text">
               <span class="pref-title" data-t="aboutPage.shareTitle"></span>
@@ -154,6 +158,12 @@
           <li>
             <button class="ext" id="mail" type="button">
               <span class="t" data-t="aboutPage.mail"></span><span class="u" id="mail-addr">hello@deskware.cn</span><span class="a" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 11 11"><rect x="3.5" y="3.5" width="6" height="6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M7.5 2V1.8c0-.6-.4-1-1-1H2c-.6 0-1 .4-1 1v4.5c0 .6.4 1 1 1h.3" fill="none" stroke="currentColor" stroke-width="1.1"/></svg></span>
+            </button>
+          </li>
+          <!-- 导出诊断信息：存到桌面，没登录也能用、不连服务器；跟联系邮箱一样点一下就办，右边小字换成结果 -->
+          <li>
+            <button class="ext" id="diag-export" type="button">
+              <span class="t" data-t="aboutPage.diag"></span><span class="u" id="diag-status" data-t="aboutPage.diagHint"></span><span class="a" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 11 11"><path d="M5.5 1.2v6M2.8 4.8l2.7 2.7 2.7-2.7M1.5 9.6h8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             </button>
           </li>
         </ul>

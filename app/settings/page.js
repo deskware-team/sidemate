@@ -7,6 +7,7 @@ import { renderDoc } from './doc-view.js'
 import { renderDisplay } from './display-view.js'
 import { renderUsage } from './usage-view.js'
 import { openCodeDialog, openManageDialog, openTermsDialog, openWechatDialog, renderUser, renderUserLoading } from './user-view.js'
+import { renderFeedback } from './feedback-view.js'
 import { paint, t } from '../copy/copy.mjs'
 
 // 页面里写死的字换成文案表里的那一份（窗口第一次显示前调一次）
@@ -36,8 +37,8 @@ function showPage(id) {
   // 切到通行证页：额度重新问一遍；切到用量页：刚干完的活立刻算进去
   if (id === 'user') refreshUser()
   if (id === 'usage') initUsage()
-  // 模型页：先照上次问到的画，再问一次通行证的本周已用，问到了重画那一行
-  if (id === 'models') window.settings.models().then(renderModels).then(() => window.settings.modelsQuota()).then((v) => { if (v) renderModels(v) }).catch(() => {})
+  // 模型页：通行证那一行只有名字和「去通行证页」，不用再问额度
+  if (id === 'models') window.settings.models().then(renderModels).catch(() => {})
 }
 
 // 用户页上面那一块：桌伴通行证（画法在 ./user-view.js）
@@ -48,12 +49,35 @@ async function refreshUser() {
   const view = await window.settings.user()
   clearTimeout(slow)
   renderUser(box, view, userHandlers)
+  showFeedback(view)
+}
+
+// 问题反馈：登录了、额度问到了（凭据能用）才摆；写到一半的字切页回来不清（只在登录状态变了才重画）
+const feedbackHandlers = {
+  pick: (room) => window.settings.feedbackPick(room),
+  diag: () => window.settings.feedbackDiag(),
+  submit: (form) => window.settings.feedbackSubmit(form),
+  list: () => window.settings.feedbackList(),
+}
+let feedbackFor = ''
+function showFeedback(view) {
+  const box = document.querySelector('#user-feedback')
+  const on = Boolean(view?.loggedIn && view.quota)
+  box.hidden = !on
+  const who = on ? String(view.login || '') : ''
+  if (!on) { box.replaceChildren(); feedbackFor = ''; return }
+  if (who === feedbackFor && box.childElementCount) return
+  feedbackFor = who
+  renderFeedback(box, feedbackHandlers)
 }
 
 // 登录、退出改了模型清单：用户页、模型页都重画。有任务在跑时主进程会带一句「要重起，先问一下」（已经存好了，只差重起）
 async function afterPassChange(back) {
   const done = await withAsk(back, () => window.settings.userApply({}))
-  renderUser(document.querySelector('#user-pass'), done?.user || await window.settings.user(), userHandlers)
+  const view = done?.user || await window.settings.user()
+  renderUser(document.querySelector('#user-pass'), view, userHandlers)
+  feedbackFor = ''
+  showFeedback(view)
   renderModels(await window.settings.models())
 }
 
@@ -194,6 +218,20 @@ async function initAbout() {
     addr.textContent = t('aboutPage.mailCopied')
     clearTimeout(mailTimer)
     mailTimer = setTimeout(() => { addr.textContent = mail }, 2000)
+  })
+  // 导出诊断信息：存到桌面，右边小字换成存好的文件名，五秒后变回去
+  const diagStatus = document.querySelector('#diag-status')
+  let diagTimer = 0
+  let diagBusy = false
+  document.querySelector('#diag-export').addEventListener('click', async () => {
+    if (diagBusy) return
+    diagBusy = true
+    const back = await window.settings.diagExport().catch(() => null)
+    diagBusy = false
+    diagStatus.textContent = back?.ok ? t('aboutPage.diagSaved', { name: back.name }) : t('aboutPage.diagFailed')
+    diagStatus.title = diagStatus.textContent
+    clearTimeout(diagTimer)
+    diagTimer = setTimeout(() => { diagStatus.textContent = t('aboutPage.diagHint'); diagStatus.title = '' }, 5000)
   })
 }
 
@@ -345,32 +383,40 @@ function finishRow(item, row, dot = null) {
   const note = document.createElement('p')
   note.className = 'note'
   note.textContent = row.note
-  text.append(name, note)
-  // 这一把钥匙底下的模型：模型名加一个「改」，点开就是那个模型的表单
+  // 通行证那一行没有小字：不摆空行
+  text.append(name)
+  if (row.note) text.append(note)
+  // 这一把钥匙底下的模型：一个模型一行，名字是正文的字，后面跟灰色的「修改」「删除」。
+  // （11-30：以前模型名是红色链接、紧挨着红色「删除」，看着像报错，也看不出名字能点）
   const models = document.createElement('div')
   models.className = 'models'
   ;(row.models || []).forEach((model, index) => {
-    const link = document.createElement('button')
-    link.type = 'button'
-    link.className = 'link'
-    link.textContent = model.name || model.id
-    link.title = t('modelPage.modify')
-    link.addEventListener('click', () => openCustom(row.id, { modelIndex: index }))
-    const drop = document.createElement('button')
-    drop.type = 'button'
-    drop.className = 'link'
-    drop.textContent = t('modelPage.remove')
-    drop.addEventListener('click', async () => {
+    const name = document.createElement('span')
+    name.className = 'mname'
+    name.textContent = model.name || model.id
+    name.title = name.textContent
+    const quiet = (text, extra, onClick) => {
+      const one = document.createElement('button')
+      one.type = 'button'
+      one.className = `link quiet${extra}`
+      one.textContent = text
+      one.addEventListener('click', onClick)
+      return one
+    }
+    const edit = quiet(t('modelPage.modify'), '', () => openCustom(row.id, { modelIndex: index }))
+    const drop = quiet(t('modelPage.remove'), ' drop', async () => {
       renderModels(await withAsk(await window.settings.removeModel(row.id, model.id), (confirmed) => window.settings.removeModel(row.id, model.id, { confirmed })))
     })
-    const one = document.createElement('span')
-    one.append(link, drop)
+    const one = document.createElement('div')
+    one.className = 'model'
+    one.append(name, edit, drop)
     models.append(one)
   })
   if (models.childElementCount > 0) text.append(models)
   const side = document.createElement('div')
   side.className = 'side'
-  const keyform = row.kind === 'deepseek' ? keyForm(row.withKey !== true) : null
+  // 密钥框展不展开主进程算好了（keyOpen：一条能用的都没有才直接展开），别的时候点「填写密钥」「修改密钥」才展开
+  const keyform = row.kind === 'deepseek' ? keyForm(row.keyOpen === true) : null
   for (const one of row.buttons || []) side.append(rowButton(row, one, keyform))
   item.append(text, side)
   if (keyform) item.append(keyform.el)

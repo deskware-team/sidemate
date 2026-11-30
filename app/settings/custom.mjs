@@ -300,7 +300,8 @@ export async function testAndSave(files, keyring, form, { probe, guard } = {}) {
 
 // 「保存」：填了什么存什么，不再先测（模型 ID、上下文、最大输出、密钥这几样没填才拦）；
 // 存钥匙先于写清单，免得留下没钥匙的半截条目。改已有的钥匙框空着就沿用原来的钥匙，填了新钥匙才换。
-// tested 是页面上最后一次「测试」的结果：'failed' 就回一句「没测通，先存下了」（灰字）。
+// tested 是页面上最后一次「测试」的结果：'failed' 就回一句「没测通，先存下了」（灰字）；
+// 'ok' / 'failed' 一起记到清单那一条上（诊断信息里看的就是它）。
 // guard：存之前问一句「这次改动要不要重起 dsh」（问过了就照旧存）。
 export async function saveForm(files, keyring, form, { guard, tested = '', note = '' } = {}) {
   const base = formOf(form)
@@ -323,6 +324,12 @@ export async function saveForm(files, keyring, form, { guard, tested = '', note 
   // 新加的条目：它的钥匙也是新的（这把钥匙刚配上）
   const added = (next.catalog.entries || []).find((item) => item && !(catalog.entries || []).some((old) => old && old.id === item.id))
   const keyTarget = base.id || (added ? added.id : '')
+  // 「测试」的结果记在清单那一条上（诊断信息里看的就是它）：'ok' / 'failed'，没测过就不写
+  if (keyTarget && (tested === 'ok' || tested === 'failed')) {
+    next.catalog.entries = next.catalog.entries.map((item) =>
+      item && item.id === keyTarget ? { ...item, lastTest: tested } : item,
+    )
+  }
   // 有人正在跑、这次改动要重起 dsh：先问一句（问过了就照旧存）
   const asked = await guard?.({
     catalog: next.catalog,

@@ -13,6 +13,7 @@ import { addRecent } from './paths.mjs'
 import { toTaskView } from './view.mjs'
 import { createSession } from './session.mjs'
 import { dropFiles } from './drop.mjs'
+import { count } from '../usage/counts.mjs'
 import { unseenNames } from './unseen.mjs'
 import { unseenPending } from './pending.mjs'
 import { baseName } from './paths.mjs'
@@ -156,9 +157,11 @@ export function createRunner(deps = {}) {
 
   // 拖放的总口：正好一个文件夹就装文件夹，否则只留普通文件。
   // fresh：从小岛那边拖来的（新的一件事）——上一条做完了就另开一条；拖进任务窗的接着当前这条对话
-  function drop(paths, { fresh = false } = {}) {
+  // dragged：真是拖进来的（任务窗、小岛），记一次「拖进来几次文件」；选文件对话框、「最近」不算
+  function drop(paths, { fresh = false, dragged = false } = {}) {
     const got = dropFiles(paths, deps.extensions)
     if (!got) return
+    if (dragged) count('feature.drop')
     if (got.folder) {
       // 只是拖进来不记「最近」：真在这个文件夹里开干了才记（见 onFolderStart）
       feed({ type: 'drop', folder: got.folder, files: got.files })
@@ -289,7 +292,7 @@ export function createRunner(deps = {}) {
       if (one) switchTo(one)
     } else if (detail.fresh === true) fresh()
     else if (typeof detail.recent === 'string' && recent.includes(detail.recent)) drop([detail.recent])
-    else if (Array.isArray(detail.paths)) drop([...detail.paths, ...savedImages(detail.images)], { fresh: true })
+    else if (Array.isArray(detail.paths)) drop([...detail.paths, ...savedImages(detail.images)], { fresh: true, dragged: true })
   }
 
   // 从小岛拖来的没路径的图：先存成「贴的图-N」，再跟别的文件一起当拖放

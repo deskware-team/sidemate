@@ -388,19 +388,20 @@ export function removeMcpEntry(file, id, keyring) {
 const str = (raw) => (typeof raw === 'string' ? raw : '')
 
 // 条目换成弹窗表单。网址型一排排请求头、本机程序型一排排环境变量（名字 + 值），照 dsh 的写法摆。
-// 存过的值不回页面：那一排只带 saved（页面上写「已保存，留空不修改」）；网址里的钥匙参数只给打了码的网址。
-// full 是合好密文的完整那份（只用来看哪几排存着值）。新建的给一排空着的 Authorization。
+// 存过的值原文回页面（11-30：看得见才查得出自己填的少了 Bearer；跟服务商给的配置文件一样是明文），
+// 网址也给带钥匙的完整那个。full 是合好密文的完整那份；钥匙串读不出来时没有 full，值是空的、网址是打了码的。
+// 新建的给一排空着的 Authorization。
 export function mcpForm(entry = null, full = null) {
   const src = entry && typeof entry === 'object' ? entry : {}
   const stdio = src.type === 'stdio'
   const values = full && typeof full === 'object' ? (stdio ? full.env : full.headers) : null
-  const rows = (map) => Object.keys(map && typeof map === 'object' ? map : {}).map((name) => ({ name, saved: Boolean(values && values[name]) }))
+  const rows = (map) => Object.keys(map && typeof map === 'object' ? map : {}).map((name) => ({ name, value: str(values?.[name]) }))
   return {
     id: str(src.id),
     name: str(src.name),
     type: stdio ? 'stdio' : 'http',
-    url: stdio ? '' : str(src.url),
-    headers: stdio ? [] : src.id ? rows(src.headers) : [{ name: 'Authorization', saved: false }],
+    url: stdio ? '' : str(full?.url) || str(src.url),
+    headers: stdio ? [] : src.id ? rows(src.headers) : [{ name: 'Authorization', value: '' }],
     command: stdio ? str(src.command) : '',
     args: stdio && Array.isArray(src.args) ? src.args.join('\n') : '',
     env: stdio ? rows(src.env) : [],
@@ -413,27 +414,25 @@ export function argsFromForm(text) {
   return String(text ?? '').split(/\r?\n/).map((one) => one.trim()).filter((one) => one !== '')
 }
 
-// 表单收成完整的一份（钥匙原文都在里面），测试和保存用同一份：
-// 某一排值空着、又是存过的那个名字，就用存着的值；名字空着、或者值空着又没存过的那一排不要。
-// 网址没改（还是打了码的那个）就用存着的完整网址。名称没填就拿主机名或程序名。
+// 表单收成完整的一份（钥匙原文都在里面），测试和保存用同一份：照页面上看到的收——
+// 存过的值本来就显示在页面上，清空了就是不要了；名字空着、值空着的那一排不要。
+// 网址还是打了码的那个（钥匙串读不出来时页面上只有这个）就用存着的完整网址。名称没填就拿主机名或程序名。
 export function serverFromForm(form, current = null, secrets = null) {
   const src = form && typeof form === 'object' ? form : {}
   const old = current ? fullServer(current, secrets) : null
-  const toMap = (rows, oldMap) => {
+  const toMap = (rows) => {
     const out = {}
     for (const row of Array.isArray(rows) ? rows : []) {
       const name = str(row?.name).trim()
       const value = str(row?.value).trim()
-      const kept = value === '' && oldMap ? str(oldMap[name]) : value
-      if (name !== '' && kept !== '') out[name] = kept
+      if (name !== '' && value !== '') out[name] = value
     }
     return out
   }
   const name = str(src.name).trim()
   if (src.type === 'stdio') {
     const command = str(src.command).trim()
-    const env = toMap(src.env, old?.type === 'stdio' ? old.env : null)
-    return { name: name || (command ? basename(command, extname(command)) : ''), enabled: src.enabled !== false, type: 'stdio', command, args: argsFromForm(src.args), env }
+    return { name: name || (command ? basename(command, extname(command)) : ''), enabled: src.enabled !== false, type: 'stdio', command, args: argsFromForm(src.args), env: toMap(src.env) }
   }
   const typed = str(src.url).trim()
   const url = old?.type === 'http' && current.url === typed ? old.url : typed
@@ -443,7 +442,7 @@ export function serverFromForm(form, current = null, secrets = null) {
   } catch {
     host = ''
   }
-  return { name: name || host, enabled: src.enabled !== false, type: 'http', url, headers: toMap(src.headers, old?.type === 'http' ? old.headers : null) }
+  return { name: name || host, enabled: src.enabled !== false, type: 'http', url, headers: toMap(src.headers) }
 }
 
 // 正在改的那一条和它的密文（钥匙串读不出来就当没存过值）
@@ -490,7 +489,7 @@ export function saveMcpForm(file, form, test, keyring) {
   return { ok: true, id: back.id, errors: [] }
 }
 
-// 弹窗要的那份表单（存过的值只说有没有）
+// 弹窗要的那份表单（存过的值带原文）
 export function mcpDialogPayload(file, id, keyring) {
   const { key, current, secrets } = currentOf(file, id, keyring)
   if (key && !current) return { ok: false, errors: [t('common.badConfig')] }

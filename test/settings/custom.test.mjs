@@ -272,6 +272,28 @@ test('「保存」不测：没测过、测没通都照存（11-29）；没通回
   }
 })
 
+test('「保存」把最后一次「测试」的结果记在清单那一条上（ok / failed；没测过不写）', async () => {
+  const s = stage()
+  try {
+    // 没测过：不写 lastTest
+    await saveForm(s.files, s.keyring, ownForm())
+    let entry = loadCatalog(s.files.catalog).entries.find((item) => item.id === 'custom')
+    assert.equal(entry.lastTest, undefined)
+    // 测通了：记 ok
+    const ok = await saveForm(s.files, s.keyring, ownForm({ name: '我家的2' }), { tested: 'ok' })
+    assert.equal(ok.ok, true)
+    entry = loadCatalog(s.files.catalog).entries.find((item) => item.name === '我家的2')
+    assert.equal(entry.lastTest, 'ok')
+    // 没测通：记 failed
+    const failed = await saveForm(s.files, s.keyring, ownForm({ name: '我家的3' }), { tested: 'failed' })
+    assert.equal(failed.ok, true)
+    entry = loadCatalog(s.files.catalog).entries.find((item) => item.name === '我家的3')
+    assert.equal(entry.lastTest, 'failed')
+  } finally {
+    s.done()
+  }
+})
+
 test('存不上：写盘失败是那一句、那一个码（Si907）', async () => {
   const s = stage()
   try {

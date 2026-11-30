@@ -11,11 +11,12 @@ import { retryWait } from './wait.mjs'
 import { restoreState, restoreTask } from './history-open.mjs'
 import { baseName } from './paths.mjs'
 import { chipsOf } from './chips.mjs'
-import { noteUsage } from '../usage/index.mjs'
+import { noteUsage, noteRound } from '../usage/index.mjs'
+import { count, errorKind, featureOfFile } from '../usage/counts.mjs'
 import { PENDING_DIR_NAME, PLAN_DIR_NAME } from '../abilities/install.mjs'
 import { RECEIVED_NAME } from '../workspace/index.mjs'
 import { createInstallFlow } from './install-flow.mjs'
-import { codeFor, errorCodeLine } from './codes.mjs'
+import { codeFor, errorCodeLine, httpOf } from './codes.mjs'
 import { copiesOf, freshFiles, markReceivedFiles, steerFiles } from './attach.mjs'
 import { appPaths } from '../paths.mjs'
 import { t } from '../copy/copy.mjs'
@@ -59,7 +60,12 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
 
   // 停下来的报错：日志里另写一行码 + 细节（哪一步、退出码、报错原文前几百字，不写密钥）
   function feed(event) {
-    if (event?.type === 'error') { const stop = errorCodeLine(event); if (stop) log(stop.event, { ...stop, taskId: event.taskId }) }
+    if (event?.type === 'error') {
+      const stop = errorCodeLine(event)
+      if (stop) log(stop.event, { ...stop, taskId: event.taskId })
+      if (current && event.taskId === current.runId && event.reason) current.errorReason = event.reason
+    }
+    if (event?.type === 'end') { noteResult(event); noteRoundResult(event) }
     const step = reduceTask(state, event)
     const changed = step.state !== state
     state = step.state
@@ -128,8 +134,10 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
   }
 
   // 这一轮带的文件在工作区里的那份拷贝：气泡里的小块靠它
+  // 这一句气泡里摆哪几份：shown（接着同一个会话说的只摆新带的，见 state.mjs 的 startRun）；老的 start 没有就照 files
   function chipsOfRound(task, start) {
-    return chipsOf({ paths: (start.files || []).filter(Boolean), copied: task?.prepared?.copied || [] })
+    const paths = Array.isArray(start.shown) ? start.shown : start.files || []
+    return chipsOf({ paths: paths.filter(Boolean), copied: task?.prepared?.copied || [] })
   }
 
   // 这轮它说的话记进对话记录：照状态里合并好的样子收尾时一次记，不逐段重复
@@ -225,6 +233,54 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
     if (chips.length) feed({ type: 'chips', taskId: round.runId, files: chips })
     feed({ type: 'error', reason, ...extra, code: extra.code || codeFor(reason, extra.raw), taskId: round.runId })
     feed({ type: 'end', status: 'error', taskId: round.runId })
+  }
+
+  // 这一轮的 HTTP 状态码：dsh 给的 failure.status 优先；没有就从报错原文里找（app/task/codes.mjs 的 httpOf）
+  const statusOfRound = (round) => Number(round.failure?.status) || httpOf(round.failure?.raw || '')
+
+  // 这一轮怎么收的场记一次（只有次数）：完成 / 出错（分哪一类）/ 拒答 / 中途停止，按线路分。
+  // 没走到选模型那步就停了的（没配密钥这种）线路记 unknown；只读的历史对话回的那句（没真跑）不算
+  const RESULT_ROUTES = new Set(['sidepass', 'deepseek', 'custom'])
+  function noteResult(event) {
+    const round = current
+    if (!round || event.taskId !== round.runId || round.resulted) return
+    if (!round.route && event.status !== 'error') return
+    round.resulted = true
+    const route = RESULT_ROUTES.has(round.route) ? round.route : 'unknown'
+    // dsh 意外退出（interrupted）跟用户点停下一样：中途停止，不算出错
+    if (event.status === 'cancelled' || event.status === 'interrupted') count(`result.${route}.stopped`)
+    else if (event.status === 'done' && event.note === 'refusal') count(`result.${route}.refused`)
+    else if (event.status === 'done') {
+      count(`result.${route}.done`)
+      // 回话里直接画的统计图、流程图也算「做了几个图」：这一轮说完的话里数（流式的前缀不数）
+      const said = state.flow.filter((one) => one.kind === 'reply' && one.round === state.round).map((one) => String(one.text || '')).join('\n')
+      const charts = said.match(/```(chart|mermaid)\b/g)
+      if (charts) count('feature.chart', charts.length)
+    } else {
+      count(`result.${route}.error`)
+      count(`result.${route}.error.${errorKind(round.errorReason, statusOfRound(round))}`)
+    }
+  }
+
+  // 这一轮的结果记进用量记录里「每一轮的结果」那一段（诊断要看每个任务的结果、出错类、用时）。
+  // token 那边照旧（只有出了用量的轮次才记），这里每一轮都记：出错的、拒答的、停下的也有
+  function noteRoundResult(event) {
+    const round = current
+    if (!round || event.taskId !== round.runId || round.roundRecorded) return
+    round.roundRecorded = true
+    const outcome = event.status === 'cancelled' || event.status === 'interrupted' ? 'stopped'
+      : event.status === 'done' ? (event.note === 'refusal' ? 'refused' : 'done')
+      : 'error'
+    const status = statusOfRound(round)
+    noteRound({
+      at: Date.now(),
+      task: taskKey(),
+      route: round.route || '',
+      outcome,
+      ...(outcome === 'error' ? { errorKind: errorKind(round.errorReason, status) } : {}),
+      ...(status > 0 ? { status } : {}),
+      ms: Math.max(0, Date.now() - (round.startedAt || Date.now())),
+    })
   }
 
   // 文件夹任务里用户从格上删掉的那几份，拷进来后从工作区删掉
@@ -327,6 +383,12 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
     const taskId = round.runId
     for (const one of outputCards(round)) {
       if (round.stopped) return
+      // 做出了几个 Word / 表格 / PPT / 图（只看扩展名、只记个数）：只数模型交稿的（kind 'made'），
+      // 这一轮动过的文件（kind 'changed'，可能是用户自己拖进来被改的）不算交稿
+      if (one.kind === 'made') {
+        const feature = featureOfFile(one.path)
+        if (feature) count(`feature.${feature}`)
+      }
       feed({ type: 'output', taskId, name: one.name, to: one.path, kind: one.kind, pages: one.pages ?? null })
     }
     if (round.stopped) return
@@ -341,7 +403,7 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
 
   async function begin(start) {
     // utterance：用户要的那句（点「继续」时是用户原来那句，不是发给模型的「接着干」）：用量的任务名看它
-    const round = { runId: start.runId, stopped: false, handle: null, artifacts: [], presented: [], failure: null, utterance: start.utterance || start.prompt || '', queued: '', queuedTail: '', queuedUnnoted: false, controller: new AbortController(), releaseKey: null }
+    const round = { runId: start.runId, stopped: false, handle: null, artifacts: [], presented: [], failure: null, utterance: start.utterance || start.prompt || '', queued: '', queuedTail: '', queuedUnnoted: false, controller: new AbortController(), releaseKey: null, roundRecorded: false, startedAt: Date.now() }
     // 这一轮开头的文件备好了没（或者这一轮已经收场）：插话带的文件等它
     round.prepared = new Promise((ok) => { round.markPrepared = ok })
     current = round
@@ -394,6 +456,7 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       const extra = { code: picked?.code || (reason === 'key' ? 'Si101' : ''), stop: picked?.stop, vars: picked?.vars, detail: picked?.message || '' }
       return fail(round, reason, extra)
     }
+    round.route = picked.route
     const files = (start.files || []).filter(Boolean)
     // 这一轮交给模型的文件：工作区里的那些副本（当资源链接发过去）
     let roundFiles = []
@@ -520,13 +583,19 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
         // 模型忙、服务出错、连接断了：dsh 自己要重试，出一行灰字，底下倒数（算的事在 ./wait.mjs）
         else if (event.type === 'retry') feed({ type: 'wait', ...retryWait(event, Date.now()), taskId: round.runId })
         else if (event.type === 'usage') {
-          noteUsage(round.utterance, { ...event, route: picked.route, model: picked.modelId }) // 这一轮的用量记进设置里看的那份（带线路和模型，分享统计数据按这个分）
+          // 这一轮的用量记进设置里看的那份（带线路和模型，分享统计数据按这个分；带本机任务编号，任务数、轮数分得开）
+          noteUsage(round.utterance, { ...event, route: picked.route, model: picked.modelId, task: taskKey() })
           feed({ ...event, taskId: round.runId })
         }
         else if (event.type === 'artifact') round.artifacts.push(event)
         // 模型交稿了：这几份是成品（卡上写「文件生成」）
         else if (event.type === 'present') round.presented.push(...(event.files || []))
         // 工具调用没成功：只记日志。对话里不出那一行，由模型自己决定下一步、自己说。
+        // 调了几次技能、几次外部工具（只数次数，不记是哪个）
+        else if (event.type === 'tool-call') {
+          if (event.name === 'skill') count('feature.skill')
+          else if (String(event.name || '').startsWith('mcp__')) count('feature.mcp')
+        }
         else if (event.type === 'tool-failed') {
           log('tool-failed', { taskId: round.runId, name: event.name || '', error: event.error || '' })
         }
@@ -579,6 +648,13 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       round.queuedUnnoted = false
       feed({ type: 'send', text, tail, runId: newRunId(), noted, steered: true })
     }
+  }
+
+  // 本机任务编号（只在本机的用量记录里）：记着对话的用对话编号（重新打开接着聊还是同一个），记不上的这个任务自己编一个
+  function taskKey() {
+    if (historyId) return String(historyId)
+    if (task && !task.statId) task.statId = `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    return task?.statId || ''
   }
 
   // 技能装到程序数据目录下的 skills\（跟 app/dsh 那套同一个目录）

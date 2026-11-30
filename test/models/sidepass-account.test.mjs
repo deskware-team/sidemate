@@ -71,13 +71,29 @@ test('分享统计数据：按天（北京时间）加总，缓存写算进输�
   ]
   const days = dailyStats(records, { now: at('2026-11-27T23:59:30') })
   assert.deepEqual(days, [
-    { day: '2026-11-26', input: 5, cacheHit: 0, output: 1, tasks: 1, searches: 0, routes: [{ route: 'unknown', model: '', input: 5, cacheHit: 0, output: 1, searches: 0, turns: 1 }] },
-    { day: '2026-11-27', input: 160, cacheHit: 3900, output: 440, tasks: 2, searches: 2, routes: [
+    { day: '2026-11-26', input: 5, cacheHit: 0, output: 1, tasks: 1, turns: 1, searches: 0, routes: [{ route: 'unknown', model: '', input: 5, cacheHit: 0, output: 1, searches: 0, turns: 1 }] },
+    { day: '2026-11-27', input: 160, cacheHit: 3900, output: 440, tasks: 2, turns: 2, searches: 2, routes: [
       { route: 'deepseek', model: 'deepseek-flash', input: 150, cacheHit: 3000, output: 400, searches: 2, turns: 1 },
       { route: 'custom', model: 'qwen-max', input: 10, cacheHit: 900, output: 40, searches: 0, turns: 1 },
     ] },
   ])
   assert.doesNotMatch(JSON.stringify(days), /周报|做个表/)
+})
+
+test('任务数和轮数分开：同一个任务的几轮算一个任务；没编号的老记录一条算一个；任务编号不发', async () => {
+  const at = (s) => new Date(`${s}+08:00`).getTime()
+  const records = [
+    { at: at('2026-11-30T09:00:00'), inputTokens: 1, outputTokens: 1, route: 'deepseek', model: 'deepseek-flash', task: 'h-111' },
+    { at: at('2026-11-30T09:01:00'), inputTokens: 1, outputTokens: 1, route: 'deepseek', model: 'deepseek-flash', task: 'h-111' },
+    { at: at('2026-11-30T09:02:00'), inputTokens: 1, outputTokens: 1, route: 'deepseek', model: 'deepseek-flash', task: 'h-111' },
+    { at: at('2026-11-30T10:00:00'), inputTokens: 1, outputTokens: 1, route: 'sidepass', model: 'deepseek-flash', task: 'h-222' },
+    { at: at('2026-11-30T11:00:00'), inputTokens: 1, outputTokens: 1 },
+  ]
+  const [day] = dailyStats(records, { now: at('2026-11-30T12:00:00') })
+  assert.equal(day.tasks, 3)
+  assert.equal(day.turns, 5)
+  assert.deepEqual(day.routes.map((r) => [r.route, r.turns]), [['deepseek', 3], ['sidepass', 1], ['unknown', 1]])
+  assert.doesNotMatch(JSON.stringify(day), /h-111|h-222/)
 })
 
 test('：服务器说本周用完了、到期了，通行证那一行换成那一句；任务窗里用短的', async () => {

@@ -35,6 +35,7 @@ import { startPet } from '../pet/shell.mjs'
 import { createNewsEntry } from '../pet/news.mjs'
 import { appPaths, appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
 import { deviceIdentity, passHeaders } from '../models/sidepass-account.mjs'
+import { bindCounts, count } from '../usage/counts.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '..', '..')
@@ -132,6 +133,8 @@ function startStallWatch() {
     const p99Ms = hist.percentile(99) / 1e6
     hist.reset()
     if (maxMs < 150) return
+    // 卡了 2 秒以上算「程序卡住」一次（只记次数；150ms 以上的照旧只进 perf.log）
+    if (maxMs >= 2000) count('stable.hang')
     ensureDataDir()
     try {
       appendFileSync(dataPaths().perfLog, `${JSON.stringify({ t: Date.now(), event: 'main-stall', maxMs: Math.round(maxMs), p99Ms: Math.round(p99Ms) })}\n`)
@@ -197,6 +200,9 @@ function startNews() {
         message: result?.message ?? '',
         historyId: result?.historyId ?? '',
       })
+      // 新闻生成了几次、成了几次（只记次数）
+      count('feature.news')
+      if (result?.ok === true) count('feature.newsOk')
       if (result?.ok !== true) return
       newsEntry?.onGenerated({ topicId: result.topicId, date: result.date, historyId: result.historyId })
       syncNewsAlert()
@@ -335,6 +341,8 @@ else {
     focusRunning()
   })
   app.whenReady().then(() => {
+    // 每天的次数（任务结果、功能用量、稳定性、首次运行）记在 data\counts.json，分享统计数据时跟用量一起发
+    bindCounts(dataPaths().counts)
     // 事件循环卡顿观察：一直开着
     startStallWatch()
     // dsh 每轮干完留下的临时目录：起来时收拾一次。
@@ -354,7 +362,7 @@ else {
     setAcpRouteProvider(() => acpRoute({ files: modelFiles(), keyring: openKeyring() }))
     void startTempSweep().then(() => { void startDaemon() })
     // 每天同步一次（11-28：检查更新和统计数据一次发，不分散；app/main/daily-sync.mjs）：
-    // 起来一分钟后一次，之后每小时看一眼、离上次满 20 小时才真发。「自动检查更新」「同意分享统计数据」都关着就不连服务器。
+    // 起来一分钟后一次，之后每小时看一眼、离上次满 20 小时才真发。「自动检查更新」「分享统计数据」都关着就不连服务器。
     // 有新版本弹一次系统通知（同一版只弹一次；低于最低版本的每次启动都弹），点了打开「设置 · 关于」
     const syncTick = async (startup) => {
       try {

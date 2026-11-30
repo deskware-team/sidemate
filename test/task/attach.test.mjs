@@ -104,8 +104,8 @@ test('干活中拖进来：挂成小签，这一轮照常跑；发下一句时�
   let view = h.runner.view()
   assert.equal(view.phase, 'working', '这一轮照常跑')
   assert.equal(h.seen.runs.length, 1, '不另起一轮')
-  // 挂上了：新的那个没锁（还能去掉），这一轮带着的锁着
-  assert.deepEqual(view.tags.map((one) => [one.name, one.lock]), [['甲.md', true], ['乙.md', true], ['丙.md', false]])
+  // 挂上了：小签上只有还没发的丙（能去掉）；这一轮带着的甲乙在气泡里，不在输入框上面
+  assert.deepEqual(view.tags.map((one) => [one.name, one.lock]), [['丙.md', false]])
   // 不另说一句：对话流里没多一行
   assert.equal(view.flow.some((one) => one.kind === 'note'), false)
   await h.finish()
@@ -116,9 +116,10 @@ test('干活中拖进来：挂成小签，这一轮照常跑；发下一句时�
   assert.equal(h.seen.runs[1].prompt, '把丙也加进去')
   assert.deepEqual(sentNames(h.seen.runs[1]), ['丙.md'], '新加的那份当资源链接给模型')
   assert.equal(h.seen.runs[1].sessionId, 's1', '接着同一个会话')
-  // 这一句的气泡里带着这几份
+  // 这一句的气泡里只摆这一句新带的丙（甲乙上一句发过了）
   const mine = h.runner.view().blocks.filter((one) => one.kind === 'user').at(-1)
-  assert.deepEqual(mine.files.map((one) => one.name), ['甲.md', '乙.md', '丙.md'])
+  assert.deepEqual(mine.files.map((one) => one.name), ['丙.md'])
+  assert.deepEqual(h.runner.view().tags, [], '发出去了，输入框上面空了')
   await h.finish()
 })
 
@@ -148,11 +149,11 @@ test('干活中挂上的又去掉：下一句不带它', async () => {
   await until(() => h.seen.runs.length === 1)
   const late = h.write('丙.md')
   h.runner.drop([late])
-  // 这一轮带着的去不掉；挂上的能去
+  // 这一轮带着的去不掉（也不在小签上）；挂上的能去
   h.runner.act({ type: 'remove', path: join(h.root, '甲.md') })
-  assert.equal(h.runner.view().tags.length, 3)
+  assert.deepEqual(h.runner.view().tags.map((one) => one.name), ['丙.md'])
   h.runner.act({ type: 'remove', path: late })
-  assert.deepEqual(h.runner.view().tags.map((one) => one.name), ['甲.md', '乙.md'])
+  assert.deepEqual(h.runner.view().tags, [])
   await h.finish()
   h.runner.act({ type: 'send', text: '接着写' })
   await until(() => h.seen.runs.length === 2)
@@ -177,8 +178,8 @@ test('干活中插一句：挂上的文件跟这句一起发——拷进工作�
   const view = h.runner.view()
   const bubble = view.blocks.find((one) => one.kind === 'steer')
   assert.deepEqual(bubble.files.map((one) => [one.name, one.path]), [['丙.md', join(h.ws, '丙.md')]])
-  // 发出去了：小签锁住
-  assert.deepEqual(view.tags.map((one) => [one.name, one.lock]), [['甲.md', true], ['乙.md', true], ['丙.md', true]])
+  // 发出去了：从小签上走了
+  assert.deepEqual(view.tags, [])
   // 插的话连同文件进历史
   const record = h.history.get(h.history.list({})[0].id)
   const said = record.messages.filter((one) => one.role === 'me').at(-1)

@@ -101,7 +101,7 @@ test('分享统计时带上装了几个技能、配了几个外部工具服务�
 
 test('传输策略（11-28）：服务器跟着回包带回来，下次照着发；只认少发、慢发的，用户关掉的照样不发', async () => {
   const { effectivePolicy } = await import('../../app/main/daily-sync.mjs')
-  assert.deepEqual(effectivePolicy(null), { syncHours: 20, quotaMinutes: 1, shareDays: true, shareRoutes: true, shareEnv: true }, '没收到过：默认全开')
+  assert.deepEqual(effectivePolicy(null), { syncHours: 20, quotaMinutes: 1, shareDays: true, shareRoutes: true, shareEnv: true, shareResults: true, shareFeatures: true, shareStability: true, shareOs: true, shareFirstRun: true }, '没收到过：默认全开')
   assert.equal(effectivePolicy({ syncHours: 2 }).syncHours, 20, '比默认更勤的不认')
   assert.equal(effectivePolicy({ syncHours: 500 }).syncHours, 72)
   const sent = []
@@ -149,4 +149,42 @@ test('手动点「检查更新」（11-29）：开着分享统计数据的，统
   const off = stage({ auto: true, share: false })
   await off.sync.run({ force: true })
   assert.deepEqual(off.sent[0].body, { version: '0.4.1' }, '关了分享：只带版本号')
+})
+
+test('0.4.2 加的五类：每天的次数、Windows 版本、首次运行跟统计一起报；每类照策略能关；首次运行走完报过就不再带', async () => {
+  const { createCounts } = await import('../../app/usage/counts.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'sync-'))
+  let t = Date.UTC(2026, 10, 30, 6)
+  const counts = createCounts({ file: join(dir, 'counts.json'), now: () => t })
+  counts.count('result.deepseek.done')
+  counts.count('result.deepseek.error')
+  counts.count('result.deepseek.error.rate')
+  counts.count('feature.doc', 2)
+  counts.count('stable.crash')
+  counts.firstRun('opened')
+  counts.firstRun('model', 'sidepass')
+  counts.firstRun('done')
+  const sent = []
+  let policy = null
+  const sync = createDailySync({
+    file: join(dir, 'sync.json'), version: '0.4.2',
+    checkUpdates: () => false, shareStats: () => true, device: () => ({ id: 'dev-aaaa-0001' }), records: () => [],
+    counts, os: () => ({ release: '10.0.26200', arch: 'x64' }),
+    base: 'https://api.example', now: () => t,
+    fetchImpl: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ latest: null, policy }) } },
+  })
+  await sync.run()
+  assert.equal(sent[0].deviceId, 'dev-aaaa-0001', '没有用量、只有次数也带本机编号')
+  assert.equal(sent[0].days, undefined)
+  assert.deepEqual(sent[0].counts, [{ day: '2026-11-30', n: { 'result.deepseek.done': 1, 'result.deepseek.error': 1, 'result.deepseek.error.rate': 1, 'feature.doc': 2, 'stable.crash': 1 } }])
+  assert.deepEqual(sent[0].os, { release: '10.0.26200', arch: 'x64' })
+  assert.deepEqual(sent[0].firstRun, { route: 'sidepass', step: 'done' })
+  policy = { shareResults: false, shareStability: false, shareOs: false }
+  t += 21 * 3600_000
+  await sync.run({ force: true })
+  t += 21 * 3600_000
+  await sync.run({ force: true })
+  assert.equal(sent[1].firstRun, undefined, '走完的首次运行报过了，不再带')
+  assert.deepEqual(sent[2].counts.map((one) => Object.keys(one.n)), [['feature.doc']], '任务结果、稳定性关了：只剩功能用量')
+  assert.equal(sent[2].os, undefined, 'Windows 版本关了')
 })

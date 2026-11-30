@@ -1,0 +1,48 @@
+/* 通行证页下面的问题反馈、我的反馈、「诊断信息详情」弹窗。
+   颜色、字号、圆角都用 page.css 里那几个变量；page.css 满 800 行了，单放这个文件 */
+/* 问题反馈：写字框带右下角字数、截图一排缩略图、附带诊断信息、提交；下面「我的反馈」一条一段 */
+#user-feedback { display: flex; flex-direction: column; gap: 12px; }
+#user-feedback[hidden] { display: none; }
+.fb-card { display: flex; flex-direction: column; gap: 10px; }
+.fb-area { position: relative; }
+.fb-text {
+  display: block; box-sizing: border-box; width: 100%; min-height: 84px; margin: 0; padding: 8px 10px 22px;
+  border: 1px solid var(--line); border-radius: var(--r-item); background: var(--face); color: var(--ink);
+  font: inherit; font-size: var(--fs-small); line-height: 19px; resize: vertical;
+}
+.fb-text:focus { outline: none; border-color: var(--sub); }
+.fb-text::placeholder { color: var(--ink-faint); }
+.fb-count { position: absolute; right: 10px; bottom: 6px; font-size: var(--fs-tag); line-height: 13px; color: var(--ink-faint); font-variant-numeric: tabular-nums; pointer-events: none; }
+.fb-count.over { color: var(--accent); }
+.fb-shots { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fb-shot { position: relative; width: 64px; height: 64px; border: 1px solid var(--line); border-radius: var(--r-item); overflow: hidden; background: var(--bg); }
+.fb-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.fb-shot .fb-x {
+  position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%;
+  background: rgba(34, 32, 28, 0.72); color: var(--bg); font-size: 12px; line-height: 18px; text-align: center; cursor: pointer;
+}
+.fb-shots button.btn { height: 28px; padding: 5px 14px; }
+.fb-full { font-size: var(--fs-small); color: var(--ink-faint); }
+.fb-diag { display: flex; align-items: center; gap: 12px; }
+.fb-diag .pass-check { display: flex; align-items: center; gap: 8px; font-size: var(--fs-small); line-height: 19px; color: var(--ink); cursor: pointer; }
+.fb-diag button.link { font-size: var(--fs-small); }
+.fb-acts { display: flex; align-items: center; gap: 12px; }
+.fb-acts button.btn { height: 28px; padding: 5px 14px; }
+.fb-msg { margin: 0; min-width: 0; font-size: var(--fs-small); line-height: 19px; color: var(--sub); }
+.fb-mine { display: flex; flex-direction: column; gap: 4px; }
+.fb-list { list-style: none; margin: 0; padding: 0; }
+.fb-list li { padding: 10px 0; border-top: 1px solid var(--line); }
+.fb-list li:first-child { border-top: 0; padding-top: 4px; }
+.fb-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-small); line-height: 19px; }
+.fb-day { color: var(--sub); font-variant-numeric: tabular-nums; }
+.fb-state { margin-left: auto; color: var(--accent); }
+.fb-state.done { color: var(--ink-faint); }
+.fb-body { margin: 2px 0 0; font-size: var(--fs-small); line-height: 19px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.fb-reply { margin: 6px 0 0; padding: 6px 10px; border-radius: var(--r-item); background: var(--bg); font-size: var(--fs-small); line-height: 19px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 「诊断信息详情」弹窗：要发出去的原文，等宽、固定高度能滚 */
+.dialog.fb-diag-dialog { width: 520px; }
+.fb-diag-text {
+  height: 260px; margin: 8px 0 0; overflow: auto; box-sizing: border-box; padding: 10px 12px;
+  background: var(--face); border: 1px solid var(--line); border-radius: var(--r-card);
+  font: 11px/16px ui-monospace, Consolas, monospace; color: var(--ink); white-space: pre;
+}
