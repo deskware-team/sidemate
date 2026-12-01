@@ -102,7 +102,7 @@ test('a 收尾找到方案：确认卡进对话流，只摆拿主意要看的：
   assert.equal(block.install.source, 'github.com/some-author/md2pdf-skill')
   assert.equal(block.install.ref, 'main')
   assert.equal(block.install.does, '把 Markdown 转成 PDF')
-  // 「下载内容」那一行去掉了
+  // 不显示「下载内容」那一行
   assert.equal('summary' in block.install, false)
   assert.equal('installFetch' in toTaskView(s).labels, false)
   assert.equal(block.install.ok, true)

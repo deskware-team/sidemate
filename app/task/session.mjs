@@ -531,7 +531,7 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       task.newsNoted = true
     }
     // 现在这个模型看不了图（通行证、DeepSeek 都是）：这个任务第一句前面悄悄说一声，免得它每次先调 office_render / read_image
-    // 报错白跑一步（11-28 e2e 查出来的）。换成能看图的模型以后再说一次能看
+    // 报错白跑一步。换成能看图的模型以后再说一次能看
     if (deps.visionOf && task.visionNoted !== sees()) {
       if (!sees()) prompt = `${t('deskHint')}${t('noVisionHint')}\n${prompt}`
       else if (task.visionNoted === false) prompt = `${t('deskHint')}${t('visionHint')}\n${prompt}`

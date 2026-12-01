@@ -65,6 +65,21 @@ export async function collectDiagnostics(deps = {}) {
   return fit(obj)
 }
 
+// 「诊断信息详情」里看过的那一份，收了多久以内提交时还发它：超过就现收一份
+export const SHOWN_DIAG_MAX_AGE_MS = 10 * 60_000
+
+// 提交反馈时附带哪一份诊断信息。flag 是页面传来的 form.diag：
+// 'shown' 勾了、点开看过详情 · true 勾了没点开 · 别的（false、没传）没勾。
+// shown 是点开详情时主进程收的那份 { text, at }（at 是收的时间）。
+// 回 'none' 不带 · 'shown' 发看过的那一份（一字不差）· 'fresh' 现收一份。
+// 只有页面说看过、那份又是 10 分钟内收的才复用：点开过一次、几天后再提交，不能把那份旧的当新的发
+export function diagChoice(flag, shown, now = Date.now()) {
+  if (flag !== 'shown' && flag !== true) return 'none'
+  const age = now - Number(shown?.at)
+  const recent = typeof shown?.text === 'string' && shown.text !== '' && age >= 0 && age <= SHOWN_DIAG_MAX_AGE_MS
+  return flag === 'shown' && recent ? 'shown' : 'fresh'
+}
+
 // 导出到桌面上：sidemate-diagnostics-YYYYMMDD-HHmmss.json（北京时间）。不连网，回完整路径
 export function exportDiagnostics({ dir, text, now = Date.now } = {}) {
   const folder = String(dir ?? '')
@@ -107,13 +122,14 @@ function memTier(bytes) {
   return 32
 }
 
-// 默认走哪条线路：看清单里默认那条是哪类（通行证那条算 sidepass）
+// 默认走哪条线路：看清单里默认那条是哪类（通行证那条算 sidepass）；
+// 没配模型（清单没有、读不出）或者默认那条找不到：报 none，不冒充 DeepSeek
 function routeOf(file) {
   const catalog = readJson(file)
   const entries = Array.isArray(catalog?.entries) ? catalog.entries : []
   const id = String(catalog?.default?.entry ?? '')
   const entry = entries.find((one) => one && typeof one === 'object' && one.id === id)
-  if (!entry) return { default: 'deepseek' }
+  if (!entry) return { default: 'none' }
   if (entry.pass === true) return { default: 'sidepass' }
   if (entry.kind === 'deepseek') return { default: 'deepseek' }
   return {
@@ -185,6 +201,11 @@ const AREAS = [
   ['settings', 'settingsLog'],
 ]
 const ERROR_EVENT = /fail|error|crash/i
+// 任务窗崩溃（render-gone）、崩得太勤不再重开（render-gave-up）、未响应（unresponsive），app/task/shell.mjs 记的：
+// 名字里没有 fail|error|crash，单独认。只带事件名和 Electron 给的那几种固定 reason，退出码和别的字段一律不抄；
+// 正常退出（clean-exit）不算出错
+const WINDOW_EVENTS = new Set(['render-gone', 'render-gave-up', 'unresponsive'])
+const GONE_REASONS = new Set(['abnormal-exit', 'killed', 'crashed', 'oom', 'launch-failed', 'integrity-failure', 'memory-eviction'])
 
 function errorList(paths) {
   const out = []
@@ -198,6 +219,16 @@ function errorList(paths) {
       }
       if (!row || typeof row !== 'object') continue
       const event = String(row.event ?? '')
+      if (WINDOW_EVENTS.has(event)) {
+        if (row.reason === 'clean-exit') continue
+        out.push({
+          t: Number.isFinite(Number(row.t)) ? Number(row.t) : 0,
+          area,
+          event,
+          ...(GONE_REASONS.has(row.reason) ? { reason: row.reason } : {}),
+        })
+        continue
+      }
       const code = row.code ?? row.dshCode
       if (!ERROR_EVENT.test(event) && code === undefined) continue
       out.push({

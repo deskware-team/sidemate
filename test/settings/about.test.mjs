@@ -38,7 +38,7 @@ test('modelFiles：清单、能力、工具服务都在程序数据根目录下'
   assert.equal(here.catalog, join(appRoot(), 'model.json'))
 })
 
-test('外链只放行源码仓库这一个地址；官网、联系邮箱写死（11-28）', () => {
+test('外链只放行源码仓库这一个地址；官网、联系邮箱写死', () => {
   assert.equal(SOURCE_URL, 'https://github.com/deskware-team/sidemate')
   assert.equal(isSourceUrl(SOURCE_URL), true)
   assert.equal(isSourceUrl('https://github.com/deskware-team/sidemate/x'), false)

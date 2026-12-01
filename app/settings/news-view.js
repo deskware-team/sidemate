@@ -115,7 +115,7 @@ function buildCard(id) {
   const root = el('div', 'card news-card')
   root.dataset.id = id
 
-  // 顶上那行：左边名字（卡的标题，点一下能改），右边开关；「删除」挪到最底下那行最右边（11-28：删除别跟开关挤在一起）
+  // 顶上那行：左边名字（卡的标题，点一下能改），右边开关；「删除」挪到最底下那行最右边（删除别跟开关挤在一起）
   const head = el('div', 'news-head')
   const name = el('input', 'news-name')
   name.type = 'text'

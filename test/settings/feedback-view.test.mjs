@@ -143,3 +143,22 @@ test('问题反馈：主进程那头抛了（IPC 失败）按钮不卡住、字�
   assert.equal(calls, 1, '超了不交')
   assert.ok(byText(box, '最多 300 字，删掉一些再提交'))
 })
+
+test('问题反馈、我的反馈两张卡默认收着（点标题展开）；我的反馈收着时标题旁边写几条、几条待处理', async () => {
+  setup()
+  const box = new FakeNode('div')
+  renderFeedback(box, {
+    pick: async () => ({ files: [] }),
+    diag: async () => ({ text: '{}' }),
+    submit: async () => ({ ok: true, list: [] }),
+    list: async () => ({ ok: true, list: [{ id: 1, at: 1796000000, text: '一', status: 'pending' }, { id: 2, at: 1796000000, text: '二', status: 'handled', reply: '好了' }] }),
+  })
+  await tick()
+  const folds = all(box, (one) => one.tagName === 'DETAILS')
+  assert.equal(folds.length, 2, '两张卡都能折')
+  assert.ok(folds.every((one) => !one.open), '默认收着')
+  assert.equal(folds[0].children[0].tagName, 'SUMMARY')
+  assert.ok(byText(folds[0], '问题反馈') && byText(folds[1], '我的反馈'))
+  assert.ok(byText(folds[1], '2 条 · 1 条待处理'), '收着也看得到有几条没处理')
+  assert.ok(byText(folds[1], '回复：好了'), '展开就是原来的列表')
+})

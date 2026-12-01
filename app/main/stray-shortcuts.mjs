@@ -1,4 +1,4 @@
-// 「开始」菜单里冒名的快捷方式（11-29：b16 装好还是 Electron 的图标）：11-28 以前开发时跑的 electron.exe 给自己建过一个
+// 「开始」菜单里冒名的快捷方式（不删的话装好的桌伴显示成 Electron 的图标）：开发时跑的 electron.exe 给自己建过一个
 // Electron.lnk，写的也是正式版的程序编号。两个快捷方式同一个编号，Windows 认了 Electron 那个，通知和固定到任务栏的按钮就是原子图标。
 // 装好的桌伴起来时看一眼「开始」菜单程序那一层：编号是我们的、指的却不是这个 sidemate.exe 的，删掉。
 // 纯 node 模块：读快捷方式（Electron 的 shell.readShortcutLink）和文件操作都从外面传进来，node --test 直接测。

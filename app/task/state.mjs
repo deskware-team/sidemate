@@ -16,7 +16,7 @@ const SETTINGS = { action: 'settings', label: t('desk.goSettings') }
 const STOP = { action: 'stop', label: t('input.stop') }
 // 停在这儿以后给的两条路：接着干（同一个会话里往下干）、换模型
 const CONTINUE = { action: 'continue', label: t('input.continueLabel') }
-// 换模型：任务窗里不再选模型（11-28），点了开设置的「模型」页
+// 换模型：任务窗里不选模型，点了开设置的「模型」页
 const SWAP_MODEL = { action: 'settings', label: t('input.swapModel') }
 const SETTLED = new Set(['asking', 'done', 'error', 'stopped', 'paused'])
 

@@ -17,6 +17,7 @@ import { createVault } from '../byok/vault.mjs'
 import { applyLoginItem } from './login-item.mjs'
 import { islandClick, modelConfigured } from './first-run.mjs'
 import { startupPlan } from './startup.mjs'
+import { noteWake, stallKind, WAKE_QUIET_MS } from './stall.mjs'
 import { runTask, setAcpRouteProvider, setDaemonEnvProvider, startDaemon, startTempSweep, stopDaemon, writeGlobalConfig, restartDaemon, daemonState } from '../dsh/index.mjs'
 import { setGenerator, setNamer, setOpener } from '../news/bridge.mjs'
 import { createNewsRunner } from '../news/runner.mjs'
@@ -126,22 +127,33 @@ function syncLoginItem() {
 
 // 主进程卡顿观察：事件循环卡住超过 150ms 记一行到 data\perf.log。
 // 每 5 秒看一次最大值，超过就记，然后 reset。开销很小，一直开着。
+// 电脑睡眠、锁屏的时候停掉（睡着那段计时不停，醒来会量出一整段睡眠那么长的「卡顿」）；
+// 醒来、解锁以后从头量，头 10 秒的不算。算不算、算哪种在 ./stall.mjs
 function startStallWatch() {
   const hist = monitorEventLoopDelay({ resolution: 20 })
   hist.enable()
+  let paused = false
+  let quietUntil = 0
   const timer = setInterval(() => {
     const maxMs = hist.max / 1e6
     const p99Ms = hist.percentile(99) / 1e6
     hist.reset()
-    if (maxMs < 150) return
+    const kind = stallKind(maxMs, { now: Date.now(), quietUntil, paused })
+    if (!kind) return
     // 卡了 2 秒以上算「程序卡住」一次（只记次数；150ms 以上的照旧只进 perf.log）
-    if (maxMs >= 2000) count('stable.hang')
+    if (kind === 'hang') count('stable.hang')
     ensureDataDir()
     try {
       appendFileSync(dataPaths().perfLog, `${JSON.stringify({ t: Date.now(), event: 'main-stall', maxMs: Math.round(maxMs), p99Ms: Math.round(p99Ms) })}\n`)
     } catch { /* 日志写不进去也不能耽误事 */ }
   }, 5000)
   timer.unref?.()
+  // 睡着、锁屏：不量，攒下的也丢掉
+  const pause = () => { paused = true; hist.disable(); hist.reset() }
+  // 醒来、解锁：从头量，头 10 秒的不算
+  const wake = () => { hist.reset(); hist.enable(); paused = false; quietUntil = Date.now() + WAKE_QUIET_MS; noteWake() }
+  for (const name of ['suspend', 'lock-screen']) powerMonitor.on(name, pause)
+  for (const name of ['resume', 'unlock-screen']) powerMonitor.on(name, wake)
   app.on('before-quit', () => { clearInterval(timer); hist.disable() })
 }
 
@@ -344,13 +356,13 @@ else {
   app.whenReady().then(() => {
     // 每天的次数（任务结果、功能用量、稳定性、首次运行）记在 data\counts.json，分享统计数据时跟用量一起发
     bindCounts(dataPaths().counts)
-    // 用量记录（token、每一轮的结果）也在这里绑：以前只在设置窗第一次打开时绑，开机自启后没开过设置的那些任务一轮都没记
+    // 用量记录（token、每一轮的结果）也在这里绑：不能等设置窗第一次打开才绑，不然开机自启后没开过设置的那些任务一轮都记不上
     bindUsageStore(dataPaths().dir)
     // 事件循环卡顿观察：一直开着
     startStallWatch()
     // dsh 每轮干完留下的临时目录：起来时收拾一次。
     // 收拾完再起常驻的 dsh 进程（一个进程跑所有任务和新闻）。
-    // 0.4.0 那条下线了的线路的同意记录：线路下线了（11-28），文件留着没用，删掉
+    // 0.4.0 那条下线了的线路的同意记录：线路已经没了，文件留着没用，删掉
     try { rmSync(appPaths().agreement, { force: true }) } catch { /* 删不掉下次再删 */ }
     // 「开始」菜单里冒用桌伴编号的 Electron.lnk（开发时留下的）：删掉，通知和任务栏才认桌伴自己的图标
     if (app.isPackaged && process.platform === 'win32') setTimeout(() => {
@@ -364,7 +376,7 @@ else {
     // 这一条连接能不能收图片是连接级的，所以常驻进程起的时候就得定好。
     setAcpRouteProvider(() => acpRoute({ files: modelFiles(), keyring: openKeyring() }))
     void startTempSweep().then(() => { void startDaemon() })
-    // 每天同步一次（11-28：检查更新和统计数据一次发，不分散；app/main/daily-sync.mjs）：
+    // 每天同步一次（检查更新和统计数据一次发，不分散；app/main/daily-sync.mjs）：
     // 起来一分钟后一次，之后每小时看一眼、离上次满 20 小时才真发。「自动检查更新」「分享统计数据」都关着就不连服务器。
     // 有新版本弹一次系统通知（同一版只弹一次；低于最低版本的每次启动都弹），点了打开「设置 · 关于」
     const syncTick = async (startup) => {
@@ -445,7 +457,7 @@ else {
           : pick ?? newsEntry.latest()
         openNewsIssue(issue)
       },
-      // 右键新闻订阅里「更多…」：任务窗开「全部对话」整页，筛到新闻订阅、只看这个主题（11-28）
+      // 右键新闻订阅里「更多…」：任务窗开「全部对话」整页，筛到新闻订阅、只看这个主题
       openNewsHistory: (topicId) => task?.showHistory?.({ kind: 'news', topic: String(topicId ?? '') }),
       // 小岛的「保持在最前」：任务窗跟着
       setTaskTop: (value) => task.setOnTop(value),

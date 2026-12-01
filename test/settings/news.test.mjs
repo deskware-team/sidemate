@@ -274,7 +274,7 @@ test('整页：不能订的时候写清楚为什么，能订的时候就能用�
     assert.equal(withKey.readyHint, '')
     assert.equal(withKey.notice, '')
     const pass = newsView(s.file, { search: 'sidepass', hasKey: false, status: idle })
-    assert.deepEqual([pass.ready, pass.notice], [true, ''], '11-29：登着通行证，「立即生成」能点、不提醒')
+    assert.deepEqual([pass.ready, pass.notice], [true, ''], '登着通行证，「立即生成」能点、不提醒')
     assert.equal(newsView(s.file, { search: null, hasKey: false, hasSearchTool: true, status: idle }).notice, '')
   } finally {
     s.done()

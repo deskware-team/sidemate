@@ -84,7 +84,7 @@ ul.card {
 }
 
 /* 左边目录 148px：内边距 16/12/24/12，项与项隔 2px，当前项白底圆角、字重 500。
-   11-29：字在这一列里居中，三个字宽的格子里分散对齐（「用量」跟「通行证」一样宽，两头对齐） */
+   字在这一列里居中，三个字宽的格子里分散对齐（「用量」跟「通行证」一样宽，两头对齐） */
 #menu {
   flex: none; width: 148px; box-sizing: border-box;
   display: flex; flex-direction: column; gap: 2px; padding: 16px 12px 24px;
@@ -146,7 +146,7 @@ ul.card {
 }
 #models-list .note { font-size: var(--fs-small); line-height: 19px; color: var(--sub); }
 /* 这一把密钥底下的模型：一个模型一行，名字是正文的字（不是链接色），后面跟灰色的「修改」「删除」；
-   悬停时「修改」变墨色、「删除」变印色。整条的「删除」是右边带边框的按钮，两个层级一眼分得开（11-30） */
+   悬停时「修改」变墨色、「删除」变印色。整条的「删除」是右边带边框的按钮，两个层级一眼分得开 */
 #models-list .models { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
 #models-list .models .model { display: flex; align-items: baseline; gap: 12px; min-width: 0; font-size: var(--fs-small); line-height: 19px; }
 #models-list .models .mname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
@@ -167,7 +167,7 @@ ul.card {
 .tag.dark { background: var(--ink); color: var(--bg); }
 
 /* DeepSeek 的钥匙框：占满一行，没钥匙直接展开，有钥匙点了「换钥匙」才展开。
-   跟名字那一列对齐（单选圈 16 + 间距 12，跟下面「同时请求数」一样缩进）；框放宽，提示字不被截（11-27 截图） */
+   跟名字那一列对齐（单选圈 16 + 间距 12，跟下面「同时请求数」一样缩进）；框放宽，提示字不被截 */
 #models-list .keyform {
   flex-basis: 100%; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
   padding: 2px 0 0 28px;
@@ -246,11 +246,11 @@ ul.card {
 #site-list .ext .u { flex: none; font-size: var(--fs-small); line-height: 14px; color: var(--sub); }
 #site-list .ext .a { flex: none; font-size: var(--fs-row); line-height: 17px; color: var(--sub); }
 
-/* 关于页里「开机时自动打开桌伴」那张卡：白底、边线跟声明和许可一样；左边两行字，右边一个开关 */
-/* 卡高 65：上下 12 的内边距 + 标题 21 + 标题和提示之间 4 + 提示 14 + 上下两条 1 的边线 */
+/* 关于页里「开机时自动打开桌伴」那张卡：白底、边线跟声明和许可一样；左边标题，右边一个开关。
+   行高跟下面声明那几行一样（41）：卡高 = 41 + 上下两条 1 的边线 */
 #login-item-card {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  box-sizing: border-box; min-height: 65px; margin: 0; padding: 12px 16px;
+  box-sizing: border-box; min-height: 43px; margin: 0; padding: 0 16px;
   background: var(--face); border: 1px solid var(--line); border-radius: var(--r-card);
   cursor: pointer;
 }
@@ -297,7 +297,7 @@ ul.card {
 #doc-text.md code { font-size: 11px; padding: 0 3px; border-radius: var(--r-tag); background: var(--bg); word-break: break-all; }
 #doc-text.md hr { margin: 14px 0; border: 0; border-top: 1px solid var(--line); }
 
-/* 内嵌滚动条（11-27）：右边内容区、条款全文、弹窗、下拉清单自己滚的时候，滚动条不贴窗边，
+/* 内嵌滚动条：右边内容区、条款全文、弹窗、下拉清单自己滚的时候，滚动条不贴窗边，
    离边空 4px，两头离开圆角和标题栏；看得见的还是那根 4px 细条，鼠标放上去深一点 */
 #content::-webkit-scrollbar, #doc-text::-webkit-scrollbar, .dialog .dialog-body::-webkit-scrollbar, .dialog .mlist::-webkit-scrollbar { width: 12px; }
 #content::-webkit-scrollbar-track, #doc-text::-webkit-scrollbar-track, .dialog .dialog-body::-webkit-scrollbar-track, .dialog .mlist::-webkit-scrollbar-track { background: transparent; margin: 10px 0; }
@@ -431,7 +431,7 @@ ul.card {
 /* 想看什么空着：按钮和整份开关灰样子（还能点，点了写那一句） */
 button.btn.off { opacity: 0.5; cursor: default; }
 #page-news .switch.off { opacity: 0.5; }
-/* 整页的设置：两个设置项（11-28 起放在「提醒和权限」那张卡里，见 news.css） */
+/* 整页的设置：两个设置项（放在「提醒和权限」那张卡里，见 news.css） */
 .pref-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .pref-label { font-size: 13px; line-height: 16px; color: var(--ink); }
 /* 开关旁边那行字：点了等于点右边的开关（上下留一点再抵回去，样子不动） */
@@ -794,7 +794,7 @@ button.btn.dark:hover { border-color: var(--ink); opacity: .9; }
 .pass-rows li.empty { color: var(--ink-faint); }
 .pass-sub { margin: 0; font-size: var(--fs-row); font-weight: 500; line-height: 21px; color: var(--ink); }
 .pass-note { margin: 4px 0 0; font-size: var(--fs-small); line-height: 19px; color: var(--ink-faint); }
-/* 体验码登录的：左边小程序码，右边两句话（11-28） */
+/* 体验码登录的：小程序卡只有标题、两句话和「绑到微信」（码要点了才生成，卡上不摆） */
 .pass-mini { display: flex; align-items: center; gap: 16px; }
 .pass-mini-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .pass-mini .pass-note { margin: 0; }

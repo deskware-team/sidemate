@@ -27,7 +27,7 @@ test('the first screen is a short intro: one title and two lines, laid out by da
   }
 })
 
-test('：自己配置的表单就在首次运行这一页，不再叫人去设置窗', () => {
+test('自己配置的表单就在首次运行这一页，不再叫人去设置窗', () => {
   const html = readFileSync(join(dir, 'page.html'), 'utf8')
   const section = html.match(/<section id="custom"[^>]*>([\s\S]*?)<\/section>/)?.[1] || ''
   assert.match(section, /data-t="firstRun\.customHint"/)
@@ -37,7 +37,7 @@ test('：自己配置的表单就在首次运行这一页，不再叫人去设�
   assert.equal(js.includes('openSettings()'), false, '首次运行不再叫人去设置窗')
 })
 
-test('自己配置那一屏两个钮（11-29）：「测试」只测不存，「保存」测没测通都存、接着往下走', () => {
+test('自己配置那一屏两个钮：「测试」只测不存，「保存」测没测通都存、接着往下走', () => {
   const html = readFileSync(join(dir, 'page.html'), 'utf8')
   const section = html.match(/<section id="custom"[^>]*>([\s\S]*?)<\/section>/)?.[1] || ''
   assert.match(section, /id="custom-test"[^>]*data-t="custom\.test"/)

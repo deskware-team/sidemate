@@ -204,7 +204,7 @@ test('task window scenes', { skip: process.env.SIDEMATE_TASKWIN ? false : 'set S
     assert.equal(fmt.md.table, 1, JSON.stringify(fmt))
     assert.equal(fmt.md.stars, false, JSON.stringify(fmt))
     const ask = measured.design.ask
-    // 「等你回答」那个红字小尾巴 去掉了：问用户的那段回话后面不再挂字
+    // 问用户的那段回话后面不挂「等你回答」那个红字小尾巴
     assert.equal(ask.tail, '', JSON.stringify(ask))
     const fail = measured.design.fail
     assert.equal(fail.errColor, 'rgb(197, 58, 34)', JSON.stringify(fail))

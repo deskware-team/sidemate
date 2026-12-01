@@ -25,7 +25,7 @@ function noteOf(entry, kind, { withKey, broken, maskedKey }) {
   return parts.join('，')
 }
 
-// 三块固定的次序（11-27，跟首次运行一样）：DeepSeek、桌伴通行证，再是自己配置的
+// 三块固定的次序（跟首次运行一样）：DeepSeek、桌伴通行证，再是自己配置的
 const ORDER = { deepseek: 0, sidepass: 1, custom: 2 }
 
 // 每行的数据：id、kind、name、note、tags（名字旁的小标）、withKey、isDefault、canBeDefault、whyNot、buttons。
@@ -94,7 +94,7 @@ export function modelRows({ catalog, hasKey, brokenKey, maskedKey } = {}) {
     })
   }
   // DeepSeek 没填密钥：别的都用不了就直接展开密钥框（第一件事就是填它）；
-  // 别的能用（11-30：用着公司模型，DeepSeek 那个空框最抢眼）就收起来，只留「填写密钥」
+  // 别的能用（比如用着公司模型，展开的话 DeepSeek 那个空框最抢眼）就收起来，只留「填写密钥」
   if (!rows.some((row) => row.canBeDefault)) {
     for (const row of rows) {
       if (row.kind !== 'deepseek' || row.withKey) continue

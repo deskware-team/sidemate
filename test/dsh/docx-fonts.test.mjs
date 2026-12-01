@@ -1,4 +1,4 @@
-// Word 成品的中文字体兜底（11-28）：python-docx 空白模板生成的 docx，跑一遍以后中文字体、东亚语言、标题颜色都对；
+// Word 成品的中文字体兜底：python-docx 空白模板生成的 docx，跑一遍以后中文字体、东亚语言、标题颜色都对；
 // 模型自己写了中文字体的不动；挂着主题又写了字体的，去掉主题。要随包 Python（payload/python），没有就跳过。
 import test from 'node:test'
 import assert from 'node:assert/strict'

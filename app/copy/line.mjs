@@ -15,9 +15,20 @@ export const RAW_MAX = 80
 // 显示的样子不一样：Si 码那行中间有「错误」两个字，dsh 码那行没有。
 const SI_CODE = /^Si\d{3}$/
 
+// 服务商回的是一整段 JSON（{"error":{"message":"…"}} 这种）：只取里面那句话，壳子对用户没用。
+// 不是 JSON、或者认不出那句话的，原样不动
+function messageOf(text) {
+  if (!text.startsWith('{')) return text
+  let body
+  try { body = JSON.parse(text) } catch { return text }
+  const said = [body?.error?.message, body?.message, typeof body?.error === 'string' ? body.error : '', body?.msg]
+    .find((one) => typeof one === 'string' && one.trim())
+  return said ? said.trim() : text
+}
+
 // 原文：一行，截到 80 个字（按字算，不切坏）；截了的末尾补一个「…」，看得出后面还有
 export function rawText(raw) {
-  const one = String(raw ?? '').replace(/\s+/g, ' ').trim()
+  const one = messageOf(String(raw ?? '').replace(/\s+/g, ' ').trim())
   const chars = Array.from(one)
   return chars.length > RAW_MAX ? `${chars.slice(0, RAW_MAX).join('')}…` : one
 }

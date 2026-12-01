@@ -8,7 +8,7 @@ import { SIDEPASS_BASE_URL, SIDEPASS_ENTRY_ID, SIDEPASS_MODEL_ID, isSidepass, no
 const TIMEOUT_MS = 15_000
 
 // 问服务器：这个码能不能用、什么时候到期。
-// 带上这台电脑的编号、电脑名、版本（passHeaders）：服务器核码的同时把这台电脑记上，算「绑定的电脑」里的一台（11-28）。
+// 带上这台电脑的编号、电脑名、版本（passHeaders）：服务器核码的同时把这台电脑记上，算「绑定的电脑」里的一台。
 // 回 { ok: true, until }（until 是到期的秒数，-1 表示不过期），或 { ok: false, kind }：
 //   bad 码不对或者停用了 · expired 过期了 · limit 已经绑满了电脑 · removed 这台电脑被解除过 · bound 码已经兑换进微信账号 · net 连不上 · other 别的
 export async function checkCode(code, { fetchImpl = fetch, base = SIDEPASS_BASE_URL, headers: extra = {} } = {}) {

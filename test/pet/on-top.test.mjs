@@ -34,7 +34,7 @@ test('右键菜单里有「置顶」这一项，是勾选项，默认勾上', ()
   )
 })
 
-test('右键菜单（11-28）：新闻订阅、新任务、设置、置顶、退出，没有「最近」', () => {
+test('右键菜单：新闻订阅、新任务、设置、置顶、退出，没有「最近」', () => {
   const template = petMenuTemplate({ onTop: true, news: { label: '新闻订阅', submenu: [] } })
   assert.deepEqual(
     template.map((one) => one.label || one.type),

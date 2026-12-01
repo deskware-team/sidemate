@@ -64,7 +64,7 @@ function writeWhole(file, raw) {
 // 自带技能在页面上叫什么、第二行写什么：照 0.3 稿。表里没有的自带技能还用 SKILL.md 的那两行。
 export const BUNDLED_DISPLAY = {
   'sidemate-writing': { name: t('abilities.skillWriting'), note: t('abilities.skillWritingNote') },
-  // 交付前自查（11-28 排查：列表里原来露的是内部名字和一大段说明）
+  // 交付前自查（列表里不露内部名字和一大段说明）
   'sidemate-office-check': { name: t('abilities.skillCheck'), note: t('abilities.skillCheckNote') },
 }
 // 内部用的自带技能不列进列表：装技能那个是「说一句就装技能」专用的
@@ -275,7 +275,7 @@ export function monthSearches(records, now = Date.now()) {
     .reduce((sum, row) => sum + (typeof row.searches === 'number' && Number.isFinite(row.searches) ? row.searches : 0), 0)
 }
 
-// 联网搜索和读网页两行。联网搜索 0.4.1 起没有开关（11-27）：右边写现在走哪家
+// 联网搜索和读网页两行。联网搜索 0.4.1 起没有开关：右边写现在走哪家
 // （options.searchRoute：'deepseek' / 'sidepass' / 没有），没有就写要先配好哪个
 const SEARCH_STATUS = { deepseek: 'abilities.searchByDeepseek', sidepass: 'abilities.searchByPass' }
 export function toolRows(tools, options = {}) {
@@ -388,7 +388,7 @@ export function removeMcpEntry(file, id, keyring) {
 const str = (raw) => (typeof raw === 'string' ? raw : '')
 
 // 条目换成弹窗表单。网址型一排排请求头、本机程序型一排排环境变量（名字 + 值），照 dsh 的写法摆。
-// 存过的值原文回页面（11-30：看得见才查得出自己填的少了 Bearer；跟服务商给的配置文件一样是明文），
+// 存过的值原文回页面（看得见才查得出自己填的少了 Bearer；跟服务商给的配置文件一样是明文），
 // 网址也给带钥匙的完整那个。full 是合好密文的完整那份；钥匙串读不出来时没有 full，值是空的、网址是打了码的。
 // 新建的给一排空着的 Authorization。
 export function mcpForm(entry = null, full = null) {
@@ -499,7 +499,7 @@ export function mcpDialogPayload(file, id, keyring) {
 // —————————————————————————————— 整页 ——————————————————————————————
 
 // 整页的数据：技能行、联网搜索两行、服务行和空状态那句话
-// 分享统计数据里带的几个数（11-28：想知道大家装了多少技能、配了多少外部工具服务）：只有个数，不带名字。
+// 分享统计数据里带的几个数（想知道大家装了多少技能、配了多少外部工具服务）：只有个数，不带名字。
 // skills 是用户自己装的技能，skillsOn 是开着的技能（含自带的），mcps / mcpsOn 是配了、开着的外部工具服务
 export function abilityCounts(view) {
   const skills = Array.isArray(view?.skills) ? view.skills : []
@@ -527,7 +527,7 @@ export function abilitiesView(paths, options = {}) {
     skills: skillRows(skills),
     tools: toolRows(loadTools(stateFile), {
       searchRoute: options.searchRoute ?? null,
-      searches: monthSearches(options.records),
+      searches: monthSearches(options.records, options.now),
     }),
     hasKey: options.hasKey === true,
     mcp: mcpRows(entries, loadMcpStatus(mcpFile)),

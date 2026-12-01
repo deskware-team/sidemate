@@ -270,7 +270,7 @@ export function createHistory({ tasksDir, newsDir, now = Date.now } = {}) {
       return readRecord(good)
     },
 
-    // 列最近的对话，从新到旧；能搜、能筛。新闻还能只看一个主题（topic：主题 id，11-28 右键「更多」）。
+    // 列最近的对话，从新到旧；能搜、能筛。新闻还能只看一个主题（topic：主题 id，右键「更多」用）。
     // 扫任务文件夹和新闻的每一期：用户删了任务文件夹，这条就没了。
     list({ query = '', kind = null, folder = null, topic = null } = {}) {
       const q = String(query ?? '').trim().toLowerCase()

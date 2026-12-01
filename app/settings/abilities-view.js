@@ -143,7 +143,7 @@ let openOverlay = null
 const pairsOf = (map) => Object.entries(map && typeof map === 'object' ? map : {}).map(([name, value]) => ({ name, value: String(value ?? '') }))
 
 // 一排排「名字 + 值」：请求头、环境变量都用它，照 dsh 的写法一个名字一个值。
-// 值是明文（11-30：看得见才查得出少填了 Bearer），存过的原文直接填在框里；名字空着的那一排不算。
+// 值是明文（看得见才查得出少填了 Bearer），存过的原文直接填在框里；名字空着的那一排不算。
 // 名字是 Authorization 的那一排，值框灰字提示「例如 Bearer 你的密钥」（名字改了跟着变）。
 function pairList() {
   const box = el('div', {})

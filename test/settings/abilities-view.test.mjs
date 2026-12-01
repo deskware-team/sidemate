@@ -219,7 +219,7 @@ test('MCP 弹窗：不摆永远灰着的占位按钮', () => {
   assert.equal(findAll(dialog, isPlaceholder).length, 1, '检查器能认出占位按钮（反向验证）')
 })
 
-// 11-30：值看得见才查得出自己少填了 Bearer（以前是密码框，存过的只写「已保存，留空不修改」）
+// 值看得见才查得出自己少填了 Bearer（密码框、存过的只写「已保存，留空不修改」都看不出来）
 test('MCP 弹窗：值是明文框，改的时候显示存着的原文；Authorization 那格灰字提示带上 Bearer，别的名字不提示', () => {
   const edit = { ...NEW_FORM, id: 'mcp-one', name: '搜索', url: 'https://a.example.test/mcp', headers: [{ name: 'Authorization', value: 'sk-abc' }, { name: 'X-Org', value: 'side' }] }
   const h = harness(edit)

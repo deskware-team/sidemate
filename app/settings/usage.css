@@ -1,4 +1,4 @@
-/* 设置 · 用户 · 模型用量（11-28）：最近 6 个月一排柱子，下面是选中那个月的合计、组成、按模型分。
+/* 设置 · 用户 · 模型用量：最近 6 个月一排柱子，下面是选中那个月的合计、组成、按模型分。
    page.css 到 800 行的上限了，另放一个文件。颜色用 page.css 顶上的变量；组成三段是墨色三档深浅，浅的两档在下面定 */
 #usage-months .um-bars { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; align-items: end; padding: 4px 0 12px; border-bottom: 1px solid var(--line); }
 #usage-months .um-col {
@@ -49,7 +49,7 @@
 
 #page-usage .usage-card > h3 { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 
-/* 用户页上面那块问服务器的那一会儿（11-28）：几条灰条从左往右扫一道光 */
+/* 用户页上面那块问服务器的那一会儿：几条灰条从左往右扫一道光 */
 .pass-loading { display: flex; flex-direction: column; gap: 12px; min-height: 96px; }
 .pass-loading .skeleton {
   display: block; height: 14px; border-radius: 7px;
@@ -59,3 +59,17 @@
 .pass-loading .skeleton:first-child { height: 18px; }
 @keyframes pass-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @media (prefers-reduced-motion: reduce) { .pass-loading .skeleton { animation: none; } }
+
+/* 微信扫码框（用户页）：码还没拿到时，码那块和右边几行是同一种扫光灰条；拿到了一起出来（page.css 满了，放这里） */
+.wx-hint { margin: 0 0 12px; }
+.wx-bones { display: none; flex-direction: column; gap: 12px; }
+.wx-wrap.loading .wx-bones { display: flex; }
+.wx-wrap.loading .wx-steps, .wx-wrap.loading .wx-label, .wx-wrap.loading .wx-code, .wx-wrap.loading .wx-meta { display: none; }
+.wx-bones .skeleton, .wx-wrap.loading .wx-qr {
+  background: linear-gradient(90deg, var(--line) 0%, var(--wash, #faf7f0) 50%, var(--line) 100%) 0 0 / 200% 100%;
+  animation: pass-shimmer 1.2s ease-in-out infinite;
+}
+.wx-bones .skeleton { display: block; width: 70%; height: 14px; border-radius: 7px; }
+.wx-bones .skeleton.wide { width: 90%; height: 28px; border-radius: 8px; }
+.wx-bones .skeleton.short { width: 45%; }
+@media (prefers-reduced-motion: reduce) { .wx-bones .skeleton, .wx-wrap.loading .wx-qr { animation: none; } }

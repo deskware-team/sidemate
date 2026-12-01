@@ -1,9 +1,9 @@
-// 从头走到尾验外部工具服务（11-29：直接拿 dsh 的配置方式来）：
+// 从头走到尾验外部工具服务（配置方式直接照 dsh 的来）：
 // 本机起一个要 Authorization: Bearer test 的 Streamable HTTP 服务，照服务商给的那种 mcpServers 配置粘进来，
 // 走桌伴自己的那几步（粘贴解析 → 测试 → 保存 → 起任务前算给 dsh 的那份），再用真 dsh 跑一轮：
 //   钥匙对：测试说「已连接 1 个工具」，存下的明文里没有钥匙，交给 dsh 的那份带着请求头，模型那边看得到这个工具；
 //   钥匙错：测试说「密钥无效 · Si401 错误」，照样能存（那一行写「没测通，先存下了」），
-//          带着它起任务也不会整轮挂掉（以前 dsh 只回一句 Internal error，任务直接报错），只是这一轮没带上它。
+//          带着它起任务也不会整轮挂掉（不能让 dsh 只回一句 Internal error、任务直接报错），只是这一轮没带上它。
 import assert from 'node:assert/strict'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'

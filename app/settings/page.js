@@ -42,7 +42,7 @@ function showPage(id) {
 }
 
 // 用户页上面那一块：桌伴通行证（画法在 ./user-view.js）
-// 问服务器那一下（额度、微信开关，11-28）超过 150 毫秒才摆加载中的样子，快的时候不闪一下
+// 问服务器那一下（额度、微信开关）超过 150 毫秒才摆加载中的样子，快的时候不闪一下
 async function refreshUser() {
   const box = document.querySelector('#user-pass')
   const slow = setTimeout(() => renderUserLoading(box), 150)
@@ -52,7 +52,8 @@ async function refreshUser() {
   showFeedback(view)
 }
 
-// 问题反馈：登录了、额度问到了（凭据能用）才摆；写到一半的字切页回来不清（只在登录状态变了才重画）
+// 问题反馈：登录了就摆；只有凭据不能用了（额度问回来是 bad）才收起来。额度一时没问到（连不上、服务器出错）照样摆着——
+// 通行证出毛病的时候正是要反馈的时候。写到一半的字切页回来不清（只在登录状态变了才重画），只有退出登录才清掉
 const feedbackHandlers = {
   pick: (room) => window.settings.feedbackPick(room),
   diag: () => window.settings.feedbackDiag(),
@@ -62,10 +63,11 @@ const feedbackHandlers = {
 let feedbackFor = ''
 function showFeedback(view) {
   const box = document.querySelector('#user-feedback')
-  const on = Boolean(view?.loggedIn && view.quota)
+  const on = Boolean(view?.loggedIn) && view.error !== 'bad'
   box.hidden = !on
-  const who = on ? String(view.login || '') : ''
-  if (!on) { box.replaceChildren(); feedbackFor = ''; return }
+  if (!view?.loggedIn) { box.replaceChildren(); feedbackFor = ''; return }
+  if (!on) return
+  const who = String(view.login || '')
   if (who === feedbackFor && box.childElementCount) return
   feedbackFor = who
   renderFeedback(box, feedbackHandlers)
@@ -120,7 +122,7 @@ const userHandlers = {
   // 体验码登录的那张小程序卡上「绑到微信」：走微信扫码登录，把这台电脑上的体验码一起带进微信账号，不用再输码
   async onCarry() {
     if (!(await passTerms())) return
-    const ok = await openWechatDialog({ title: t('userPage.carryTitle'), start: () => window.settings.userWechatStart({ carry: true }), poll: (poll) => window.settings.userWechatPoll(poll) })
+    const ok = await openWechatDialog({ title: t('userPage.carryTitle'), hint: t('userPage.carryHint'), start: () => window.settings.userWechatStart({ carry: true }), poll: (poll) => window.settings.userWechatPoll(poll) })
     if (ok) await afterPassChange(await window.settings.userApply({}))
   },
 }
@@ -180,7 +182,7 @@ const loginHandlers = {
   },
 }
 
-// 检查更新（11-28）：开关、马上问一次、去官网下载
+// 检查更新：开关、马上问一次、去官网下载
 const updateHandlers = {
   async onAuto(on) { renderUpdate(await window.settings.updateAuto(on), updateHandlers) },
   async onCheck() {
@@ -385,7 +387,7 @@ function finishRow(item, row, dot = null) {
   text.append(name)
   if (row.note) text.append(note)
   // 这一把钥匙底下的模型：一个模型一行，名字是正文的字，后面跟灰色的「修改」「删除」。
-  // （11-30：以前模型名是红色链接、紧挨着红色「删除」，看着像报错，也看不出名字能点）
+  // （名字不做成红色链接：紧挨着红色「删除」看着像报错，也看不出名字能点）
   const models = document.createElement('div')
   models.className = 'models'
   ;(row.models || []).forEach((model, index) => {

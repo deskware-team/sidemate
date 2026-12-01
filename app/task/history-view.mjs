@@ -134,7 +134,7 @@ export function pageGroups(items, now = Date.now()) {
   }))
 }
 
-// 「全部对话」页筛新闻订阅时（11-28：按主题 + 时间分）：一个主题一组，组名是主题名（取最新那一期的名字），
+// 「全部对话」页筛新闻订阅时（按主题 + 时间分）：一个主题一组，组名是主题名（取最新那一期的名字），
 // 组按最近出的那一期排；组里一期一行，标题写哪天（今天 11-28 / 昨天 11-27 / 11-26），右边写「N 条」或时间
 export function newsGroups(items, now = Date.now()) {
   const list = (Array.isArray(items) ? items : [])

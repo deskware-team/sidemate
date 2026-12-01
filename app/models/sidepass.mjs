@@ -14,7 +14,7 @@ export const SIDEPASS_ENTRY_ID = 'sidepass'
 export const SIDEPASS_BASE_URL = 'https://api.deskware.cn'
 export const SIDEPASS_MODEL_ID = 'deepseek-flash'
 export const SIDEPASS_SEARCH_BASE_URL = `${SIDEPASS_BASE_URL}/v1/tools`
-// 同时最多几个请求：固定 10、不给改（11-27；服务器那边每人也是 10）
+// 同时最多几个请求：固定 10、不给改（服务器那边每人也是 10）
 export const SIDEPASS_CONCURRENCY = 10
 
 // 清单里那条条目：名字由界面那头给（文案在 copy 里），这里不引文案，主进程和测试都能用
@@ -38,7 +38,7 @@ export function isSidepass(entry) {
 // 通行证额度的一句话：本周已用 X% · 有效期到 X 月 X 日（0.4.2 起模型页不写额度，只在「通行证」页）。
 // quota 是上一次问到的（app/models/sidepass-account.mjs 的 lastQuota），还没问到就空着
 // 服务器说本周用完了、到期了（quota.state）：换成那一句；任务窗里（withUntil 是 false）用短的
-// 按月的码（服务器回 period=month，11-29）用「本月」那一套字
+// 按月的码（服务器回 period=month）用「本月」那一套字
 export function passNote(quota, { withUntil = true } = {}) {
   if (!quota || typeof quota.usedPercent !== 'number') return ''
   const month = quota.period === 'month'
@@ -53,7 +53,7 @@ export function passNote(quota, { withUntil = true } = {}) {
   return parts.join(' · ')
 }
 
-// 联网搜索走哪家（11-27）：跟着默认模型走。
+// 联网搜索走哪家：跟着默认模型走。
 //   默认模型是桌伴通行证（登着）→ 'sidepass'：走 sidemate 服务器，钥匙用通行证那一把；
 //   默认模型是 DeepSeek → 'deepseek'：dsh 拿用户自己的 DeepSeek 密钥去官方；
 //   默认是自定义：有 DeepSeek 密钥走 DeepSeek，没有、登了通行证走通行证；
@@ -73,7 +73,7 @@ export function sidepassSearch({ catalog, hasKey }) {
   return { baseUrl: SIDEPASS_SEARCH_BASE_URL, apiKeyEnv: envName(SIDEPASS_ENTRY_ID) }
 }
 
-// 码长什么样（11-28）：16 位大写字母加数字，印出来四个一组、空格隔开（ABCD EFGH JKMN PQRS），桌伴里是四个格子。
+// 码长什么样：16 位大写字母加数字，印出来四个一组、空格隔开（ABCD EFGH JKMN PQRS），桌伴里是四个格子。
 // 去掉空格、横线一律大写，正好 16 位才算码，发给服务器的就是这 16 位；别的（包括原来 sk- 开头的老码）回空串，当码不对
 export function normalizeCode(text) {
   const code = String(text ?? '').replace(/[\s-]/g, '').toUpperCase()

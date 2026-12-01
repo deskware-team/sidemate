@@ -56,6 +56,12 @@ test('停工那一行：停工那句 · Si 码 错误，原文（原文截到 80
   assert.equal(rawText(long), `${'x'.repeat(80)}…`)
   assert.equal(rawText('x'.repeat(80)), 'x'.repeat(80))
   assert.equal(rawText('  a\n  b  '), 'a b')
+  // 服务商回的是一整段 JSON：只摆里面那句话，不摆 {"error":{"message":… 这层壳
+  assert.equal(rawText('{"error":{"message":"Authentication Fails, Your api key: ****0000 is invalid","type":"authentication_error"}}'), 'Authentication Fails, Your api key: ****0000 is invalid')
+  assert.equal(rawText('{"message":"Too many requests"}'), 'Too many requests')
+  assert.equal(rawText('{"error":"invalid_api_key"}'), 'invalid_api_key')
+  assert.equal(rawText('{"foo":1}'), '{"foo":1}', '认不出那句话就原样摆')
+  assert.equal(rawText('{"error":{"message":'), '{"error":{"message":', '不是完整 JSON 就原样摆')
   assert.equal(isCode('Si101'), true)
   assert.equal(isCode('E101'), false)
   assert.equal(isCode('Si999'), false)

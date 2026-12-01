@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { collectDiagnostics, diagnosticsText, exportDiagnostics, DIAGNOSTICS_MAX_BYTES } from '../../app/feedback/diagnostics.mjs'
+import { collectDiagnostics, diagChoice, diagnosticsText, exportDiagnostics, DIAGNOSTICS_MAX_BYTES, SHOWN_DIAG_MAX_AGE_MS } from '../../app/feedback/diagnostics.mjs'
 
 const write = (dir, name, data) => {
   const file = join(dir, name)
@@ -186,6 +186,52 @@ test('导出：文件名带北京时间，内容一字不差', () => {
   assert.equal(file, join(dir, 'sidemate-diagnostics-20261130-100304.json'))
   assert.equal(existsSync(file), true)
   assert.equal(readFileSync(file, 'utf8'), text)
+})
+
+test('没配模型、默认那条找不到：线路报 none，不冒充 DeepSeek', async () => {
+  const dir = base()
+  assert.equal((await collectDiagnostics(deps(dir))).route.default, 'none', '没有清单')
+  write(dir, 'model.json', { default: { entry: 'gone' }, entries: [{ id: 'deepseek', kind: 'deepseek' }] })
+  assert.equal((await collectDiagnostics(deps(dir))).route.default, 'none', '默认那条不在清单里')
+  write(dir, 'model.json', { default: { entry: 'deepseek' }, entries: [{ id: 'deepseek', kind: 'deepseek' }] })
+  assert.equal((await collectDiagnostics(deps(dir))).route.default, 'deepseek')
+})
+
+test('任务窗崩溃、放弃重开、未响应也算出错记录：只带事件名和固定的 reason，不带退出码和路径；正常退出不算', async () => {
+  const dir = base()
+  write(dir, 'task.log', [
+    JSON.stringify({ t: 100, event: 'render-gone', reason: 'crashed', exitCode: -1073741819 }),
+    JSON.stringify({ t: 200, event: 'render-reload', reason: 'crashed', exitCode: 1, count: 1 }),
+    JSON.stringify({ t: 300, event: 'render-gone', reason: 'clean-exit', exitCode: 0 }),
+    JSON.stringify({ t: 400, event: 'render-gave-up', reason: 'oom', exitCode: 1, count: 3 }),
+    JSON.stringify({ t: 500, event: 'render-gone', reason: 'C:\\Users\\me\\周报.docx' }),
+    JSON.stringify({ t: 600, event: 'unresponsive' }),
+  ].join('\n'))
+  const obj = await collectDiagnostics(deps(dir))
+  assert.deepEqual(obj.errors, [
+    { t: 600, area: 'task', event: 'unresponsive' },
+    { t: 500, area: 'task', event: 'render-gone' },
+    { t: 400, area: 'task', event: 'render-gave-up', reason: 'oom' },
+    { t: 100, area: 'task', event: 'render-gone', reason: 'crashed' },
+  ])
+  assert.doesNotMatch(diagnosticsText(obj), /Users|周报|exitCode|1073741819/)
+})
+
+test('提交时附带哪份诊断信息：看过详情且 10 分钟内收的才发那一份，别的勾了都现收，没勾不带', () => {
+  const now = 1_000_000_000
+  const shown = { text: '{"env":{}}', at: now - 60_000 }
+  assert.equal(diagChoice('shown', shown, now), 'shown')
+  assert.equal(diagChoice('shown', { ...shown, at: now - SHOWN_DIAG_MAX_AGE_MS }, now), 'shown', '正好 10 分钟还算')
+  assert.equal(diagChoice('shown', { ...shown, at: now - SHOWN_DIAG_MAX_AGE_MS - 1 }, now), 'fresh', '超过 10 分钟：现收')
+  assert.equal(diagChoice('shown', { ...shown, at: now - 3 * 86_400_000 }, now), 'fresh', '几天前点开的那份：现收')
+  assert.equal(diagChoice('shown', null, now), 'fresh', '主进程手上没有：现收')
+  assert.equal(diagChoice('shown', { text: '', at: now }, now), 'fresh')
+  assert.equal(diagChoice('shown', { text: shown.text }, now), 'fresh', '没记收的时间：现收')
+  assert.equal(diagChoice('shown', { ...shown, at: now + 60_000 }, now), 'fresh', '时间对不上（往后的）：现收')
+  assert.equal(diagChoice(true, shown, now), 'fresh', '勾了没点开详情：现收，不拿之前那份')
+  assert.equal(diagChoice(false, shown, now), 'none')
+  assert.equal(diagChoice(undefined, shown, now), 'none')
+  assert.equal(diagChoice('yes', shown, now), 'none', '认不得的值：不带')
 })
 
 test('导出：目录还没有就建一个', () => {

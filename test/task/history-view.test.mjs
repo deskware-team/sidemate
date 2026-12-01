@@ -120,7 +120,7 @@ test('打不开一条对话：对方说了原因就用它的，没说就说带 S
   assert.equal(openFailedText(null), '对话打开失败 · Si902 错误')
 })
 
-test('全部对话筛新闻订阅（11-28）：按主题分组，组按最近一期排，组名取最新那一期的名字；组里一期一行写哪天', () => {
+test('全部对话筛新闻订阅：按主题分组，组按最近一期排，组名取最新那一期的名字；组里一期一行写哪天', () => {
   const items = [
     { id: 'a1', kind: 'news', topicId: 't-ai', topicName: 'AI 行业', issueDate: '2026-11-11', updatedAt: at(0, 7, 0), count: 6 },
     { id: 'm1', kind: 'news', topicId: 't-med', topicName: '中医药政策', issueDate: '2026-11-10', updatedAt: at(1, 8, 0), count: null },

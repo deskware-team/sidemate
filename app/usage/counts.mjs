@@ -1,4 +1,4 @@
-// 每天的次数（11-30：合规范围内收集）：任务结果、功能用了多少、稳定性，外加首次运行走到哪一步。
+// 每天的次数（在合规范围内收集）：任务结果、功能用了多少、稳定性，外加首次运行走到哪一步。
 // 只有次数，没有内容：键是固定的几个名字（下面 KEYS），值是个数。存在 data\counts.json，留最近 8 天（北京时间分天）。
 // 打开了「分享统计数据」的，每天同步时跟用量一起发（app/main/daily-sync.mjs），发什么写在隐私声明第四条。
 // 纯 Node、不碰 electron：主进程起来时 bindCounts(文件) 一次，各处 count('feature.doc') 记一下；没绑就什么都不记。
@@ -27,7 +27,8 @@ export const KEYS = new Set([
 const FIRST_ROUTES = new Set(['deepseek', 'sidepass', 'custom', 'none'])
 const FIRST_STEPS = ['opened', 'model', 'done']
 
-const dayOf = (at) => new Date(at + 8 * 3600 * 1000).toISOString().slice(0, 10)
+// 北京时间的哪一天（YYYY-MM-DD）：用量、次数按天分桶，「从哪天开始分享」（app/byok/vault.mjs）都照它
+export const dayOf = (at) => new Date(at + 8 * 3600 * 1000).toISOString().slice(0, 10)
 
 // 一轮的出错 → 哪一类。先看 HTTP 状态码（模型服务回的码最准），没有状态码、或不在表里才照 reason 分
 // （reason 是任务窗那套：app/task/codes.mjs 的 dshOutcome、session 的 fail）
@@ -94,12 +95,13 @@ export function createCounts({ file, now = () => Date.now() }) {
       state.firstRun = next
       write(state)
     },
-    // 每天同步要带的：最近 7 天每天的次数（只有认的键），首次运行（走完并且报过了就不再带）
-    snapshot() {
+    // 每天同步要带的：最近 7 天每天的次数（只有认的键），首次运行（走完并且报过了就不再带）。
+    // since：「分享统计数据」关了又打开的，从打开那天（北京时间）起才带，关着那些天的不补发；没有就照 7 天
+    snapshot({ since = '' } = {}) {
       const state = read()
       const oldest = dayOf(now() - 6 * 86_400_000)
       const counts = Object.entries(state.days)
-        .filter(([day, n]) => day >= oldest && n && typeof n === 'object')
+        .filter(([day, n]) => day >= oldest && day >= since && n && typeof n === 'object')
         .map(([day, n]) => ({ day, n: Object.fromEntries(Object.entries(n).filter(([k, v]) => KEYS.has(k) && Number.isInteger(v) && v > 0)) }))
         .filter((one) => Object.keys(one.n).length)
         .sort((a, b) => (a.day < b.day ? -1 : 1))

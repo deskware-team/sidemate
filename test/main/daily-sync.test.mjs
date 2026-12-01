@@ -99,7 +99,7 @@ test('分享统计时带上装了几个技能、配了几个外部工具服务�
   assert.equal(broken.sent[0].body.days.length, 1)
 })
 
-test('传输策略（11-28）：服务器跟着回包带回来，下次照着发；只认少发、慢发的，用户关掉的照样不发', async () => {
+test('传输策略：服务器跟着回包带回来，下次照着发；只认少发、慢发的，用户关掉的照样不发', async () => {
   const { effectivePolicy } = await import('../../app/main/daily-sync.mjs')
   assert.deepEqual(effectivePolicy(null), { syncHours: 20, quotaMinutes: 1, shareDays: true, shareRoutes: true, shareEnv: true, shareResults: true, shareFeatures: true, shareStability: true, shareOs: true, shareFirstRun: true }, '没收到过：默认全开')
   assert.equal(effectivePolicy({ syncHours: 2 }).syncHours, 20, '比默认更勤的不认')
@@ -140,7 +140,7 @@ test('传输策略（11-28）：服务器跟着回包带回来，下次照着发
   assert.deepEqual(sent[5], { version: '0.4.1' }, '用户关了分享统计：策略全开也不发')
 })
 
-test('手动点「检查更新」（11-29）：开着分享统计数据的，统计数据跟着这一次一起报', async () => {
+test('手动点「检查更新」：开着分享统计数据的，统计数据跟着这一次一起报', async () => {
   const s = stage({ auto: true, share: true })
   await s.sync.run({ force: true })
   assert.equal(s.sent.length, 1)
@@ -187,4 +187,46 @@ test('0.4.2 加的五类：每天的次数、Windows 版本、首次运行跟统
   assert.equal(sent[1].firstRun, undefined, '走完的首次运行报过了，不再带')
   assert.deepEqual(sent[2].counts.map((one) => Object.keys(one.n)), [['feature.doc']], '任务结果、稳定性关了：只剩功能用量')
   assert.equal(sent[2].os, undefined, 'Windows 版本关了')
+})
+
+test('分享统计数据关了又打开：用量和每天的次数只发打开那天（北京时间）及以后的；一直开着的照旧发最近 7 天', async () => {
+  const { createCounts } = await import('../../app/usage/counts.mjs')
+  const { createVault } = await import('../../app/byok/vault.mjs')
+  const { dataPaths } = await import('../../app/paths.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'sync-since-'))
+  const paths = dataPaths(root)
+  let t = Date.UTC(2026, 10, 27, 2) // 北京时间 11-27 10:00
+  const counts = createCounts({ file: paths.counts, now: () => t })
+  const vault = createVault({ root })
+  const records = []
+  const use = () => {
+    records.push({ at: t, inputTokens: 1, outputTokens: 1, route: 'deepseek', model: 'deepseek-flash' })
+    counts.count('feature.doc')
+  }
+  // 关着的两天（11-27、11-28）：本机照记
+  vault.setShareStats(false)
+  use()
+  t += 86_400_000
+  use()
+  t += 86_400_000
+  // 11-29 打开，当天又用了一次
+  vault.setShareStats(true, t)
+  t += 60_000
+  use()
+  const sent = []
+  const fetchImpl = async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ latest: null }) } }
+  const common = { version: '0.4.2', checkUpdates: () => false, shareStats: () => vault.shareStats(), device: () => ({ id: 'dev-aaaa-0001' }), records: () => records, counts, base: 'https://api.example', now: () => t, fetchImpl }
+  // 不传 shareSince：读跟 sync.json 同在 data\ 下的设置文件（主进程就是这么用的）
+  await createDailySync({ ...common, file: paths.sync }).run({ force: true, wantLatest: false })
+  assert.deepEqual(sent[0].days.map((one) => one.day), ['2026-11-29'], '关着那两天的用量不补发')
+  assert.deepEqual(sent[0].counts.map((one) => one.day), ['2026-11-29'], '关着那两天的次数不补发')
+  // 一直开着、没有那条记录的老用户：照旧发最近 7 天
+  await createDailySync({ ...common, file: join(mkdtempSync(join(tmpdir(), 'sync-')), 'sync.json') }).run({ force: true, wantLatest: false })
+  assert.deepEqual(sent[1].days.map((one) => one.day), ['2026-11-27', '2026-11-28', '2026-11-29'])
+  assert.deepEqual(sent[1].counts.map((one) => one.day), ['2026-11-27', '2026-11-28', '2026-11-29'])
+  // 直接传进来的也认；传坏了当没有
+  await createDailySync({ ...common, file: join(mkdtempSync(join(tmpdir(), 'sync-')), 'sync.json'), shareSince: () => '2026-11-28' }).run({ force: true })
+  assert.deepEqual(sent[2].days.map((one) => one.day), ['2026-11-28', '2026-11-29'])
+  await createDailySync({ ...common, file: join(mkdtempSync(join(tmpdir(), 'sync-')), 'sync.json'), shareSince: () => '昨天' }).run({ force: true })
+  assert.equal(sent[3].days.length, 3)
 })

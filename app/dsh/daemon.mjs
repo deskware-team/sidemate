@@ -414,20 +414,23 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
   // 这个进程里已经开着的会话（新开的、接回来的）：服务表跟开的时候一样就直接接着用——
   // dsh 对已经开着的会话再 resume 会回「session is already active」。
   // 服务表变了（上一轮以后加了、改了、关了 MCP）：先 session/close 再带新的那份 resume，
-  // 不然这一轮还是开会话时那份（11-30：配好 MCP 接着说，模型说没有 MCP）。
+  // 不然这一轮还是开会话时那份（配好 MCP 接着说，模型会说没有 MCP）。
   const open = async ({ sessionId, cwd, mcpServers } = {}) => {
     await start()
     const servers = Array.isArray(mcpServers) ? mcpServers : []
     // 指纹只留哈希：服务表里有钥匙原文，不在内存里多存一份
-    const stamp = createHash('sha256').update(JSON.stringify(servers)).digest('hex')
+    const stampOf = (list) => createHash('sha256').update(JSON.stringify(list)).digest('hex')
     let replacing = false
     if (sessionId && loaded.has(String(sessionId))) {
-      if (loaded.get(String(sessionId)) === stamp) return { sessionId }
+      if (loaded.get(String(sessionId)) === stampOf(servers)) return { sessionId }
       replacing = true
       await request('session/close', { sessionId }).catch(() => null)
       loaded.delete(String(sessionId))
     }
+    // 记下的指纹按这次真开会话用的那份服务表算：带着 MCP 没开成、退回不带的，记的是空表，
+    // 下一轮再带同样的 MCP 来，指纹对不上，会关掉重接、再试一次带 MCP（不会一直静默不带）
     const openWith = async (list) => {
+      const stamp = stampOf(list)
       if (sessionId) {
         let resumed
         try {

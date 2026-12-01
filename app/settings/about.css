@@ -1,20 +1,18 @@
-/* 设置窗「关于」页检查更新那张卡（11-28）：上面开关一行（跟开机启动那张一样），下面一行现在的状态 + 按钮。
+/* 设置窗「关于」页检查更新那张卡：自动检查更新、分享统计数据两个开关各一行，下面一行现在的状态 + 按钮。
+   排得跟下面声明和许可那张卡一样：卡片上下留 2，每行左右 16、至少 41 高，行间一条线。
    page.css 到 800 行的上限了，另放一个文件 */
 #update-card {
-  box-sizing: border-box; margin: 0; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px;
+  box-sizing: border-box; margin: 0; padding: 2px 0; display: flex; flex-direction: column;
   background: var(--face); border: 1px solid var(--line); border-radius: var(--r-card);
 }
-/* 开关那一行跟「开机时自动打开桌伴」那张卡一样高（11-28：说明那行去掉了）：那张卡内容区 39 高，这里也是 39 */
-#update-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 39px; cursor: pointer; }
-#update-toggle .pref-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#update-toggle .pref-title { font-size: var(--fs-row); font-weight: 500; line-height: 21px; color: var(--ink); }
-#update-toggle .switch input:focus-visible + .track { outline: 2px solid var(--ink); outline-offset: 2px; }
-/* 分享统计数据：跟自动检查更新同一个样子，上面一道细线隔开 */
-#share-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 39px; padding-top: 10px; border-top: 1px solid var(--line); cursor: pointer; }
-#share-toggle .pref-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#share-toggle .pref-title { font-size: var(--fs-row); font-weight: 500; line-height: 21px; color: var(--ink); }
-#share-toggle .switch input:focus-visible + .track { outline: 2px solid var(--ink); outline-offset: 2px; }
-#update-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+/* 两个开关行：跟「开机时自动打开桌伴」、声明那几行一样高 */
+#update-toggle, #share-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 41px; padding: 0 16px; cursor: pointer; }
+#share-toggle { border-top: 1px solid var(--line); }
+#update-toggle .pref-text, #share-toggle .pref-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#update-toggle .pref-title, #share-toggle .pref-title { font-size: var(--fs-row); font-weight: 500; line-height: 21px; color: var(--ink); }
+#update-toggle .switch input:focus-visible + .track, #share-toggle .switch input:focus-visible + .track { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* 状态那一行：按钮 28 高，上下各留 6，也是 41 */
+#update-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 41px; box-sizing: border-box; padding: 6px 16px; border-top: 1px solid var(--line); }
 #update-row .update-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-small); line-height: 19px; color: var(--sub); }
 #update-row.newer #update-status { color: var(--ink); font-weight: 500; }
 #update-row.must #update-status { color: var(--accent); font-weight: 500; }
