@@ -84,7 +84,7 @@ test('上游过载（529）说那边忙，不说连不上', async () => {
   })
   assert.equal(result.ok, false)
   assert.equal(result.kind, 'busy')
-  assert.equal(result.message, '服务繁忙 · Si529 错误，{"error":{"code":"1305","message":"该模型当前访问量过大"}}')
+  assert.equal(result.message, '服务繁忙 · Si529 错误，该模型当前访问量过大', '服务商回的 JSON 只摆里面那句话')
   // 钥匙只发给了用户填的那个地址，没往别处发
   assert.equal(site.hits.every((hit) => hit.url.startsWith('/v1')), true)
 })

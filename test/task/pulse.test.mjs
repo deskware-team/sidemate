@@ -134,7 +134,7 @@ test('壳那头：dsh 报的状态原样进那一行，不进日志', async () =
   assert.equal(runner.view().phase, 'done')
 })
 
-test('：已经出字了，等回话、在想、在写都不再写字，只留转圈；去调工具时照样写在干什么', () => {
+test('已经出字了，等回话、在想、在写都不再写字，只留转圈；去调工具时照样写在干什么', () => {
   let s = working()
   s = feed(s, { type: 'pulse', phase: 'think', quietSince: 0 })
   assert.equal(label(s), '思考中', '还没出字：照旧')

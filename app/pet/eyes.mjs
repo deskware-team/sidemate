@@ -14,7 +14,7 @@ export const EXPECT = { waitMs: 250 }
 // 拖着走 · > <：松手 150ms 恢复到当前状态的神情（> < 本身是引擎的 drag 神情）。
 export const DRAG = { backMs: 150 }
 
-// 犯困到睡着统一一个 10 分钟（11-24 定）：10 分钟没动静先打个盹（眼皮垂下、慢眨一次，约 4 秒），
+// 犯困到睡着统一一个 10 分钟：10 分钟没动静先打个盹（眼皮垂下、慢眨一次，约 4 秒），
 // 接着睡着。pose-pick 的 sleepLevel 拿这两个数分档；dozeMs 是「打盹」那几秒，盖过 drowsy 神情走完的 2.56 秒。
 const IDLE_MS = 10 * 60 * 1000
 const DOZE_MS = 4000

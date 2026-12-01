@@ -614,7 +614,7 @@ process.stdin.on('data', (chunk) => {
     assert.equal(events.find(event => event.type === 'error')?.reason, 'network')
   })
 
-  test('用过工具以后那一轮被拒答（dsh 抛 PI_AI_ERROR「The model refused…」）：按拒答收场，任务窗说一句，不当出错（11-28 天气任务）', { timeout: 60_000 }, async () => {
+  test('用过工具以后那一轮被拒答（dsh 抛 PI_AI_ERROR「The model refused…」）：按拒答收场，任务窗说一句，不当出错', { timeout: 60_000 }, async () => {
     ensureNode()
     const { end, events } = await runScript('refuse-after-tool', (body) => {
       const text = JSON.stringify(body?.messages || [])

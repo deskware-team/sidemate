@@ -17,7 +17,7 @@ test('the bundled writing skill has a valid dsh name and usage instructions', ()
   assert.match(text, /用 Office 技能（或随包 python-docx）把完整稿子生成 Word/)
 })
 
-test('the writing skill stays out of plain search and Q&A turns (decided 11-26)', () => {
+test('the writing skill stays out of plain search and Q&A turns', () => {
   const text = readFileSync(resolve(skillRoot, 'SKILL.md'), 'utf8')
   const when = text.match(/^whenToUse:\s*([^\r\n]+)$/m)?.[1] ?? ''
   assert.match(when, /要交出去的材料/)

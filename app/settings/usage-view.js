@@ -1,4 +1,4 @@
-// 设置 · 用户 · 模型用量（11-28：维度太单一）：最近 6 个月一排小柱子，点哪个月下面就看哪个月——
+// 设置 · 用户 · 模型用量（不只一个总数）：最近 6 个月一排小柱子，点哪个月下面就看哪个月——
 // 合计、几轮、联网几次，组成（缓存命中 / 没命中的输入 / 输出）一条分段条，按模型分几行；最下面最近 10 个任务。
 // 数都是主进程按 usage.json 算好的（app/usage/index.mjs usageView），这里只画。页面脚本：不引 node:、不引 electron。
 
@@ -32,7 +32,7 @@ function renderMonths(box, months, picked, onPick) {
 function renderDetail(box, m) {
   const head = el('div', 'um-head')
   const left = el('div', 'um-sum')
-  // 这个月没用过：只写一句，不摆「合计 0」（11-28 排查：0 和「没有用过」重复）
+  // 这个月没用过：只写一句，不摆「合计 0」（0 和「没有用过」重复）
   left.append(el('p', 'um-title', t('usage.monthTitle', { month: m.label })))
   if (m.rounds) left.append(el('p', 'um-total', m.total))
   head.append(left, el('p', 'um-meta', m.rounds ? t('usage.monthMeta', { rounds: m.rounds, searches: m.searches }) : t('usage.monthEmpty')))

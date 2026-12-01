@@ -318,7 +318,7 @@ export function newsView(file, options = {}) {
     topics,
     canAdd: topics.length < MAX_TOPICS,
     max: MAX_TOPICS,
-    // 没有联网搜索、也没有开着的搜索工具：页面上方提醒一句（登着通行证的不提，11-29）
+    // 没有联网搜索、也没有开着的搜索工具：页面上方提醒一句（登着通行证的不提）
     notice: ready.ok || options.hasSearchTool === true ? '' : t('newsPage.noSearch'),
     hasKey: options.hasKey === true,
     hasSearchTool: options.hasSearchTool === true,

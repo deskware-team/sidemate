@@ -3,6 +3,17 @@
 /* 问题反馈：写字框带右下角字数、截图一排缩略图、附带诊断信息、提交；下面「我的反馈」一条一段 */
 #user-feedback { display: flex; flex-direction: column; gap: 12px; }
 #user-feedback[hidden] { display: none; }
+/* 两张卡默认收着（<details>）：标题一行点了展开，右边一个箭头；收着时「我的反馈」标题旁边写几条、几条待处理 */
+.fb-fold > summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.fb-fold > summary::-webkit-details-marker { display: none; }
+.fb-fold > summary .pass-sub { margin: 0; }
+.fb-sum-note { flex: 1; min-width: 0; font-size: var(--fs-small); line-height: 19px; color: var(--sub); }
+.fb-fold > summary::after { content: '›'; flex: none; margin-left: auto; font-size: var(--fs-row); line-height: 17px; color: var(--sub); transform: rotate(90deg); transition: transform 0.15s; }
+.fb-fold[open] > summary::after { transform: rotate(-90deg); }
+.fb-fold[open] > summary { margin-bottom: 12px; }
+.fb-fold > summary:hover .pass-sub, .fb-fold > summary:hover::after { color: var(--accent); }
+.fb-fold > summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; border-radius: 4px; }
+@media (prefers-reduced-motion: reduce) { .fb-fold > summary::after { transition: none; } }
 .fb-card { display: flex; flex-direction: column; gap: 10px; }
 .fb-area { position: relative; }
 .fb-text {

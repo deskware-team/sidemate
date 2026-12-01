@@ -190,7 +190,7 @@ test('菜单：一个主题都没有时只有「添加主题…」', () => {
   assert.deepEqual(calls, ['manage'])
 })
 
-test('菜单（11-28）：每个主题一项，有未读的标红点（dot，不写「● 新」），最后是「管理订阅…」；主题里按天（只写日子，不写条数）', () => {
+test('菜单：每个主题一项，有未读的标红点（dot，不写「● 新」），最后是「管理订阅…」；主题里按天（只写日子，不写条数）', () => {
   const opened = []
   const managed = []
   const items = newsMenuTemplate({
@@ -226,7 +226,7 @@ test('菜单：一份都没有的主题子菜单里只有一项灰的「无新�
   assert.equal(items[0].dot, false)
 })
 
-test('菜单（11-28）：每个主题最多列最近 5 期，更早的还有就加「更多…」，点了交给 onMore(主题 id)', () => {
+test('菜单：每个主题最多列最近 5 期，更早的还有就加「更多…」，点了交给 onMore(主题 id)', () => {
   const dates = Array.from({ length: 9 }, (_, i) => `2026-11-${String(11 - i).padStart(2, '0')}`)
   const more = []
   const items = newsMenuTemplate({

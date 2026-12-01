@@ -435,7 +435,7 @@ function startRun(options = {}) {
   }
 
   // 这一轮动过的文件：收场时报出去（任务文件夹根目录下的才算产出，见 ./session.mjs）。
-  // Word 成品顺手补中文字体（./docx-fonts.mjs，11-28）：后台跑，不挡收场
+  // Word 成品顺手补中文字体（./docx-fonts.mjs）：后台跑，不挡收场
   const publishFiles = () => {
     const changed = watcher?.changed() || []
     for (const one of changed) emit({ type: 'artifact', path: one.path, name: one.name })
@@ -824,7 +824,7 @@ function startRun(options = {}) {
         const detail = error?.message || ''
         // 这一轮最后那次失败：dsh 的码、HTTP 状态、原文（插件从 turn/end 事件带来的）
         const failure = await waitFailure()
-        // 400 Content Exists Risk、以及 dsh 没给 stopReason 的拒答（通行证用过工具后抛「The model refused…」，自己的密钥抛「unsupported stop reason refusal」，11-28 复现）：都当拒答
+        // 400 Content Exists Risk、以及 dsh 没给 stopReason 的拒答（通行证用过工具后抛「The model refused…」，自己的密钥抛「unsupported stop reason refusal」）：都当拒答
         if (/Content Exists Risk|model refused to complete|stop reason refusal/i.test(`${failure?.message || ''} ${failure?.raw || ''} ${detail}`)) return finish('done', null, 'refusal')
         // dsh 给了码就照码分（app/task/codes.mjs 的 reasonForDsh）；
         // 没给（没等到 turn/end 那条）就当模型请求自己挂了

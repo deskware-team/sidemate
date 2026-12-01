@@ -59,12 +59,13 @@ test('关于页里有「开机自动启动」这一行，在声明和许可上�
   assert.ok(html.indexOf('id="login-item-card"') < html.indexOf('id="doc-list"'), '这一行在声明和许可上面')
 })
 
-test('那张卡高 65：上下 12，标题和提示之间 4', () => {
+test('开机自启那张卡跟下面声明那几行一样高：行高 41 加上下两条边线（43），左右 16', () => {
   const card = css.slice(css.indexOf('#login-item-card {'))
-  assert.match(card, /min-height:\s*65px/, '卡高 65')
-  assert.match(card, /padding:\s*12px 16px/, '上下 12、左右 16')
-  const text = css.slice(css.indexOf('#login-item-card .pref-text'))
-  assert.match(text, /gap:\s*4px/, '标题和提示之间 4')
+  assert.match(card, /min-height:\s*43px/, '卡高 43')
+  assert.match(card, /padding:\s*0 16px/, '左右 16，高度由 min-height 定')
+  const about = readFileSync(new URL('../../app/settings/about.css', import.meta.url), 'utf8')
+  assert.match(about, /#update-toggle, #share-toggle \{[^}]*min-height:\s*41px/, '自动检查更新、分享统计数据两行也是 41')
+  assert.match(about, /#update-row \{[^}]*min-height:\s*41px/, '状态那一行也是 41')
 })
 
 test('整行能点：卡是勾选框的标签，勾选框在卡里', () => {

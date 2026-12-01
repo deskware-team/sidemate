@@ -34,6 +34,19 @@ test('按北京时间分天；发的时候只带最近 7 天，存的留 8 天',
   assert.deepEqual(counts.snapshot().counts.map((one) => one.day), ['2026-11-28'], '7 天以前的不再发')
 })
 
+test('分享统计数据关了又打开：只带打开那天及以后的；没有那一天照旧带最近 7 天', () => {
+  let t = Date.UTC(2026, 10, 26, 2)
+  const { counts } = fresh(() => t)
+  counts.count('feature.doc')
+  t += 2 * 86_400_000
+  counts.count('feature.doc')
+  t += 86_400_000
+  counts.count('stable.crash')
+  assert.deepEqual(counts.snapshot().counts.map((one) => one.day), ['2026-11-26', '2026-11-28', '2026-11-29'])
+  assert.deepEqual(counts.snapshot({ since: '2026-11-28' }).counts.map((one) => one.day), ['2026-11-28', '2026-11-29'])
+  assert.deepEqual(counts.snapshot({ since: '2026-11-30' }).counts, [])
+})
+
 test('首次运行：只往前走；选了哪条记哪条；走完报过就不再带，再记也不变', () => {
   const { counts } = fresh(() => Date.UTC(2026, 10, 30, 2))
   assert.equal(counts.snapshot().firstRun, null, '没跑过首次运行（老用户升级上来）：不带')

@@ -88,7 +88,7 @@ export function dailySync() {
     const vault = () => createVault({ root: appRoot() })
     syncer = createDailySync({
       file: dataPaths().sync, version: app.getVersion(),
-      checkUpdates: () => vault().checkUpdates(), shareStats: () => vault().shareStats(),
+      checkUpdates: () => vault().checkUpdates(), shareStats: () => vault().shareStats(), shareSince: () => vault().shareSince(),
       records: () => createUsageStore({ file: dataPaths().usage }).read(), device: () => deviceIdentity(dataPaths().device),
       // 分享统计数据里带上装了几个技能、配了几个外部工具服务（只有个数）
       abilities: () => abilityCounts(buildAbilitiesView(abilitiesPaths())),
@@ -163,8 +163,8 @@ function windowOptions() {
   }
 }
 
-// 上次看到哪一页（11-28：右键「设置」打开上次关窗时那一页，不是永远「模型」）。
-// 跟任务窗高度一样放 Electron 的 profile 目录；读不出来就从「用量」开始（11-29 拆成用量和通行证两页，user 是通行证页）
+// 上次看到哪一页：右键「设置」打开上次关窗时那一页。
+// 跟任务窗高度一样放 Electron 的 profile 目录；读不出来就从「用量」开始（user 是通行证页）
 const PAGE_IDS = ['usage', 'models', 'caps', 'news', 'display', 'about', 'user']
 const pageFile = () => join(app.getPath('userData'), 'settings-page.json')
 function lastPage() {
@@ -405,10 +405,10 @@ function bind() {
     if (!logged) { forgetQuota(); return { loggedIn: false, wechat: (await fetchConfig()).wechatLogin } }
     const key = ring.read(SIDEPASS_ENTRY_ID)
     const login = String(key || '').startsWith('sm-') ? 'wechat' : 'code'
-    // 额度和微信扫码开关一次问（11-28：开这一页问一次，不自己刷新）
+    // 额度和微信扫码开关一次问（开这一页问一次，不自己刷新）
     const back = await fetchQuota({ key, device: device(), version: app.getVersion(), minGapMs: quotaGap() })
     if (!back.ok) log('pass-quota', { kind: back.kind })
-    // 体验码登录的：小程序上线了（同一个开关）就介绍小程序，让他把码兑换进微信账号（11-28）
+    // 体验码登录的：小程序上线了（同一个开关）就介绍小程序，让他把码兑换进微信账号
     return { loggedIn: true, login, quota: back.ok ? back.quota : null, error: back.ok ? null : back.kind, wechat: back.ok ? back.quota.wechatLogin === true : undefined }
   }
   async function passChanged(plan) {
@@ -489,7 +489,7 @@ function bind() {
   // 问题反馈和诊断信息：收诊断、选截图、提交、我的反馈、导出到桌面，在 ./feedback-ipc.mjs
   registerFeedbackIpc({ log, device, modelKeyring, searchOn: () => Boolean(currentSearchRoute()) })
   // 「关于」页检查更新那张卡：现在的状态、马上问一次（开着分享统计数据的，统计一起报）、两个开关、去官网。
-  // 回的每一份都带上「分享统计数据」开没开（11-29：这个开关挪到这张卡里，默认开）
+  // 回的每一份都带上「分享统计数据」开没开（这个开关在这张卡里，默认开）
   const updateView = (v) => ({ ...v, share: createVault({ root: appRoot() }).shareStats() })
   ipcMain.handle('settings:update', () => updateView(dailySync().view()))
   ipcMain.handle('settings:update-check', async () => updateView(await dailySync().run({ force: true })))

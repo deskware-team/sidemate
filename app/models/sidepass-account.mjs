@@ -51,7 +51,7 @@ async function call(fetchImpl, url, init) {
 }
 
 // 本周已用：{ ok: true, quota } 或 { ok: false, kind }（net 连不上 · bad 码不对或停用 · 别的是服务器给的类型）
-// minGapMs：两次至少隔多久（传输策略，11-28）；离上次问到不满这么久就用上次的，不联网
+// minGapMs：两次至少隔多久（传输策略）；离上次问到不满这么久就用上次的，不联网
 export async function fetchQuota({ key, device, version, minGapMs = 0, base = SIDEPASS_BASE_URL, fetchImpl = fetch, now = Date.now } = {}) {
   if (!key) return { ok: false, kind: 'none' }
   if (minGapMs > 0 && remembered.quota && now() - remembered.at < minGapMs && remembered.key === key) return { ok: true, quota: remembered.quota, cached: true }
@@ -82,7 +82,7 @@ export function lastQuota() { return remembered.quota }
 export function forgetQuota() { remembered = { at: 0, quota: null } }
 
 // 微信扫码第一步：要一个设备码（小程序码拿不到时 qr 是 null，页面用内置的固定小程序码）。
-// carry：体验码登录着点「绑到微信」时带上现在那个码，小程序那边绑好时一起放进微信账号（11-28：码太长记不住）
+// carry：体验码登录着点「绑到微信」时带上现在那个码，小程序那边绑好时一起放进微信账号（码太长记不住）
 export async function wechatStart({ device, version, carry = '', base = SIDEPASS_BASE_URL, fetchImpl = fetch } = {}) {
   const body = { deviceId: device?.id, computer: device?.computer || '', version: String(version || '') }
   if (carry) body.carry = String(carry)
@@ -104,8 +104,9 @@ export async function wechatPoll({ poll, base = SIDEPASS_BASE_URL, fetchImpl = f
 
 // 用量记录按天加总（北京时间），最近 days 天。输入 = 没命中缓存的（含缓存写），缓存命中单独一项。
 // 一条记录是一个任务的一轮：turns 是条数；tasks 是那天有几个不同的任务（0.4.2 起记录带本机任务编号，
-// 更早的记录没编号，一条算一个任务）。0.4.1 以前发的 tasks 其实是轮数，服务器那边按有没有 turns 分
-export function dailyStats(records, { now = Date.now(), days = 7 } = {}) {
+// 更早的记录没编号，一条算一个任务）。0.4.1 以前发的 tasks 其实是轮数，服务器那边按有没有 turns 分。
+// since（YYYY-MM-DD，北京时间）：「分享统计数据」关了又打开的，从打开那天起才算，关着那些天的不补发
+export function dailyStats(records, { now = Date.now(), days = 7, since = '' } = {}) {
   const dayOf = (at) => new Date(at + 8 * 3600 * 1000).toISOString().slice(0, 10)
   const oldest = dayOf(now - (days - 1) * 86_400_000)
   const byDay = new Map()
@@ -113,7 +114,7 @@ export function dailyStats(records, { now = Date.now(), days = 7 } = {}) {
   for (const row of Array.isArray(records) ? records : []) {
     if (!row || typeof row.at !== 'number') continue
     const day = dayOf(row.at)
-    if (day < oldest) continue
+    if (day < oldest || day < since) continue
     const one = byDay.get(day) || { day, input: 0, cacheHit: 0, output: 0, tasks: 0, turns: 0, searches: 0, routes: [] }
     const input = num(row.inputTokens) + num(row.cacheWriteTokens)
     one.input += input

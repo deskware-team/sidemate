@@ -162,7 +162,7 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 #flowwrap { flex: 1; min-height: 0; position: relative; }
 #flow { height: 100%; overflow-y: auto; padding: 8px 16px 12px; display: flex; flex-direction: column; gap: 16px; }
 
-/* 内嵌滚动条（11-27）：不贴窗边，离边空 4px；两头离开圆角和标题栏；看得见的还是那根 4px 细条，鼠标放上去深一点。
+/* 内嵌滚动条：不贴窗边，离边空 4px；两头离开圆角和标题栏；看得见的还是那根 4px 细条，鼠标放上去深一点。
    窗里会滚的地方都用这一种：对话、历史、全部任务、展开的小签、模型菜单、代码块和公式的横向滚动。 */
 #flow::-webkit-scrollbar, #histmenu .hbody::-webkit-scrollbar, #allpage .aplist::-webkit-scrollbar, #tags.expanded::-webkit-scrollbar,
 .md pre::-webkit-scrollbar, .md .math-block::-webkit-scrollbar, .mm::-webkit-scrollbar { width: 12px; height: 12px; }
@@ -223,7 +223,7 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 .steer .snote { font-size: 11px; line-height: 14px; color: var(--ink-soft); }
 
 .reply { font-size: 14px; line-height: 22px; word-break: break-word; }
-/* AI 生成的标识：每次回答做完，那一组最后一行 11px 淡字（11-27 定） */
+/* AI 生成的标识：每次回答做完，那一组最后一行 11px 淡字（合规要求的标识，位置不要改） */
 .ailabel { font-size: 11px; line-height: 14px; color: var(--ink-faint); }
 .note { font-size: 13px; line-height: 20px; color: var(--ink-soft); }
 /* 等待行：模型那边忙，等一会儿自己再试。左边一段照常折行的灰字（秒数自己倒数），右边一个「停下」 */

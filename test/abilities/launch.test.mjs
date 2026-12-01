@@ -159,7 +159,7 @@ test('联网搜索和读网页：关掉读网页 → 补丁里 fetch 是 false',
   assert.equal(text.includes('searchTimeoutMs: 60000'), true)
 })
 
-test('联网搜索 0.4.1 起没有开关：以前存下的 search: false 不认，读网页关了照样关（11-27）', () => {
+test('联网搜索 0.4.1 起没有开关：以前存下的 search: false 不认，读网页关了照样关', () => {
   const { files } = makeDesk()
   writeToolsFile(files, { search: false, fetch: false })
   const text = webText(files)

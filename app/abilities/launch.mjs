@@ -24,7 +24,7 @@ export function abilityFiles({ repo, deskRoot } = {}) {
 }
 
 // 读网页的开关存在 ability.json 的 tools 字段里，「允许访问本地网络」那个开关也在那儿（默认关）。
-// 联网搜索 0.4.1 起没有开关了（11-27）：有 DeepSeek 密钥或登了通行证就能搜，走哪家跟着默认模型
+// 联网搜索 0.4.1 起没有开关：有 DeepSeek 密钥或登了通行证就能搜，走哪家跟着默认模型
 // （app/models/sidepass.mjs 的 searchRoute）；以前存下的 search: false 不再认。
 // 没有这个字段、字段缺了、文件坏了都当读网页开着、本机网络关着（跟没记过开关一样）。
 // 读不出文件时叫一下 onError（带一句不带钥匙的日志），但不让任务起不来。

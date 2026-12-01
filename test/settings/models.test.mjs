@@ -18,7 +18,7 @@ import {
   setConcurrency,
 } from '../../app/settings/models.mjs'
 
-test('DeepSeek 钥匙框的「保存」：不先测，测没测通都存；最后一次测试没通回一句「没测通，先存下了」；空着才拦（11-29）', () => {
+test('DeepSeek 钥匙框的「保存」：不先测，测没测通都存；最后一次测试没通回一句「没测通，先存下了」；空着才拦', () => {
   const root = mkdtempSync(join(tmpdir(), 'sidemate-settings-dskey-'))
   try {
     const keyring = createKeyring({ root, crypto: xor() })
@@ -191,7 +191,7 @@ test('有钥匙时小字换成状态，圆点能选，按钮齐全', () => {
   }
 })
 
-// 11-30：用的是公司模型，DeepSeek 没填密钥那一行却整个展开一个空密钥框，最抢眼的是用不上的东西
+// 用的是公司模型时，DeepSeek 没填密钥那一行要是整个展开一个空密钥框，最抢眼的就成了用不上的东西
 test('DeepSeek 没填密钥、别的能用：密钥框收起来，只给一个「填写密钥」，不摆「同时请求数」', () => {
   const s = stage({ deepseekKey: false, custom: CUSTOM_TWO, customKey: true, defaultEntry: 'custom' })
   try {
@@ -388,7 +388,7 @@ test('并发上限：每个条目都能改，DeepSeek 默认不限', () => {
   assert.equal(zhipu.canSetConcurrency, true)
 })
 
-test('：三块固定次序；通行证登录了才有那一行，不是自定义、不能删、不能改请求数，只有名字和「去通行证页」（不写额度和有效期）', async () => {
+test('三块固定次序；通行证登录了才有那一行，不是自定义、不能删、不能改请求数，只有名字和「去通行证页」（不写额度和有效期）', async () => {
   const { normalizeEntry } = await import('../../app/models/catalog.mjs')
   const { sidepassEntry } = await import('../../app/models/sidepass.mjs')
   const base = defaults()

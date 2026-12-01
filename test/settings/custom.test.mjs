@@ -215,7 +215,7 @@ test('dialogPayload：表单、思考档位、思考参数格式一包给齐，�
     const back = dialogPayload(loadCatalog(s.files.catalog), s.customId)
     assert.equal(back.ok, true)
     assert.equal(back.form.id, s.customId)
-    // 服务商预设的下拉去掉了
+    // 不给服务商预设的下拉
     assert.equal(back.presets, undefined)
     assert.deepEqual(back.efforts.map((one) => one.id), ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
     assert.ok(back.thinkingFormats.includes('deepseek'))
@@ -242,7 +242,7 @@ test('测试失败不存：清单和钥匙都不动', async () => {
   }
 })
 
-test('「保存」不测：没测过、测没通都照存（11-29）；没通回一句「没测通，先存下了」；标准三项和密钥没填还是拦', async () => {
+test('「保存」不测：没测过、测没通都照存；没通回一句「没测通，先存下了」；标准三项和密钥没填还是拦', async () => {
   const s = stage()
   try {
     // 没测过：照存，不多说话
@@ -289,6 +289,44 @@ test('「保存」把最后一次「测试」的结果记在清单那一条上�
     assert.equal(failed.ok, true)
     entry = loadCatalog(s.files.catalog).entries.find((item) => item.name === '我家的3')
     assert.equal(entry.lastTest, 'failed')
+  } finally {
+    s.done()
+  }
+})
+
+test('测通存过一次、再改密钥或地址没测就存：上回的 ok 去掉，不留着冒充测通过', async () => {
+  const s = stage()
+  try {
+    await saveForm(s.files, s.keyring, ownForm(), { tested: 'ok' })
+    const id = loadCatalog(s.files.catalog).entries.find((item) => item.name === '我家的').id
+    assert.equal(loadCatalog(s.files.catalog).entries.find((item) => item.id === id).lastTest, 'ok')
+    const form = customForm(loadCatalog(s.files.catalog), id).form
+    const back = await saveForm(s.files, s.keyring, { ...form, key: KEY_B, baseUrl: 'https://api.example.test/v2' })
+    assert.equal(back.ok, true)
+    const entry = loadCatalog(s.files.catalog).entries.find((item) => item.id === id)
+    assert.equal(entry.baseUrl, 'https://api.example.test/v2')
+    assert.equal('lastTest' in entry, false)
+    // 别的条目上记的不动
+    await saveForm(s.files, s.keyring, ownForm({ name: '另一家' }), { tested: 'failed' })
+    await saveForm(s.files, s.keyring, { ...customForm(loadCatalog(s.files.catalog), id).form }, { tested: 'ok' })
+    const after = loadCatalog(s.files.catalog).entries
+    assert.equal(after.find((item) => item.id === id).lastTest, 'ok')
+    assert.equal(after.find((item) => item.name === '另一家').lastTest, 'failed')
+  } finally {
+    s.done()
+  }
+})
+
+test('「测试并保存」是真测过的：通了记 ok，那边忙照存的记 failed', async () => {
+  const s = stage()
+  try {
+    await testAndSave(s.files, s.keyring, zhipuForm(), { probe: fakeProbe(OK_PROBE).probe })
+    assert.equal(loadCatalog(s.files.catalog).entries.find((item) => item.id === 'c-zhipu').lastTest, 'ok')
+    const form = customForm(loadCatalog(s.files.catalog), 'c-zhipu').form
+    const busy = await testAndSave(s.files, s.keyring, form, { probe: fakeProbe({ ok: false, kind: 'busy', message: '那边太忙' }).probe })
+    assert.equal(busy.ok, true)
+    assert.equal(busy.message, '测试成功，模型返回：那边太忙')
+    assert.equal(loadCatalog(s.files.catalog).entries.find((item) => item.id === 'c-zhipu').lastTest, 'failed')
   } finally {
     s.done()
   }

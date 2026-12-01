@@ -185,7 +185,7 @@ test('a 401 list is a bad key and stops right there', async () => {
     kind: 'key',
     code: 'Si401',
     raw: '{"error":"bad key ***"}',
-    message: '密钥无效 · Si401 错误，{"error":"bad key ***"}',
+    message: '密钥无效 · Si401 错误，bad key ***',
   })
   assert.equal(f.calls.length, 1)
 })
@@ -199,7 +199,7 @@ test('a 402 chat：照 HTTP 码报，厂商原话原样摆出来', async () => {
     fetchImpl: f.fetchImpl,
   })
   seen.push(result)
-  assert.deepEqual(result, { ok: false, kind: 'other', code: 'Si402', raw: '{"error":{"message":"no balance"}}', message: '测试失败 · Si402 错误，{"error":{"message":"no balance"}}' })
+  assert.deepEqual(result, { ok: false, kind: 'other', code: 'Si402', raw: '{"error":{"message":"no balance"}}', message: '测试失败 · Si402 错误，no balance' })
 })
 
 test('a 429 是忙：只看状态码，回包里写什么都不改', async () => {
@@ -244,7 +244,7 @@ test('a 404 chat means wrong address or model name', async () => {
     kind: 'address',
     code: 'Si404',
     raw: '{"error":{"message":"model not found"}}',
-    message: '地址或模型名错误 · Si404 错误，{"error":{"message":"model not found"}}',
+    message: '地址或模型名错误 · Si404 错误，model not found',
   })
 })
 
@@ -257,7 +257,7 @@ test('那边回了 HTTP 码，码就是它回的那个（400、403、500）', as
     kind: 'address',
     code: 'Si400',
     raw: '{"error":{"message":"bad request"}}',
-    message: '地址或模型名错误 · Si400 错误，{"error":{"message":"bad request"}}',
+    message: '地址或模型名错误 · Si400 错误，bad request',
   })
   const forbidden = fake([respond(200, OPENAI_LIST), respond(403, 'no access')])
   const two = await probeEndpoint({ protocol: 'openai', baseUrl: 'https://api.side.example/v1', key: KEY, fetchImpl: forbidden.fetchImpl })

@@ -16,7 +16,7 @@ const stage = () => {
   return { dir, files: { catalog: join(dir, 'model.json') } }
 }
 
-test('：问码——码不对、过期、连不上、能用', async () => {
+test('问码——码不对、过期、连不上、能用', async () => {
   const later = Math.floor(Date.now() / 1000) + 86400
   assert.deepEqual(await checkCode('ABCD2345EFGH6789', { fetchImpl: reply(401, {}) }), { ok: false, kind: 'bad' })
   assert.deepEqual(await checkCode('ABCD2345EFGH6789', { fetchImpl: reply(200, { access_until: 100 }) }), { ok: false, kind: 'expired' })
@@ -25,7 +25,7 @@ test('：问码——码不对、过期、连不上、能用', async () => {
   assert.deepEqual(await checkCode('', { fetchImpl: reply(200, {}) }), { ok: false, kind: 'bad' })
 })
 
-test('：输码登录——问通了才写；首次运行没有能用的默认就设成默认；退出删干净', async () => {
+test('输码登录——问通了才写；首次运行没有能用的默认就设成默认；退出删干净', async () => {
   const s = stage()
   try {
     const keyring = fakeKeyring()
@@ -51,7 +51,7 @@ test('：输码登录——问通了才写；首次运行没有能用的默认�
   }
 })
 
-test('：已经有能用的默认（自己的 DeepSeek 钥匙）时，登通行证不抢默认', async () => {
+test('已经有能用的默认（自己的 DeepSeek 钥匙）时，登通行证不抢默认', async () => {
   const s = stage()
   try {
     const keyring = fakeKeyring()
@@ -63,7 +63,7 @@ test('：已经有能用的默认（自己的 DeepSeek 钥匙）时，登通行�
   }
 })
 
-test('输码登录带上这台电脑（11-28：登录就算绑了一台）；绑满、被解除、兑换进微信各说各的', async () => {
+test('输码登录带上这台电脑（登录就算绑了一台）；绑满、被解除、兑换进微信各说各的', async () => {
   let seen = null
   const ok = await checkCode('ABCD2345EFGH6789', { headers: { 'X-Sidemate-Device': 'dev-1', 'X-Sidemate-Computer': 'PC' }, fetchImpl: async (_url, init) => { seen = init.headers; return { ok: true, status: 200, json: async () => ({}) } } })
   assert.equal(ok.ok, true)

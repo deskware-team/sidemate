@@ -10,7 +10,7 @@ import { isSidepass, normalizeCode, sidepassEntry, sidepassSearch, SIDEPASS_SEAR
 
 const withPass = () => ({ ...defaults(), entries: [...defaults().entries, normalizeEntry(sidepassEntry())] })
 
-test('：通行证是一条固定 id 的自定义条目，读进清单不丢 pass 标记', () => {
+test('通行证是一条固定 id 的自定义条目，读进清单不丢 pass 标记', () => {
   const entry = normalizeEntry(sidepassEntry())
   assert.equal(entry.kind, 'custom')
   assert.equal(entry.protocol, 'anthropic')
@@ -20,7 +20,7 @@ test('：通行证是一条固定 id 的自定义条目，读进清单不丢 pas
   assert.equal(isSidepass({ id: 'sidepass', kind: 'custom' }), false)
 })
 
-test('联网搜索跟着默认模型走（11-27）：选通行证走通行证，选 DeepSeek 走 DeepSeek，选别的先 DeepSeek 再通行证', async () => {
+test('联网搜索跟着默认模型走：选通行证走通行证，选 DeepSeek 走 DeepSeek，选别的先 DeepSeek 再通行证', async () => {
   const { searchRoute } = await import('../../app/models/sidepass.mjs')
   const both = (id) => id === 'deepseek' || id === 'sidepass'
   const at = (entry, model) => ({ ...withPass(), default: { entry, model, effort: null } })
@@ -37,7 +37,7 @@ test('联网搜索跟着默认模型走（11-27）：选通行证走通行证，
   assert.equal(searchRoute({ catalog: at('sidepass', 'deepseek-flash'), hasKey: (id) => id === 'deepseek' }), 'deepseek')
 })
 
-test('：搜索走不走 sidemate 服务器', () => {
+test('搜索走不走 sidemate 服务器', () => {
   const catalog = withPass()
   // 只有通行证：走服务器，钥匙用通行证那把
   assert.deepEqual(sidepassSearch({ catalog, hasKey: (id) => id === 'sidepass' }), { baseUrl: SIDEPASS_SEARCH_BASE_URL, apiKeyEnv: envName('sidepass') })
@@ -49,7 +49,7 @@ test('：搜索走不走 sidemate 服务器', () => {
   assert.equal(sidepassSearch({ catalog: defaults(), hasKey: (id) => id === 'sidepass' }), null)
 })
 
-test('：全局配置里多一行搜索地址；环境变量配了的照环境变量', () => {
+test('全局配置里多一行搜索地址；环境变量配了的照环境变量', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sidepass-'))
   try {
     const files = { catalog: join(dir, 'model.json') }
@@ -67,9 +67,9 @@ test('：全局配置里多一行搜索地址；环境变量配了的照环境�
   }
 })
 
-test('：码前后的空格去掉，没带 sk- 的补上', () => {
+test('码前后的空格去掉，没带 sk- 的补上', () => {
   assert.equal(normalizeCode(''), '')
-  // 码（11-28）：16 位，带不带空格、横线、大小写都行，发出去是 16 位大写
+  // 码：16 位，带不带空格、横线、大小写都行，发出去是 16 位大写
   assert.equal(normalizeCode('abcd 2345 efgh 6789'), 'ABCD2345EFGH6789')
   assert.equal(normalizeCode(' ABCD2345EFGH6789 \n'), 'ABCD2345EFGH6789')
   assert.equal(normalizeCode('ABCD-2345-EFGH-6789'), 'ABCD2345EFGH6789')

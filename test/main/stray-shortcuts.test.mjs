@@ -1,4 +1,4 @@
-// 「开始」菜单里冒用桌伴编号的快捷方式（11-29：b16 通知和任务栏还是 Electron 图标）：起来时删掉
+// 「开始」菜单里冒用桌伴编号的快捷方式（留着的话通知和任务栏会显示 Electron 图标）：起来时删掉
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { dropStrayShortcuts } from '../../app/main/stray-shortcuts.mjs'

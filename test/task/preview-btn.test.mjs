@@ -29,7 +29,7 @@ test('页面：有成品或材料才露出这个钮，点了发 preview-folder',
   assert.match(page, /els\.previewbtn\.hidden = !previewShown\(preview\)/)
   assert.match(page, /els\.previewbtn\.title = t\('output\.preview'\)/)
   assert.match(page, /act\(\{ type: 'preview-folder', path: preview\.path \}\)/)
-  // 原来的「打开文件夹」那个钮没有了
+  // 没有单独的「打开文件夹」钮
   assert.equal(/openfolder/.test(page), false)
 })
 

@@ -37,7 +37,7 @@ test('任务窗、小岛往前提之前先看菜单开没开；小岛菜单和�
   assert.match(edit, /trackMenu\(api\.Menu\.buildFromTemplate\(menu\)\)/)
 })
 
-test('任务窗里没有换模型菜单了（11-28：换模型只在设置里）', () => {
+test('任务窗里没有换模型菜单（换模型只在设置里）', () => {
   const page = readFileSync(new URL('../../app/task/task.js', import.meta.url), 'utf8')
   assert.doesNotMatch(page, /modelsMenu|createModelsMenu/)
 })

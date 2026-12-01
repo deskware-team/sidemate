@@ -36,6 +36,7 @@ import { stack } from '../main/stack.mjs'
 import { RECALL_TOP_MS } from '../pet/recall.mjs'
 import { createReloadGuard } from './reload-guard.mjs'
 import { count } from '../usage/counts.mjs'
+import { justWoke } from '../main/stall.mjs'
 import { createCloseCycle } from './close.mjs'
 import { createPicker } from './pick.mjs'
 import { createToggler } from './toggle.mjs'
@@ -277,7 +278,8 @@ function createWindow() {
     win.webContents.loadFile(join(dir, 'task.html'))
   })
   // 任务窗卡住没响应（Windows 上标「未响应」那种）：记一行日志、记一次「卡住」
-  win.on('unresponsive', () => { log('unresponsive', {}); count('stable.hang') })
+  // 电脑刚醒来那一阵窗口也会报一次没响应：照样记日志，但不算「程序卡住」（不发出去）
+  win.on('unresponsive', () => { log('unresponsive', {}); if (!justWoke()) count('stable.hang') })
   win.loadFile(join(dir, 'task.html'))
   applyOnTop(win, onTop)
   stack.setTask(() => win)
@@ -721,7 +723,7 @@ export function startTask(options = {}) {
     // 小岛平时那几句里要不要加「拖个图片试试？」：现在的模型看不看得了图
     onSees: (sees) => options.onPet?.({ type: 'sees', sees }),
     onView: push,
-    // 任务窗里不再选模型（11-28：只在设置里换），模型选项变了也不用推
+    // 任务窗里不选模型（只在设置里换），模型选项变了也不用推
     modelsChanged: () => {},
     openSettings,
     pickFiles,
@@ -746,7 +748,7 @@ export function startTask(options = {}) {
     toggle: (detail) => toggler.toggle(detail),
     // 打开一条对话（早报入口用）：跟任务窗历史下拉同一个口子，干活中也能开，那条在后台接着跑
     openHistory: (id) => runner.openHistory(String(id ?? '')),
-    // 打开「全部对话」整页（11-28：右键新闻订阅里「更多」）：kind 'news' 筛新闻，topic 只看那个主题。
+    // 打开「全部对话」整页（右键新闻订阅里「更多」用）：kind 'news' 筛新闻，topic 只看那个主题。
     // 页面还没起来就先记着，它说准备好了再发
     showHistory: (page = {}) => {
       pendingPage = { kind: page.kind === 'news' || page.kind === 'task' ? page.kind : '', topic: String(page.topic ?? '') }
@@ -773,7 +775,7 @@ export function startTask(options = {}) {
     inUse: () => runner?.inUse() ?? [],
     // 中断正在跑的会话：给了名单只停这些，不给就全停
     interrupt: (choices) => runner?.interrupt(choices) ?? 0,
-    // 设置里改了默认模型、加删模型：任务窗里不再显示模型（11-28），不用推
+    // 设置里改了默认模型、加删模型：任务窗里不显示模型，不用推
     modelsChanged: () => {},
   }
 }

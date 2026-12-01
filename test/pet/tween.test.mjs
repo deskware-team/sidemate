@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mix } from '../../app/pet/tween.mjs'
 
-test('：张开收起的每一步中心都在同一条线上，不左右差 1 像素来回跳；最后一步正好到位', () => {
+test('张开收起的每一步中心都在同一条线上，不左右差 1 像素来回跳；最后一步正好到位', () => {
   const rest = { x: 664, y: 0, width: 112, height: 36 }
   const open = { x: 563, y: 0, width: 315, height: 36 }
   const center = (b) => b.x + b.width / 2

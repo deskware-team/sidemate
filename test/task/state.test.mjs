@@ -148,7 +148,7 @@ test('2d 干活中拖进来、贴进来的：挂在输入框上当待发的，�
   // 干活中贴的图也挂上
   s = reduceTask(s, { type: 'paste', files: [{ path: 'C:/贴的/贴的图-9.png', name: '贴的图-9.png', kind: 'image' }] }).state
   assert.deepEqual(s.files.map((one) => one.name), ['一.pdf', '二.pdf', '三.md', '贴的图-9.png'])
-  // 小签只摆还没发出去的（11-30：发出去的在气泡里，输入框上面只放发送前的）：这一轮带着的一.pdf 不在上面
+  // 小签只摆还没发出去的（发出去的在气泡里，输入框上面只放发送前的）：这一轮带着的一.pdf 不在上面
   assert.deepEqual(toTaskView(s).tags.map((one) => [one.name, one.lock]), [['二.pdf', false], ['三.md', false], ['贴的图-9.png', false]])
   // 干活中去掉：这一轮带着的去不掉，挂上的能去
   assert.equal(reduceTask(s, { type: 'remove', path: 'C:/材料/一.pdf' }).state, s)
@@ -287,7 +287,7 @@ test('2c 贴的图和长文字的小签和灰字：缩略图、第二行小字�
   assert.equal(blind.input.canSend, false)
   // 配了但没选：打开换模型的菜单去选
   const pick = toTaskView(s, { unseen: pics, hasVision: () => true })
-  assert.deepEqual(pick.remind, { text: copy('St601'), label: copy('input.swapModel'), action: 'settings', block: true }, '任务窗里不再选模型（11-28）：去设置·模型页换')
+  assert.deepEqual(pick.remind, { text: copy('St601'), label: copy('input.swapModel'), action: 'settings', block: true }, '任务窗里不选模型：去设置·模型页换')
   // 看得了（壳说一份都没有）、没告诉我们（测试的假壳）：不提醒
   assert.equal(toTaskView(s, { unseen: () => [] }).remind, null)
   assert.equal(toTaskView(s).remind, null)

@@ -44,7 +44,17 @@ const images = /vision/.test(acpModel)
 let buf = ''
 let seq = 0
 let setCount = 0
+let mcpFailed = false
 const active = new Set()
+// 带外部工具服务的开会话第一次失败（mcpFailFirst）：跟 dsh 连不上某个服务、只回一句 Internal error 一样
+const failMcp = (msg, kind) => {
+  const mcp = (msg.params.mcpServers || []).length
+  if (cfg.mcpFailFirst !== true || mcpFailed || mcp === 0) return false
+  mcpFailed = true
+  mark({ kind, sessionId: msg.params.sessionId || '', mcp, failed: true })
+  send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'Internal error' } })
+  return true
+}
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (chunk) => {
   buf += chunk
@@ -59,14 +69,22 @@ process.stdin.on('data', (chunk) => {
       send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: images } } } })
     }
     else if (method === 'session/new') {
+      if (failMcp(msg, 'new')) return
       seq += 1
       const sessionId = 'peer-' + seq
       active.add(sessionId)
-      mark({ kind: 'new', sessionId })
+      mark({ kind: 'new', sessionId, mcp: (msg.params.mcpServers || []).length })
       send({ jsonrpc: '2.0', id: msg.id, result: { sessionId, configOptions: cfg.configOptions ?? [] } })
     }
+    else if (method === 'session/close' && cfg.closeWorks === true) {
+      // 关得掉的对端（closeWorks）：会话真关了，再 resume 能接回来
+      active.delete(msg.params.sessionId)
+      mark({ kind: 'close', sessionId: msg.params.sessionId })
+      send({ jsonrpc: '2.0', id: msg.id, result: {} })
+    }
     else if (method === 'session/resume') {
-      mark({ kind: 'resume', sessionId: msg.params.sessionId })
+      if (failMcp(msg, 'resume')) return
+      mark({ kind: 'resume', sessionId: msg.params.sessionId, mcp: (msg.params.mcpServers || []).length })
       // 跟真 dsh 一样：这个进程里已经开着的会话再 resume 就拒
       if (active.has(msg.params.sessionId)) {
         send({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'Invalid params: session is already active: ' + msg.params.sessionId } })
@@ -484,6 +502,32 @@ test('MCP 变了要换会话、可 close 没关掉（resume 回 already active�
     assert.equal((await third.handle.done).status, 'done', JSON.stringify(third.events))
     const resumes = readTrace(peer.tracePath).filter((one) => one.kind === 'resume' && one.sessionId === sessionId)
     assert.equal(resumes.length, 2, '第二句换的时候没换成，第三句还得再试一次')
+  })
+})
+
+test('第一轮带 MCP 没开成、退回不带：下一轮同样的 MCP 再试一次带上，不会一直静默不带', { timeout: 120_000 }, async () => {
+  const peer = fakePeer({ mcpFailFirst: true, closeWorks: true })
+  await withOwnHome(async () => {
+    const workspace = scratch('sidemate-daemon-ws-')
+    const servers = [{ type: 'http', name: 'a', url: 'http://127.0.0.1:9/a', headers: [] }]
+    const first = taskOf(peer, { taskId: 'mcp-drop-one', workspace, prompt: '第一句', mcpServers: servers })
+    assert.equal((await first.handle.done).status, 'done', JSON.stringify(first.events))
+    assert.equal(first.events.some((event) => event.type === 'mcp-config-failed'), true, '第一轮该说一声 MCP 没接上')
+    const sessionId = first.handle.sessionId
+    let trace = readTrace(peer.tracePath)
+    assert.deepEqual(trace.filter((one) => one.kind === 'new').map((one) => [one.mcp, one.failed === true]), [[1, true], [0, false]], JSON.stringify(trace))
+    // 第二轮：同样的 MCP，开着的那个会话是不带 MCP 开的，关掉重接、带上 MCP
+    const second = taskOf(peer, { taskId: 'mcp-drop-two', workspace, prompt: '第二句', sessionId, mcpServers: servers })
+    assert.equal((await second.handle.done).status, 'done', JSON.stringify(second.events))
+    assert.equal(second.events.some((event) => event.type === 'mcp-config-failed'), false, JSON.stringify(second.events))
+    trace = readTrace(peer.tracePath)
+    assert.deepEqual(trace.filter((one) => one.kind === 'resume' && one.sessionId === sessionId).map((one) => one.mcp), [1], JSON.stringify(trace))
+    // 第三轮：这回接上的就是这份 MCP，直接接着用，不再关、不再接
+    const third = taskOf(peer, { taskId: 'mcp-drop-three', workspace, prompt: '第三句', sessionId, mcpServers: servers })
+    assert.equal((await third.handle.done).status, 'done', JSON.stringify(third.events))
+    trace = readTrace(peer.tracePath)
+    assert.equal(trace.filter((one) => one.kind === 'resume' && one.sessionId === sessionId).length, 1, JSON.stringify(trace))
+    assert.equal(trace.filter((one) => one.kind === 'close').length, 1, JSON.stringify(trace))
   })
 })
 

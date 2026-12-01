@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
 <title data-t="firstRun.titlebar"></title>
 <link rel="stylesheet" href="page.css">
 <link rel="stylesheet" href="../settings/code-boxes.css">
@@ -10,7 +10,7 @@
   <div id="wizard">
     <!-- 首次运行三页：认识桌伴 → 选模型 → 这样用就行。顶上不写步骤号 -->
     <section id="about">
-      <!-- 上面一块浅色的台子，小脑袋在正中，眨眼、左右看（11-28：原来字在顶上、按钮在底下，中间空一大块） -->
+      <!-- 上面一块浅色的台子，小脑袋在正中，眨眼、左右看（字和按钮在台子下面，中间不空一大块） -->
       <div class="stage" aria-hidden="true"><div class="island"><span></span><span></span></div></div>
       <h1 data-t="firstRun.aboutTitle"></h1>
       <div id="lines">
@@ -80,8 +80,9 @@
         <div id="pass-terms"></div>
         <p id="pass-scroll-hint" data-t="firstRun.passScrollHint"></p>
       </div>
-      <label class="checkrow"><input id="pass-agree" type="checkbox" disabled><span data-t="firstRun.passAgree"></span></label>
-      <div class="actionrow">
+      <!-- 勾选和「同意，继续」一行，贴在窗口底下：这一页内容长，窗口矮、字大的时候也一直看得到 -->
+      <div class="agreerow">
+        <label class="checkrow"><input id="pass-agree" type="checkbox" disabled><span data-t="firstRun.passAgree"></span></label>
         <button id="pass-continue" class="primary" type="button" data-t="firstRun.passContinue" disabled></button>
       </div>
     </section>
@@ -95,6 +96,8 @@
       <div class="wx-wrap">
         <img id="wx-qr" class="wx-qr" alt="">
         <div class="wx-side">
+          <!-- 码还没拿到时的扫光灰条；拿到了跟码一起换成下面那几行 -->
+          <div class="wx-bones" aria-hidden="true"><span class="bone"></span><span class="bone wide"></span><span class="bone short"></span></div>
           <ol id="wx-steps" class="wx-steps"></ol>
           <span class="wx-label" data-t="firstRun.wxCode"></span>
           <div id="wx-code" class="wx-code"></div>
@@ -117,7 +120,7 @@
       </div>
       <span id="pass-result" class="result"></span>
       <p class="fine" data-t="firstRun.codeNote"></p>
-      <!-- 体验码长这样（11-28）：物料卡缩小版，码那一格描出来，告诉用户在卡上哪儿找 -->
+      <!-- 体验码长这样：物料卡缩小版，码那一格描出来，告诉用户在卡上哪儿找 -->
       <figure class="code-sample" aria-hidden="true">
         <div class="sample-card">
           <div class="sample-head"><span class="sample-logo"><i></i><i></i></span><b data-t="firstRun.sampleTitle"></b></div>

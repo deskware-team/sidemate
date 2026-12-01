@@ -190,7 +190,7 @@ function buttonEl(label, action, kind) {
   return btn
 }
 
-// 横幅、对话流里的按钮（「换模型」11-28 起也是去设置·模型页，任务窗里不再选模型）
+// 横幅、对话流里的按钮（「换模型」也是去设置·模型页，任务窗里不选模型）
 function buttonFor(one) {
   const btn = buttonEl(one.label, { type: one.action })
   if (one.action === 'continue') btn.classList.add('primary')

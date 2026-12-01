@@ -1,4 +1,4 @@
-// 能不能生成新闻：现在联网搜索走得通（桌伴通行证或 DeepSeek 钥匙）才成（11-29：登了通行证「立即生成」也是灰的）。
+// 能不能生成新闻：联网搜索走得通（桌伴通行证或 DeepSeek 钥匙）才成；登了通行证「立即生成」就能点，不是灰的。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'

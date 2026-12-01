@@ -38,16 +38,28 @@ function dayOf(at) {
   return t('feedback.day', { month: d.getUTCMonth() + 1, day: d.getUTCDate() })
 }
 
+// 一张能折起来的卡：标题那一行点了展开、再点收起，默认收着（通行证页不用一进来就是一大张表）。
+// 收着的时候里面写到一半的字、选的图都还在。note：标题旁边的小字；body：卡里的东西放这里
+function fold(title, bodyClass) {
+  const root = el('details', 'card fb-fold')
+  const sum = el('summary', 'fb-sum')
+  const note = el('span', 'fb-sum-note')
+  sum.append(el('h3', 'pass-sub', title), note)
+  const body = el('div', bodyClass)
+  root.append(sum, body)
+  return { root, body, note }
+}
+
 // 画两张卡。h：pick() 选图、diag() 收诊断、submit(form) 提交、list() 取我的反馈
 export function renderFeedback(box, h) {
   box.replaceChildren()
   let shots = [] // [{ path, name, thumb }]
   let diagText = null // 点开过「诊断信息详情」：发的就是看到的这一份
 
-  const card = el('div', 'card fb-card')
-  card.append(el('h3', 'pass-sub', t('feedback.title')))
+  const form = fold(t('feedback.title'), 'fb-card')
   const area = el('textarea', 'fb-text')
   area.placeholder = t('feedback.placeholder')
+  area.setAttribute('aria-label', t('feedback.title'))
   area.rows = 4
   const counter = el('span', 'fb-count')
   const syncCount = () => {
@@ -63,6 +75,9 @@ export function renderFeedback(box, h) {
   // 截图：缩略图一排，右上角 ×；没满时后面一个「添加截图」
   const shotRow = el('div', 'fb-shots')
   const msg = el('p', 'fb-msg')
+  // 提交中、交好了、没交上：读屏也念
+  msg.setAttribute('role', 'status')
+  msg.setAttribute('aria-live', 'polite')
   const drawShots = () => {
     shotRow.replaceChildren()
     shots.forEach((one, index) => {
@@ -79,9 +94,12 @@ export function renderFeedback(box, h) {
     if (shots.length < MAX_SHOTS) {
       shotRow.append(button(t('feedback.addShot'), 'btn', async () => {
         const back = await Promise.resolve(h.pick(MAX_SHOTS - shots.length)).catch(() => null)
-        if (back?.kind) msg.textContent = failText(back.kind)
-        const picked = Array.isArray(back?.files) ? back.files : []
+        // 上一回的提示先清掉；同一张图不加两次；选多了（主进程只收剩下的格数）说一句
+        msg.textContent = back?.kind ? failText(back.kind) : ''
+        const have = new Set(shots.map((one) => one.path))
+        const picked = (Array.isArray(back?.files) ? back.files : []).filter((one) => !have.has(one.path) && have.add(one.path))
         shots = [...shots, ...picked].slice(0, MAX_SHOTS)
+        if (back?.more) msg.textContent = t('feedback.shotFull', { max: MAX_SHOTS })
         drawShots()
       }))
     } else {
@@ -109,7 +127,8 @@ export function renderFeedback(box, h) {
     send.disabled = true
     msg.textContent = t('feedback.sending')
     // 主进程那头抛了也要把按钮放开（不然一直灰着、停在「正在提交」），按「没提交上」说
-    const back = await Promise.resolve(h.submit({ text, shots: shots.map((one) => one.path), diag: withDiag.checked ? diagText || true : false })).catch(() => null)
+    // diag：false 不带；true 现收一份；'shown' 点开看过详情——主进程那份还新鲜（几分钟内收的）就发看到的那一份
+    const back = await Promise.resolve(h.submit({ text, shots: shots.map((one) => one.path), diag: withDiag.checked ? (diagText ? 'shown' : true) : false })).catch(() => null)
     send.disabled = false
     if (!back?.ok) { msg.textContent = failText(back?.kind); return }
     area.value = ''
@@ -122,24 +141,24 @@ export function renderFeedback(box, h) {
   })
   const acts = el('div', 'fb-acts')
   acts.append(send, msg)
-  card.append(areaWrap, shotRow, diagRow, acts)
+  form.body.append(areaWrap, shotRow, diagRow, acts)
 
-  // 我的反馈：先摆标题，取到了再画
-  const mine = el('div', 'card fb-mine')
-  mine.append(el('h3', 'pass-sub', t('feedback.mine')))
-  box.append(card, mine)
+  // 我的反馈：先摆标题，取到了再画；收着的时候标题旁边写一共几条、几条待处理
+  const mine = fold(t('feedback.mine'), 'fb-mine')
+  box.append(form.root, mine.root)
   Promise.resolve(h.list()).then((back) => {
     if (back?.ok) drawMine(mine, back.list)
-    else mine.append(el('p', 'pass-note', t('feedback.mineFailed')))
-  }).catch(() => mine.append(el('p', 'pass-note', t('feedback.mineFailed'))))
+    else mine.body.append(el('p', 'pass-note', t('feedback.mineFailed')))
+  }).catch(() => mine.body.append(el('p', 'pass-note', t('feedback.mineFailed'))))
 }
 
 // 「我的反馈」一条一行：日子、状态，正文，图几张，我们的回复
 function drawMine(mine, list) {
-  const title = mine.firstChild
-  mine.replaceChildren(title)
+  mine.body.replaceChildren()
   const rows = Array.isArray(list) ? list : []
-  if (!rows.length) { mine.append(el('p', 'pass-note', t('feedback.mineEmpty'))); return }
+  const pending = rows.filter((one) => one.status !== 'handled').length
+  mine.note.textContent = !rows.length ? '' : pending ? t('feedback.mineCountPending', { n: rows.length, pending }) : t('feedback.mineCount', { n: rows.length })
+  if (!rows.length) { mine.body.append(el('p', 'pass-note', t('feedback.mineEmpty'))); return }
   const ul = el('ul', 'fb-list')
   for (const one of rows) {
     const li = el('li')
@@ -155,7 +174,7 @@ function drawMine(mine, list) {
     if (one.reply) li.append(el('p', 'fb-reply', t('feedback.reply', { text: one.reply })))
     ul.append(li)
   }
-  mine.append(ul)
+  mine.body.append(ul)
 }
 
 // 「诊断信息详情」：一句说明 + 要发出去的原文（等宽、能滚）。回看到的那段原文（关了才回）

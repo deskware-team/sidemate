@@ -58,7 +58,7 @@ function normalizeConcurrency(value) {
   return Number.isInteger(num) && num >= 0 ? num : 0
 }
 
-// 0.4.1 起下线的那条线路（11-28）：旧清单里它的 kind 是 free（更早的 id 也叫 free），读的时候丢掉
+// 0.4.1 起下线的那条线路：旧清单里它的 kind 是 free（更早的 id 也叫 free），读的时候丢掉
 const RETIRED = (entry) => entry.id === 'free' || entry.kind === 'free'
 
 // 每档思考的「发送值」：只留模型自己有的那几档，值是发给对方的写法。
@@ -106,7 +106,7 @@ export function normalizeEntry(entry) {
     ...others,
     ...(lastTest === 'ok' || lastTest === 'failed' ? { lastTest } : {}),
     kind,
-    // 桌伴通行证同时固定 10 个、不给改（11-27；数跟 app/models/sidepass.mjs 的 SIDEPASS_CONCURRENCY 一致），
+    // 桌伴通行证同时固定 10 个、不给改（数跟 app/models/sidepass.mjs 的 SIDEPASS_CONCURRENCY 一致），
     // beta.1 存下的 0 读出来也按 10
     concurrency: src.pass === true ? PASS_CONCURRENCY : normalizeConcurrency(src.concurrency),
     models: (Array.isArray(src.models) ? src.models : []).map(normalizeModel),
@@ -338,7 +338,7 @@ export function usable(catalog, options) {
 }
 
 // 读清单：文件缺了或坏了回初始清单；DeepSeek 缺了补上，模型补齐默认值。
-// 0.4.0 那条下线的线路（11-28）读的时候丢掉；默认指着它（或指着清单里没有的条目）的，
+// 0.4.0 那条下线的线路读的时候丢掉；默认指着它（或指着清单里没有的条目）的，
 // 有通行证落到通行证，没有落到 DeepSeek——都没钥匙的话首次运行会接着问。
 export function loadCatalog(file) {
   let raw
@@ -351,7 +351,7 @@ export function loadCatalog(file) {
   const entries = raw.entries
     .filter((entry) => entry && typeof entry === 'object' && !RETIRED(entry))
     .map((entry) => {
-      // 通行证那条：模型照代码里最新的（11-28 打开了看图），名字等别的照盘上的
+      // 通行证那条：模型照代码里最新的（比如能不能看图），名字等别的照盘上的
       if (entry.id === 'sidepass' && entry.pass === true) return normalizeEntry({ ...entry, models: sidepassModels() })
       return normalizeEntry(entry)
     })

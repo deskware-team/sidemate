@@ -152,7 +152,7 @@ function initPass() {
     if (cfg && cfg.wechatLogin === true) openWechat()
     else { show('code'); boxes.focus() }
   })
-  // 体验码四个格子（11-28）：四格都满了「用这个码」才亮，在格子里按回车等于点它
+  // 体验码四个格子：四格都满了「用这个码」才亮，在格子里按回车等于点它
   const boxes = createCodeBoxes({ onEnter: () => document.querySelector('#pass-use').click() })
   document.querySelector('#pass-code').append(boxes.el)
   const input = boxes.asInput()
@@ -178,6 +178,17 @@ let wechatShown = false
 let wechatTimer = null
 let wechatRun = 0
 function stopWechat() { clearTimeout(wechatTimer); wechatTimer = null; wechatRun++ }
+// 等小程序码图加载好（data: 图一般马上就好）；最多等 5 秒，加载不出来也往下走
+function imageReady(img, src) {
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(cap); img.onload = null; img.onerror = null; resolve() }
+    const cap = setTimeout(done, 5000)
+    img.onload = done
+    img.onerror = done
+    if (src) img.src = src
+    else done()
+  })
+}
 function openWechat() {
   wechatShown = true
   show('wechat')
@@ -189,17 +200,26 @@ async function beginWechat() {
   const status = document.querySelector('#wx-status')
   const again = document.querySelector('#wx-again')
   const steps = document.querySelector('#wx-steps')
+  const wrap = document.querySelector('#wechat .wx-wrap')
+  const qr = document.querySelector('#wx-qr')
+  // 码要几秒才拿得到：拿到之前码那块和右边几行是扫光的灰条，小程序码图和设备码都好了再一起出来
+  const loading = (on) => { wrap.classList.toggle('loading', on); wrap.setAttribute('aria-busy', on ? 'true' : 'false') }
   again.hidden = true
   status.textContent = ''
-  document.querySelector('#wx-code').textContent = '····-····'
+  document.querySelector('#wx-code').textContent = ''
+  qr.removeAttribute('src')
+  loading(true)
   const s = await window.byok.wechatStart().catch(() => null)
   if (run !== wechatRun) return
   if (!s || !s.ok) {
+    loading(false)
     status.textContent = t(s?.kind === 'busy' ? 'firstRun.wxBusy' : 'firstRun.wxError')
     again.hidden = false
     return
   }
-  document.querySelector('#wx-qr').src = s.qr || s.fallbackQr || ''
+  await imageReady(qr, s.qr || s.fallbackQr || '')
+  if (run !== wechatRun) return
+  loading(false)
   const items = s.qr ? ['firstRun.wxStepScan'] : ['firstRun.wxStep1', 'firstRun.wxStep2']
   steps.replaceChildren(...items.map((key) => { const li = document.createElement('li'); li.textContent = t(key); return li }))
   document.querySelector('#wx-code').textContent = s.code

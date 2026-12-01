@@ -53,7 +53,7 @@ test('微信扫码：要设备码、等绑定；凭据只在绑好那一次给',
   assert.equal(s.ok, true)
   assert.equal(s.qr, null)
   assert.equal((await wechatStart({ device: { id: 'x' }, fetchImpl: json(429, {}) })).kind, 'busy')
-  // 体验码登录着点「绑到微信」：带上现在那个码（11-28）
+  // 体验码登录着点「绑到微信」：带上现在那个码
   await wechatStart({ device: { id: 'x', computer: 'PC' }, version: '0.4.1', carry: 'sk-abc', fetchImpl: async (url, init) => { body = JSON.parse(init.body); return { status: 200, json: async () => ({ code: 'K7PX-3QMD', poll: 'dp-2' }) } } })
   assert.equal(body.carry, 'sk-abc')
   assert.deepEqual(await wechatPoll({ poll: 'dp-1', fetchImpl: json(200, { status: 'waiting' }) }), { status: 'waiting' })
@@ -78,6 +78,8 @@ test('分享统计数据：按天（北京时间）加总，缓存写算进输�
     ] },
   ])
   assert.doesNotMatch(JSON.stringify(days), /周报|做个表/)
+  // 分享统计数据关了又打开（北京时间 11-27 打开）：只算那天及以后的
+  assert.deepEqual(dailyStats(records, { now: at('2026-11-27T23:59:30'), since: '2026-11-27' }).map((one) => one.day), ['2026-11-27'])
 })
 
 test('任务数和轮数分开：同一个任务的几轮算一个任务；没编号的老记录一条算一个；任务编号不发', async () => {
@@ -96,7 +98,7 @@ test('任务数和轮数分开：同一个任务的几轮算一个任务；没�
   assert.doesNotMatch(JSON.stringify(day), /h-111|h-222/)
 })
 
-test('：服务器说本周用完了、到期了，通行证那一行换成那一句；任务窗里用短的', async () => {
+test('服务器说本周用完了、到期了，通行证那一行换成那一句；任务窗里用短的', async () => {
   const { passNote } = await import('../../app/models/sidepass.mjs')
   assert.equal(passNote({ usedPercent: 37, until: 0, state: 'ok' }), '本周已用 37%')
   assert.equal(passNote({ usedPercent: 100, state: 'exhausted' }), '本周额度用完了，周一 0 点恢复')
@@ -107,7 +109,7 @@ test('：服务器说本周用完了、到期了，通行证那一行换成那�
   assert.equal(passNote({ usedPercent: 37 }, { withUntil: false }), '本周已用 37%')
 })
 
-test('按月的体验码（11-29）：服务器回 period=month，说「本月」，用完了说下个月 1 号恢复', async () => {
+test('按月的体验码：服务器回 period=month，说「本月」，用完了说下个月 1 号恢复', async () => {
   const { passNote } = await import('../../app/models/sidepass.mjs')
   assert.equal(passNote({ usedPercent: 40, until: 0, state: 'ok', period: 'month' }), '本月已用 40%')
   assert.equal(passNote({ usedPercent: 100, state: 'exhausted', period: 'month' }), '本月额度用完了，下个月 1 号 0 点恢复')
@@ -151,7 +153,7 @@ test('线路类别：通行证、DeepSeek、自定义三种；用量记录带上
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('11-28：通行证的模型能看图（实测经中转发图片能读出字）；老清单里存的 vision:false 读盘时换成代码里最新的', async () => {
+test('通行证的模型能看图（实测经中转发图片能读出字）；老清单里存的 vision:false 读盘时换成代码里最新的', async () => {
   const { sidepassEntry } = await import('../../app/models/sidepass.mjs')
   const { loadCatalog, saveCatalog, defaults } = await import('../../app/models/catalog.mjs')
   assert.equal(sidepassEntry('桌伴通行证').models[0].vision, true)

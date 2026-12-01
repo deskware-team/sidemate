@@ -6,11 +6,11 @@
 //   settings:diag-export      导出到桌面（没登录也能用，全程不连服务器）
 // 诊断信息带什么在 app/feedback/diagnostics.mjs，网络那一块在 app/feedback/client.mjs；隐私声明第三条写了这些。
 import { app, BrowserWindow, dialog, ipcMain, session } from 'electron'
-import { readFileSync, statfsSync } from 'node:fs'
+import { readFileSync, statSync, statfsSync } from 'node:fs'
 import { release, totalmem } from 'node:os'
 import { basename } from 'node:path'
 import { t } from '../copy/copy.mjs'
-import { collectDiagnostics, diagnosticsText, exportDiagnostics } from '../feedback/diagnostics.mjs'
+import { collectDiagnostics, diagChoice, diagnosticsText, exportDiagnostics } from '../feedback/diagnostics.mjs'
 import { listFeedback, submitFeedback } from '../feedback/client.mjs'
 import { SIDEPASS_BASE_URL, SIDEPASS_ENTRY_ID } from '../models/sidepass.mjs'
 import { passHeaders } from '../models/sidepass-account.mjs'
@@ -18,11 +18,15 @@ import { modelFiles } from '../models/files.mjs'
 import { appRoot, dataPaths } from '../paths.mjs'
 import { abilitiesPaths, abilitiesView as buildAbilitiesView, abilityCounts } from './abilities.mjs'
 
+// 截图每张最多 2 MB
+const SHOT_MAX_BYTES = 2 * 1024 * 1024
+
 // log：设置窗那份日志；device()：本机编号；modelKeyring()：钥匙串；searchOn()：联网搜索现在用不用得了
 export function registerFeedbackIpc({ log = () => {}, device, modelKeyring, searchOn = () => false }) {
   // ───── 问题反馈和诊断信息─────
   // 诊断信息只有版本、类别和次数（字段见 app/feedback/diagnostics.mjs，隐私声明第三条）。
-  // 「诊断信息详情」里看到的那一份留在这里：提交时发的就是这一份，一字不差（页面不传原文过来）
+  // 「诊断信息详情」里看到的那一份留在这里（连同收的时间）：页面说看过、又是 10 分钟内收的，
+  // 提交时发的就是这一份，一字不差（页面不传原文过来）；别的情况现收一份（diagChoice）
   let shownDiag = null
   async function diagText({ skipNet = false } = {}) {
     const paths = dataPaths()
@@ -60,8 +64,8 @@ export function registerFeedbackIpc({ log = () => {}, device, modelKeyring, sear
     return ''
   }
   ipcMain.handle('settings:feedback-diag', async () => {
-    shownDiag = await diagText()
-    return { text: shownDiag }
+    shownDiag = { text: await diagText(), at: Date.now() }
+    return { text: shownDiag.text }
   })
   ipcMain.handle('settings:feedback-pick', async (event, room) => {
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -69,16 +73,23 @@ export function registerFeedbackIpc({ log = () => {}, device, modelKeyring, sear
     if (back.canceled) return { files: [] }
     const files = []
     let kind = ''
-    for (const path of back.filePaths.slice(0, Math.max(0, Math.min(3, Number(room) || 0)))) {
+    const take = Math.max(0, Math.min(3, Number(room) || 0))
+    // 选多了只收得下剩的那几张：告诉页面一声（页面说「最多 3 张」）
+    const more = back.filePaths.length > take
+    for (const path of back.filePaths.slice(0, take)) {
+      // 先看大小再读：选到几百 MB 的图，整个读进内存会卡住主进程
+      let size
+      try { size = statSync(path).size } catch { kind = 'bad_image'; continue }
+      if (size > SHOT_MAX_BYTES) { kind = 'too_big'; continue }
       let bytes
       try { bytes = readFileSync(path) } catch { kind = 'bad_image'; continue }
       const type = shotType(bytes)
       if (!type) { kind = 'bad_image'; continue }
-      if (bytes.length > 2 * 1024 * 1024) { kind = 'too_big'; continue }
+      if (bytes.length > SHOT_MAX_BYTES) { kind = 'too_big'; continue }
       pickedShots.add(path)
       files.push({ path, name: basename(path), thumb: `data:${type};base64,${bytes.toString('base64')}` })
     }
-    return { files, ...(kind ? { kind } : {}) }
+    return { files, ...(kind ? { kind } : {}), ...(more ? { more: true } : {}) }
   })
   ipcMain.handle('settings:feedback-submit', async (_event, form) => {
     const call = passCall()
@@ -94,10 +105,11 @@ export function registerFeedbackIpc({ log = () => {}, device, modelKeyring, sear
       if (!type) return { ok: false, kind: 'bad_image' }
       images.push({ bytes, type })
     }
-    // 附带诊断信息：点开过「诊断信息详情」就发那一份，没点开现收一份
+    // 附带诊断信息：点开看过「诊断信息详情」、那份是 10 分钟内收的就发那一份；别的勾了的情况现收一份
     let diagnostics = null
-    if (form?.diag) {
-      try { diagnostics = JSON.parse(shownDiag || await diagText()) } catch { diagnostics = null }
+    const pick = diagChoice(form?.diag, shownDiag, Date.now())
+    if (pick !== 'none') {
+      try { diagnostics = JSON.parse(pick === 'shown' ? shownDiag.text : await diagText()) } catch { diagnostics = null }
     }
     const back = await submitFeedback({ ...call, text, images, diagnostics, client: app.getVersion() })
     if (!back.ok) { log('feedback-failed', { kind: back.kind, status: back.status || 0 }); return { ok: false, kind: back.kind } }

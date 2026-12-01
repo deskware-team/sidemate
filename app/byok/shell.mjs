@@ -49,9 +49,15 @@ let firstWin
 // 0.4.1 选模型那页多了说明和底下一行：窗口加高到 600，通行证须知那页长一点、要往下滚
 const BASE_SIZE = { width: 560, height: 600 }
 
-// 首次运行走到哪一步、选了哪条线路（分享统计数据时报一次）：哪种存成了就记成那种
+// 首次运行走到哪一步、选了哪条线路（分享统计数据时报一次）：只给开场还没放过的新用户记。
+// 开场放过的老用户模型不可用了也会弹这个窗，那不算一次新的首次运行
+function noteFirst(step, route = '') {
+  try { if (!useVault().introPlayed()) noteFirstRun(step, route) } catch { /* 记不上不误事 */ }
+}
+
+// 哪种存成了就记成那种
 const chose = (route) => (back) => {
-  if (back?.ok === true) noteFirstRun('model', route)
+  if (back?.ok === true) noteFirst('model', route)
   return back
 }
 
@@ -106,7 +112,7 @@ function open() {
     firstWin.focus()
     return
   }
-  noteFirstRun('opened')
+  noteFirst('opened')
   firstWin = new BrowserWindow(windowOptions())
   stack.addFront(firstWin)
   taskbarIcon(firstWin)
@@ -155,7 +161,7 @@ function bind() {
     const back = await loginSidepass({ files: modelFiles(), keyring: openKeyring(), code, name: t('firstRun.passTitle'), headers: passHeaders({ device: deviceIdentity(dataPaths().device), version: app.getVersion() }) })
     if (!back.ok) return { ok: false, message: t(CODE_ERRORS[back.kind] || CODE_ERRORS.other) }
     agreePass()
-    noteFirstRun('model', 'sidepass')
+    noteFirst('model', 'sidepass')
     return { ok: true, message: back.until > 0 ? t('firstRun.passDone', { date: new Date(back.until * 1000).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' }) }) : '' }
   })
   // 微信扫码：服务器开关开着才走这一屏；跟设置窗「用户」页同一套接口
@@ -175,14 +181,14 @@ function bind() {
     const saved = saveSidepass({ files: modelFiles(), keyring: openKeyring(), key: back.key, name: t('firstRun.passTitle') })
     if (!saved.ok) return { status: 'other' }
     agreePass()
-    noteFirstRun('model', 'sidepass')
+    noteFirst('model', 'sidepass')
     return { status: 'bound' }
   })
   // 自己配置：表单直接在首次运行这一页。「测试」只测不存；
   // 「保存」测没测通都存、设为默认（跟设置窗同一套），tested 是页面上最后一次测试的结果
   ipcMain.handle('byok:probe-custom', (_event, input) => probeCustom({ input, probe: probeEndpoint }))
   ipcMain.handle('byok:save-custom', (_event, input, tested) =>
-    Promise.resolve(saveCustom({ files: modelFiles(), keyring: openKeyring(), input, tested: tested === 'failed' ? 'failed' : '' })).then(chose('custom')),
+    Promise.resolve(saveCustom({ files: modelFiles(), keyring: openKeyring(), input, tested: tested === 'ok' ? 'ok' : tested === 'failed' ? 'failed' : '' })).then(chose('custom')),
   )
   // 「配好了」：设置里选的默认模型能用才算数。没配好只说「配置未完成」：
   // 用户选的是自定义，默认还停在 DeepSeek 时，不能回一句「DeepSeek 密钥未填写」
@@ -203,7 +209,8 @@ function bind() {
     // 只放这一次：放过就记着，不再来一遍
     const played = store.introPlayed()
     store.markIntro()
-    noteFirstRun('done')
+    // 首次运行走完：开场之前放过的（老用户）不记
+    if (!played) noteFirstRun('done')
     await playIntroOnce(played, playIntro)
     return INTRO_HINT
   })

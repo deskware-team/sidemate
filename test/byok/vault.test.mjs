@@ -93,7 +93,7 @@ test('字号和小岛大小两档：写一项不冲掉别的', () => {
   }
 })
 
-test('分享统计数据（11-29）：默认开、不登录也算；用户关了记 false，再打开回到默认（文件里不留这一项）', () => {
+test('分享统计数据：默认开、不登录也算；用户关了记 false，再打开回到默认（文件里不留这一项）', () => {
   const root = mkdtempSync(join(tmpdir(), 'vault-share-'))
   try {
     const vault = createVault({ root })
@@ -108,5 +108,31 @@ test('分享统计数据（11-29）：默认开、不登录也算；用户关了
     // 以前打开过的（文件里是 true）照旧是开
     writeSettingsFile(file, '{ "shareStats": true }')
     assert.equal(createVault({ root }).shareStats(), true)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('分享统计数据关了又打开：记下打开那天（北京时间）；一直开着的没有这条；再关掉就不留', () => {
+  const root = mkdtempSync(join(tmpdir(), 'vault-share-since-'))
+  try {
+    const vault = createVault({ root })
+    const file = appPaths(root).settings
+    assert.equal(vault.shareSince(), '', '一直开着（默认）：没有这条，照旧发最近 7 天')
+    vault.setShareStats(true, Date.UTC(2026, 10, 20, 2))
+    assert.equal(vault.shareSince(), '', '本来就开着再点开：不记')
+    vault.setShareStats(false)
+    assert.equal(vault.shareSince(), '')
+    // 北京时间 11-30 00:30 打开（UTC 还是 11-29）
+    vault.setShareStats(true, Date.UTC(2026, 10, 29, 16, 30))
+    assert.equal(vault.shareSince(), '2026-11-30')
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).shareSince, '2026-11-30')
+    // 开着的时候写别的、再点一次开：那天不动
+    vault.setFontScale(1.1)
+    vault.setShareStats(true, Date.UTC(2026, 11, 5, 2))
+    assert.equal(vault.shareSince(), '2026-11-30')
+    // 关掉：不留；文件里手改成坏的：当没有
+    vault.setShareStats(false)
+    assert.equal('shareSince' in JSON.parse(readFileSync(file, 'utf8')), false)
+    writeSettingsFile(file, '{ "shareSince": "昨天" }')
+    assert.equal(createVault({ root }).shareSince(), '')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

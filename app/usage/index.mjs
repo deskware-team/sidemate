@@ -190,7 +190,7 @@ export const MONTHS_SHOWN = 6
 // 线路的名字（0.4.1 以前的记录没有线路，归「没记」）
 const ROUTE_KEYS = { sidepass: 'usage.routeSidepass', deepseek: 'usage.routeDeepseek', custom: 'usage.routeCustom' }
 
-// 一个月的明细（11-28：用量维度太单一）：合计、组成（缓存命中 / 没命中的输入 / 输出）、联网次数、按模型分。
+// 一个月的明细（不只一个总数）：合计、组成（缓存命中 / 没命中的输入 / 输出）、联网次数、按模型分。
 // 跟「分享统计数据」发给服务器的同一份记录（app/models/sidepass-account.mjs dailyStats），口径一样
 function monthDetail(rows) {
   const parts = { hit: 0, miss: 0, output: 0 }

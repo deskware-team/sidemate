@@ -413,7 +413,7 @@ test('这个月搜了几次：按自然月加起来', () => {
   assert.equal(monthSearches([], now), 0)
 })
 
-test('联网搜索那一行没有开关，右边写走哪家；读网页照旧有开关、不用钥匙（11-27）', () => {
+test('联网搜索那一行没有开关，右边写走哪家；读网页照旧有开关、不用钥匙', () => {
   const none = toolRows({ search: true, fetch: true }, { searchRoute: null, searches: 126 })
   assert.equal(none[0].name, '联网搜索')
   assert.deepEqual(none[0].badges.map((one) => one.text), ['内置'])
@@ -470,7 +470,7 @@ test('mcpStatus：只动那一个字段，结果只留四个字段；给 null �
   }
 })
 
-// 11-30：存过的值直接显示全文（以前只写「已保存，留空不修改」，看不出自己填的 Authorization 少了 Bearer）
+// 存过的值直接显示全文（只写「已保存，留空不修改」的话，看不出自己填的 Authorization 少了 Bearer）
 test('弹窗表单：新建给一排空着的 Authorization；改的时候请求头、环境变量、网址都带存着的原文', () => {
   const empty = mcpForm(null)
   assert.equal(empty.id, '')
@@ -610,6 +610,7 @@ test('整页的数据：三张卡的行都拼得出来，空状态那句话写�
     const view = abilitiesView(s, {
       hasKey: false,
       records: [{ at: now, searches: 5 }],
+      now,
     })
     assert.equal(view.skills.length, 3)
     assert.equal(view.skills[1].badge.kind, 'line')

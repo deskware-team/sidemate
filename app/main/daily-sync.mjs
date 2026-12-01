@@ -1,19 +1,21 @@
-// 每天同步一次（11-28：检查更新和统计数据一次发，不分散）。
+// 每天同步一次（检查更新和统计数据一次发，不分散）。
 // 什么时候发：桌伴起来一分钟后发一次，之后每小时看一眼，离上次满 20 小时才发（一天最多一次）；「关于」页点「检查更新」马上发。
 // 发什么：只带版本号；打开了「分享统计数据」的另带本机编号、Windows 版本、最近 7 天每天的用量（token 数、任务数、轮数），
 // 每天的次数（任务结果、功能用量、稳定性，app/usage/counts.mjs）和首次运行走到哪一步。都只有数和类别，写在隐私声明第四条。
+// 「分享统计数据」关了又打开的：用量和每天的次数只发打开那天（北京时间）及以后的，关着那些天的不补发（隐私声明第四条：关闭后不再发送）。
 // 「自动检查更新」和「分享统计数据」都关着：完全不连我们的服务器（用桌伴通行证干活除外）。
 // 服务器回「现在这一版」：比这台新就在「关于」页写「有新版本」、弹一次系统通知；低于「最低版本」的每次启动都提醒。
-// 只提醒，不自动下载、不自动安装（11-28）。
+// 只提醒，不自动下载、不自动安装。
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
+import { shareSinceIn } from '../byok/vault.mjs'
 import { dailyStats } from '../models/sidepass-account.mjs'
 import { SIDEPASS_BASE_URL } from '../models/sidepass.mjs'
 
 export const SYNC_GAP_MS = 20 * 3600_000
 const RETRY_MS = 3600_000
 
-// 传输策略（服务器每天同步的回包带回来，11-28）：服务器不主动连桌伴，下次同步才照着发。
+// 传输策略（服务器每天同步的回包带回来）：服务器不主动连桌伴，下次同步才照着发。
 // 只认让桌伴少发、慢发的：比桌伴自己的默认更勤的不认（照默认）；用户在桌伴里关掉的，策略开着也不发。
 export function effectivePolicy(raw) {
   const p = raw && typeof raw === 'object' ? raw : {}
@@ -61,7 +63,9 @@ export function cmpVersion(a, b) {
 // checkUpdates / shareStats：两个开关现在开没开（每次现读）；records：用量记录；device：本机编号；
 // abilities：装了几个技能、配了几个外部工具服务（只有个数，跟统计一起发，见 app/settings/abilities.mjs 的 abilityCounts）
 // counts：每天的次数和首次运行（app/usage/counts.mjs 的 snapshot / sent）；os：Windows 版本号和 x64 / arm64
-export function createDailySync({ file, version, checkUpdates, shareStats, records = () => [], device = () => ({}), abilities = () => null, counts = null, os = () => null, base = SIDEPASS_BASE_URL, fetchImpl = fetch, now = () => Date.now() }) {
+// shareSince：「分享统计数据」从哪天开始开着（关了又打开过才有，app/byok/vault.mjs 记的）；
+// 不传就读跟 sync.json 同在 data\ 下的那份设置文件 settings.json
+export function createDailySync({ file, version, checkUpdates, shareStats, shareSince = () => shareSinceIn(join(dirname(file), 'settings.json')), records = () => [], device = () => ({}), abilities = () => null, counts = null, os = () => null, base = SIDEPASS_BASE_URL, fetchImpl = fetch, now = () => Date.now() }) {
   const read = () => { try { const v = JSON.parse(readFileSync(file, 'utf8')); return v && typeof v === 'object' ? v : {} } catch { return {} } }
   const write = (patch) => {
     const next = { ...read(), ...patch }
@@ -89,10 +93,14 @@ export function createDailySync({ file, version, checkUpdates, shareStats, recor
     let firstRun = null
     // 分享统计：用户打开了、策略也没关才发；线路和模型、技能个数、0.4.2 加的五类各自照策略
     if (share && policy.shareDays) {
-      let days = dailyStats(records(), { now: now() })
+      // 关了又打开过的：只发打开那天及以后的（没有这条记录的照旧发最近 7 天）
+      let since = ''
+      try { since = String(shareSince() || '') } catch { since = '' }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) since = ''
+      let days = dailyStats(records(), { now: now(), since })
       if (!policy.shareRoutes) days = days.map(({ routes, ...one }) => { void routes; return one })
       let snap = null
-      try { snap = counts?.snapshot() || null } catch { snap = null }
+      try { snap = counts?.snapshot({ since }) || null } catch { snap = null }
       const extra = {}
       const picked = pickCounts(snap?.counts, policy)
       if (picked.length) extra.counts = picked

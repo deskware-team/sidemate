@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="news.css">
 <div id="winbar"><button id="win-close" type="button" data-t-title="frame.close"></button></div>
 <main>
-  <!-- 目录（11-29）：用量、模型、能力、新闻、显示、关于，一道横线，通行证。字分散对齐（两个字的跟三个字的一样宽），整列居中 -->
+  <!-- 目录：用量、模型、能力、新闻、显示、关于，一道横线，通行证。字分散对齐（两个字的跟三个字的一样宽），整列居中 -->
   <nav id="menu">
     <button class="item" data-page="usage" type="button"><span data-t="nav.usage"></span></button>
     <button class="item" data-page="models" type="button"><span data-t="nav.models"></span></button>
@@ -22,7 +22,7 @@
     <button class="item" data-page="user" type="button"><span data-t="nav.pass"></span></button>
   </nav>
   <section id="content">
-    <!-- 用量：这台电脑上的桌伴用了多少。最近 6 个月一排柱子，点哪个月看哪个月的组成、按模型分（usage-view.js，11-28） -->
+    <!-- 用量：这台电脑上的桌伴用了多少。最近 6 个月一排柱子，点哪个月看哪个月的组成、按模型分（usage-view.js） -->
     <div id="page-usage" class="page">
       <h1 data-t="nav.usage"></h1>
       <div class="card usage-card">
@@ -76,7 +76,7 @@
         <button id="news-add" class="btn" type="button" data-t="newsPage.add"></button>
       </p>
       <p id="news-message" class="fine"></p>
-      <!-- 提醒和权限（11-28：跟上面的订阅分成两块，各有小标题；这两项放进一张卡） -->
+      <!-- 提醒和权限（跟上面的订阅分成两块，各有小标题；这两项放进一张卡） -->
       <h2 class="ab-h" data-t="newsPage.prefsTitle"></h2>
       <div class="card news-prefs">
         <div class="pref-row">
@@ -123,7 +123,7 @@
           </span>
           <span class="switch" id="login-item"><input type="checkbox" id="login-item-input"><span class="track"></span></span>
         </label>
-        <!-- 检查更新（11-28）：开关 + 现在的状态 + 「检查更新」，有新版时「去官网下载」 -->
+        <!-- 检查更新：开关 + 现在的状态 + 「检查更新」，有新版时「去官网下载」 -->
         <div id="update-card">
           <label id="update-toggle" for="update-input">
             <span class="pref-text">
@@ -131,7 +131,7 @@
             </span>
             <span class="switch"><input type="checkbox" id="update-input"><span class="track"></span></span>
           </label>
-          <!-- 分享统计数据（11-29）：跟自动检查更新放一起，默认开，不登录也有；发什么写在《隐私与使用说明》第四条 -->
+          <!-- 分享统计数据：跟自动检查更新放一起，默认开，不登录也有；发什么写在《隐私与使用说明》第四条 -->
           <label id="share-toggle" for="share-input">
             <span class="pref-text">
               <span class="pref-title" data-t="aboutPage.shareTitle"></span>
@@ -163,7 +163,7 @@
           <!-- 导出诊断信息：存到桌面，没登录也能用、不连服务器；跟联系邮箱一样点一下就办，右边小字换成结果 -->
           <li>
             <button class="ext" id="diag-export" type="button">
-              <span class="t" data-t="aboutPage.diag"></span><span class="u" id="diag-status" data-t="aboutPage.diagHint"></span><span class="a" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 11 11"><path d="M5.5 1.2v6M2.8 4.8l2.7 2.7 2.7-2.7M1.5 9.6h8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="t" data-t="aboutPage.diag"></span><span class="u" id="diag-status" role="status" aria-live="polite" data-t="aboutPage.diagHint"></span><span class="a" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 11 11"><path d="M5.5 1.2v6M2.8 4.8l2.7 2.7 2.7-2.7M1.5 9.6h8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             </button>
           </li>
         </ul>

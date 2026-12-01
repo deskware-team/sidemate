@@ -174,7 +174,7 @@ function remindOf(state, options) {
   const fresh = pendingFiles(state)
   const names = fresh.length ? options.unseen(fresh) || [] : []
   if (!names.length) return null
-  // 去设置·模型里换成能看图的（任务窗里不再选模型，11-28）：配了能看图的写「换模型」，一个都没配写「模型配置」
+  // 去设置·模型里换成能看图的（任务窗里不选模型）：配了能看图的写「换模型」，一个都没配写「模型配置」
   const label = typeof options.hasVision === 'function' && options.hasVision() === true ? t('input.swapModel') : t('input.unseenSetGo')
   return { text: t('St601'), label, action: 'settings', block: true }
 }
@@ -221,7 +221,7 @@ export function toTaskView(state, options = {}) {
   const cards = state.cards.map(cardOf)
   // 顶栏那个「预览」按钮：这次对话有成品或材料才显示（主进程算好，页面只管显示）
   const preview = options.preview && typeof options.preview.path === 'string' ? options.preview : { path: '', count: 0 }
-  // 输入框上面的小签只摆下一句会带的（11-30：发出去的在气泡里，这里只放发送前的）：
+  // 输入框上面的小签只摆下一句会带的（发出去的在气泡里，这里只放发送前的）：
   // 还没发出去的那几份；出错停下时下一句、重来都开新会话、全部重发，就全摆（有问题的那份能去掉）
   const tags = (phase === 'error' ? state.files : pendingFiles(state)).map((one) => tagOf(one, false))
   // 输入框上方那句话：图、扫描件现在的模型看不了（带一个入口）

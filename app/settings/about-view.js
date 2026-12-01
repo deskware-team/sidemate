@@ -23,9 +23,9 @@ export function renderLoginItem(state, handlers = {}) {
   return input
 }
 
-// 「关于」页检查更新那张卡（11-28）：view 是主进程 settings:update 回的那份
+// 「关于」页检查更新那张卡：view 是主进程 settings:update 回的那份
 //（version、auto、latest、newer、must、lastAt、failed）；handlers：onAuto(on)、onCheck()、onGet()
-// 同一张卡里还有「分享统计数据」（11-29 从用户页挪过来）：view.share，拨了走 onShare(on)
+// 同一张卡里还有「分享统计数据」：view.share，拨了走 onShare(on)
 let updateNow = { onAuto: null, onCheck: null, onGet: null, onShare: null }
 export function renderUpdate(view, handlers = {}, { checking = false } = {}) {
   const v = view && typeof view === 'object' ? view : {}

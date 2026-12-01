@@ -1,6 +1,6 @@
 // 「通行证」页：桌伴通行证。没登录是一张卡、两个入口（微信扫码、体验码）；
 // 登录了是权益（本周已用、有效期、在用哪份、排着哪些）、绑定的电脑（只看，解除在小程序里）。
-// 「分享统计数据」11-29 挪到「关于」页，跟自动检查更新放一起（不登录也有）。
+// 「分享统计数据」不在这页，在「关于」页，跟自动检查更新放一起（不登录也有）。
 // 还有三个弹窗：使用须知（滚到底才能勾）、输体验码、微信扫码（小程序码 + 8 位设备码，等小程序那边绑好）。
 // 这一层只碰 DOM：页面在沙箱里，联网、存钥匙都走主进程（window.settings.user*）。
 
@@ -37,7 +37,7 @@ function seen(sec) {
 }
 
 // 画上面这一块。view：主进程 settings:user 回的那份；h：几个动作
-// 问服务器的那一会儿：一张跟权益卡一样大的卡，里面几条灰条慢慢闪（11-28）
+// 问服务器的那一会儿：一张跟权益卡一样大的卡，里面几条灰条慢慢闪
 export function renderUserLoading(box) {
   const card = el('div', 'card pass-card pass-loading')
   card.setAttribute('aria-busy', 'true')
@@ -55,7 +55,7 @@ export function renderUser(box, view, h) {
   if (!view || !view.loggedIn) {
     const card = el('div', 'card pass-card')
     card.append(el('h2', 'pass-title', t('userPage.passTitle')))
-    // 标题下面原来那句「不用自己配密钥」去掉了（11-29：不这么说），只留须知
+    // 标题下面只留须知，不说「不用自己配密钥」
     card.append(button(t('userPage.termsLink'), 'link', () => h.onTerms()))
     const row = el('div', 'pass-actions')
     // 微信扫码听服务器开关（view.wechat）；关着时只有体验码，体验码那个按钮当主按钮
@@ -82,7 +82,7 @@ export function renderUser(box, view, h) {
     box.append(card)
     return
   }
-  // 本周已用（按月的码是本月已用，11-29）：大数字 + 条 + 小字
+  // 本周已用（按月的码是本月已用）：大数字 + 条 + 小字
   const month = q.period === 'month'
   const big = el('div', 'pass-big')
   big.append(el('span', 'pct', `${Math.round(q.usedPercent)}%`), el('span', 'lbl', t(month ? 'userPage.usedMonth' : 'userPage.used')))
@@ -113,16 +113,16 @@ export function renderUser(box, view, h) {
     rows.append(li)
   }
   if (rows.childElementCount) card.append(rows)
-  // 微信账号登录的：权益怎么排说一句（产品定的说法）
+  // 微信账号登录的：权益怎么排说一句
   if (view.login === 'wechat') card.append(el('p', 'pass-note', t('userPage.rightsNote')))
   box.append(card)
 
-  // 体验码登录的：介绍小程序，让他把码兑换进微信账号（11-28）。跟「微信扫码登录」听同一个服务器开关，小程序上线前不显示。
-  // 卡上不摆小程序码（11-30）：摆着像是扫了就能绑，其实要点「绑到微信」才生成带这台电脑的那张码
+  // 体验码登录的：介绍小程序，让他把码兑换进微信账号。跟「微信扫码登录」听同一个服务器开关，小程序上线前不显示。
+  // 卡上不摆小程序码：摆着像是扫了就能绑，其实要点「绑到微信」才生成带这台电脑的那张码
   if (view.login === 'code' && view.wechat === true) {
     const mini = el('div', 'card pass-mini')
     const side = el('div', 'pass-mini-side')
-    // 「绑到微信」：扫码登录时这台电脑上的码一起带进微信账号，不用再输那一长串（11-28）
+    // 「绑到微信」：扫码登录时这台电脑上的码一起带进微信账号，不用再输那一长串
     const acts = el('div', 'pass-actions')
     acts.append(button(t('userPage.carry'), 'btn dark', () => h.onCarry()))
     side.append(el('h3', 'pass-sub', t('userPage.miniTitle')), el('p', 'pass-intro', t('userPage.miniIntro')), el('p', 'pass-note', t('userPage.miniNote')), acts)
@@ -151,6 +151,18 @@ export function renderUser(box, view, h) {
 }
 
 // 弹窗外壳：标题、内容、底下一排按钮；Esc 关
+// 等小程序码图加载好（data: 图一般马上就好）；最多等 5 秒，加载不出来也往下走
+function imageReady(img, src) {
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(cap); img.onload = null; img.onerror = null; resolve() }
+    const cap = setTimeout(done, 5000)
+    img.onload = done
+    img.onerror = done
+    if (src) img.src = src
+    else done()
+  })
+}
+
 function dialogShell(titleText) {
   const overlay = el('div', 'overlay')
   const dialog = el('div', 'dialog pass-dialog')
@@ -221,7 +233,7 @@ export function openCodeDialog({ submit }) {
     const d = dialogShell(t('firstRun.codeTitle'))
     let done = false
     d.onClose(() => resolve(done))
-    // 四个格子（11-28）：四格都满了「用这个码」才亮
+    // 四个格子：四格都满了「用这个码」才亮
     const boxes = createCodeBoxes({ onEnter: () => go.click() })
     const msg = el('p', 'pass-msg')
     d.body.append(el('p', 'pass-intro', t('firstRun.codeIntro')), boxes.el, msg, el('p', 'pass-note', t('firstRun.codeNote')))
@@ -241,8 +253,10 @@ export function openCodeDialog({ submit }) {
   })
 }
 
-// 微信扫码：start() 要一个设备码，poll(poll) 问绑好没有。绑好了回 true
-export function openWechatDialog({ start, poll, title = '' }) {
+// 微信扫码：start() 要一个设备码，poll(poll) 问绑好没有。绑好了回 true。
+// hint：顶上一句说明（「把体验码绑到微信」那种），一打开就显示。
+// 码要几秒才拿得到：拿到之前码那块和右边几行是扫光的灰条，小程序码图和设备码都好了再一起出来
+export function openWechatDialog({ start, poll, title = '', hint = '' }) {
   return new Promise((resolve) => {
     const d = dialogShell(title || t('userPage.wxTitle'))
     let timer = null
@@ -257,9 +271,14 @@ export function openWechatDialog({ start, poll, title = '' }) {
     const code = el('div', 'wx-code')
     const meta = el('p', 'wx-meta')
     const status = el('p', 'wx-status')
-    side.append(steps, el('span', 'wx-label', t('userPage.wxCode')), code, meta, status)
+    const bones = el('div', 'wx-bones')
+    bones.setAttribute('aria-hidden', 'true')
+    bones.append(el('span', 'skeleton'), el('span', 'skeleton wide'), el('span', 'skeleton short'))
+    side.append(bones, steps, el('span', 'wx-label', t('userPage.wxCode')), code, meta, status)
     wrap.append(img, side)
+    if (hint) d.body.append(el('p', 'pass-note wx-hint', hint))
     d.body.append(wrap)
+    const loading = (on) => { wrap.classList.toggle('loading', on); wrap.setAttribute('aria-busy', on ? 'true' : 'false') }
     const again = button(t('userPage.wxRefresh'), 'btn', () => begin())
     again.hidden = true
     d.actions.append(again, button(t('userPage.close'), 'btn', () => d.close()))
@@ -268,15 +287,20 @@ export function openWechatDialog({ start, poll, title = '' }) {
       clearTimeout(timer)
       again.hidden = true
       status.textContent = ''
-      code.textContent = '····-····'
+      code.textContent = ''
+      img.removeAttribute('src')
+      loading(true)
       const s = await start()
       if (closed) return
       if (!s || !s.ok) {
+        loading(false)
         status.textContent = s?.kind === 'busy' ? t('userPage.wxBusy') : t('userPage.wxError')
         again.hidden = false
         return
       }
-      img.src = s.qr || s.fallbackQr || ''
+      await imageReady(img, s.qr || s.fallbackQr || '')
+      if (closed) return
+      loading(false)
       steps.replaceChildren(...(s.qr ? [el('li', null, t('userPage.wxStepScan'))] : [el('li', null, t('userPage.wxStep1')), el('li', null, t('userPage.wxStep2'))]))
       code.textContent = s.code
       meta.textContent = t('userPage.wxExpires', { min: Math.max(1, Math.round(((s.expiresAt || 0) - Date.now() / 1000) / 60)) })

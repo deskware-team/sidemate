@@ -111,7 +111,7 @@ test('1 看不了图的模型带着 png：输入框上方是 St601，发送钮�
   // 配了能看图的模型、只是没选它：还是 St601 这一句，按钮换成「去选」
   const pick = toTaskView(s, { unseen: (files) => files.map((one) => one.name), hasVision: () => true })
   assert.equal(pick.remind.text, copy('St601'))
-  assert.equal(pick.remind.action, 'settings', '换模型去设置里换（11-28：任务窗不再有换模型）')
+  assert.equal(pick.remind.action, 'settings', '换模型去设置里换（任务窗里没有换模型）')
   assert.equal(pick.input.canSend, false)
   // 这几份不在了：能发
   const none = toTaskView(s, { unseen: () => [] })

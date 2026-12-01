@@ -1,4 +1,4 @@
-// 发版说明照标准模板写（11-30 定：GitHub Release 和管理台发版只用一份说明，模板见 docs/release-template.md）。
+// 发版说明照标准模板写（GitHub Release 和管理台发版只用一份说明，模板见 docs/release-template.md）。
 // 0.4.1 起每份 docs/release-<版本号>.md（和 .en.md）：第一行标题，下面只有「新增功能」「优化」「修复」（英文 New / Improved / Fixed）、
 // 按这个顺序，每段至少一条「- 」开头的行，别的都不放。0.4.0 以前的是长文，不查
 import assert from 'node:assert/strict'
