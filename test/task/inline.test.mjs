@@ -2,7 +2,9 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseInline, inlineSegments } from '../../app/task/inline.mjs'
+import * as inline from '../../app/task/inline.mjs'
+
+const { parseInline, inlineSegments } = inline
 
 // 一行的字拼起来，方便看内容
 const words = (line) => line.map((one) => one.text).join('')
@@ -120,4 +122,103 @@ test('摊平以后行与行之间正好一个换行，不多空行', () => {
   assert.equal(segs.filter((one) => one.text === '\n').length, 1)
   const segs2 = inlineSegments('**写完了**\n- 二')
   assert.equal(segs2.map((one) => one.text).join(''), '写完了\n· 二')
+})
+
+// ───────── 行内公式找得快：一行里很多 $ 也不卡
+//
+// 原来每个 $ 都可能往后扫到行尾（找不到收尾的 $ 时），一行里 $ 多、行又长就是平方级：
+// 5.9 万字一行（1 万个「$5 」）要 3.5 秒，任务窗回话、预览窗的 md 都卡在那儿。
+// 下面这份是原来的找法，原样留着当标准答案：新的找法结果必须一模一样。
+
+function referenceFindMath(text, from) {
+  const src = String(text ?? '')
+  const ch = src[from]
+  if (ch === '\\' && src[from + 1] === '(') {
+    const close = src.indexOf('\\)', from + 2)
+    if (close === -1) return null
+    const inner = src.slice(from + 2, close)
+    if (!inner.trim()) return null
+    return { text: inner, end: close + 2 }
+  }
+  if (ch !== '$') return null
+  if (src[from + 1] === '$') {
+    const close = src.indexOf('$$', from + 2)
+    if (close === -1) return null
+    const inner = src.slice(from + 2, close)
+    if (!inner.trim()) return null
+    return { text: inner, end: close + 2 }
+  }
+  const first = src[from + 1]
+  if (first === undefined || /\s/.test(first)) return null
+  for (let i = from + 1; i < src.length; i += 1) {
+    if (src[i] !== '$') continue
+    if (/\s/.test(src[i - 1])) continue
+    if (src[i + 1] !== undefined && /[0-9]/.test(src[i + 1])) continue
+    const inner = src.slice(from + 1, i)
+    if (!inner.trim()) continue
+    return { text: inner, end: i + 1 }
+  }
+  return null
+}
+
+// 固定种子的随机数：每次跑出来的字一样，出错了能复现
+function random(seed) {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+// 专挑会撞上规矩的字：$、空格（含全角空格、换行）、数字、反斜杠、括号、普通字
+const PIECES = ['$', '$', '$$', ' ', '\u3000', '\n', '5', '0', 'x', '\\', '(', ')', '\\(', '\\)', '价', 'a+b']
+
+function randomText(next, length) {
+  let out = ''
+  while (out.length < length) out += PIECES[Math.floor(next() * PIECES.length)]
+  return out
+}
+
+test('新的找法跟原来的一模一样：从每个位置起找，往后一个个问、乱序问都对得上', () => {
+  assert.equal(typeof inline.mathFinder, 'function', 'inline.mjs 要导出 mathFinder（一段字建一个，往后找不回头扫）')
+  const next = random(20261203)
+  for (let round = 0; round < 400; round += 1) {
+    const text = randomText(next, 1 + Math.floor(next() * 40))
+    const want = Array.from({ length: text.length + 1 }, (_, from) => referenceFindMath(text, from))
+    // findMath 照旧能单独问
+    for (let from = 0; from <= text.length; from += 1) assert.deepEqual(inline.findMath(text, from), want[from], `${JSON.stringify(text)} @${from}`)
+    // 同一段字往后一个个问（inline() 就是这么用的）
+    const sequential = inline.mathFinder(text)
+    for (let from = 0; from <= text.length; from += 1) assert.deepEqual(sequential(from), want[from], `${JSON.stringify(text)} @${from}`)
+    // 乱序问也对（记下的答案不能用错）
+    const shuffled = inline.mathFinder(text)
+    for (let k = 0; k <= text.length; k += 1) {
+      const from = Math.floor(next() * (text.length + 1))
+      assert.deepEqual(shuffled(from), want[from], `${JSON.stringify(text)} 乱序 @${from}`)
+    }
+  }
+})
+
+test('一行里很多 $（价格、没配上的公式）：6 万字一行 200 毫秒内摊完', () => {
+  const lines = {
+    // 一半是 $：每个 $ 后面紧跟数字，都当不了收尾，原来每个都扫到行尾
+    '$5$5…': '$5'.repeat(30000),
+    // 价格：「$5 」的 $ 前面是空格，也当不了收尾
+    '$5 $5 …': '$5 '.repeat(20000),
+    // 没闭合的 \\(
+    '\\(a…': '\\(a'.repeat(20000),
+    // 混着来：$ 收不了尾、\\( 没闭合
+    '$a \\(b …': '$a \\(b '.repeat(7500),
+  }
+  for (const [name, line] of Object.entries(lines)) {
+    const start = performance.now()
+    const got = parseInline(line)
+    const ms = performance.now() - start
+    assert.ok(ms < 200, `${name}（${line.length} 字）摊了 ${Math.round(ms)} 毫秒`)
+    // 字一个不少（这几行都配不出公式，原样当字）
+    assert.equal(got[0].map((one) => one.text).join(''), line, name)
+  }
 })

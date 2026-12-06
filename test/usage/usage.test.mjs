@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test, { after } from 'node:test'
-import { bindUsageStore, createUsageStore, dayLabel, formatCount, monthKey, noteUsage, taskTitle, usageTotal, usageView } from '../../app/usage/index.mjs'
+import { amountText, bindUsageStore, createUsageStore, formatCount, monthKey, noteUsage, taskTitle, usageTotal, usageView } from '../../app/usage/index.mjs'
 import { createRunner } from '../../app/task/run.mjs'
 
 const roots = []
@@ -53,10 +53,43 @@ test('任务名：用户那句话前 20 字，换行折成空格', () => {
   assert.equal(taskTitle('一'.repeat(25)).length, 20)
 })
 
-test('月份和日期标签用本地时间', () => {
+test('月份用本地时间；用量带单位（词元，不写 token）', () => {
   assert.equal(monthKey(NOV), '2026-11')
-  assert.equal(dayLabel(NOV), '11-08')
-  assert.equal(dayLabel(new Date(2026, 0, 3, 9).getTime()), '01-03')
+  assert.equal(amountText(1246000), '124.6 万词元')
+  assert.equal(amountText(3000), '3000 词元')
+  assert.equal(amountText(0), '0 词元')
+})
+
+// 12-04：不算钱、只记词元；工具按名字记次数，用量页列「用到的工具」
+test('用到的工具：联网搜索、读网页（含读打不开的网页）、识别扫描件、外部工具按用户起的名字；读写文件这些不列；老记录的 searches 算联网搜索', () => {
+  const records = [
+    row({ at: at(2026, 11, 2), inputTokens: 1000, tools: { web_search: 2, web_fetch: 1, read: 9, write: 3, pwsh: 4 } }),
+    row({ at: at(2026, 11, 3), inputTokens: 1000, tools: { 'mcp__sidemate-tools__fetch_blocked_page': 2, 'mcp__sidemate-tools__read_scanned_file': 1, mcp__amap__weather: 3, mcp__amap__route: 2, mcp__gone__x: 1 } }),
+    row({ at: at(2026, 11, 4), inputTokens: 1000, searches: 4 }), // 0.4.3 以前的记录：只有 searches
+    row({ at: at(2026, 10, 4), inputTokens: 1000, tools: { web_search: 7 } }), // 上个月的不算进来
+  ]
+  const view = usageView(records, at(2026, 11, 15), { serverNames: { amap: '高德地图' } })
+  const nov = view.months.at(-1)
+  assert.deepEqual(nov.tools.map((one) => [one.name, one.tag, one.times]), [
+    ['联网搜索', '', '6 次'],
+    ['高德地图', '外部工具', '5 次'],
+    ['读网页', '', '3 次'],
+    ['识别扫描件', '', '1 次'],
+    ['gone', '外部工具', '1 次'], // 删掉了的外部工具：写服务名
+  ])
+  assert.equal(view.months.at(-2).tools[0].times, '7 次')
+  assert.deepEqual(view.months[0].tools, [], '没用过的月不列')
+  // 界面上不再有钱
+  assert.equal(/¥|约 /.test(JSON.stringify(view)), false)
+})
+
+test('记录文件：tools 存下来（名字截 80 字、次数取整、不认的扔掉），没有就不写这个字段', () => {
+  const store = createUsageStore({ file: join(scratch('sidemate-usage-tools-'), 'usage.json') })
+  store.add({ at: NOV, inputTokens: 1, tools: { web_search: 2, ['x'.repeat(100)]: 1.4, bad: -1, nan: 'a' } }, '一')
+  store.add({ at: NOV, inputTokens: 1 }, '二')
+  const rows = store.read()
+  assert.deepEqual(rows[0].tools, { web_search: 2, ['x'.repeat(80)]: 1 })
+  assert.equal('tools' in rows[1], false)
 })
 
 test('按月合计只算当前月，跨月的不算', () => {
@@ -69,7 +102,7 @@ test('按月合计只算当前月，跨月的不算', () => {
   const view = usageView(records, at(2026, 11, 15))
   // 标题说清楚这个数是什么：模型用量（输入加输出）
   assert.equal(view.heading, '11 月模型用量合计（输入加输出）')
-  assert.equal(view.total, '124.6 万') // 11 月两条：100 万 + 24.6 万
+  assert.equal(view.total, '124.6 万词元') // 11 月两条：100 万 + 24.6 万
 })
 
 test('按月看：最近 6 个月一月一根柱子；每月的组成（缓存命中 / 没命中 / 输出）、联网次数、按模型分', () => {
@@ -86,18 +119,18 @@ test('按月看：最近 6 个月一月一根柱子；每月的组成（缓存�
   assert.equal(view.months[0].raw, 0, '5 月那条不算进 6 月')
   const nov = view.months.at(-1)
   assert.equal(nov.raw, 102000)
-  assert.equal(nov.total, '10.2 万')
+  assert.equal(nov.total, '10.2 万词元')
   assert.equal(view.total, nov.total)
   assert.equal(nov.height, 100, '最高那个月顶满')
   assert.equal(view.months[3].height, 25)
   assert.equal(nov.rounds, 3)
   assert.equal(nov.searches, 3)
   // 组成：缓存命中 7 万、没命中（含缓存写）1.8 万、输出 1.4 万
-  assert.deepEqual(nov.parts.map((p) => [p.id, p.value, p.share]), [['hit', '7 万', 68.6], ['miss', '1.8 万', 17.6], ['output', '1.4 万', 13.7]])
+  assert.deepEqual(nov.parts.map((p) => [p.id, p.value, p.share]), [['hit', '7 万词元', 68.6], ['miss', '1.8 万词元', 17.6], ['output', '1.4 万词元', 13.7]])
   // 按模型：通行证那条线路只写「桌伴通行证」；自己的 DeepSeek 写模型名 + 线路小标
   assert.deepEqual(nov.models.map((m) => [m.name, m.route, m.total, m.share, m.rounds]), [
-    ['桌伴通行证', '', '8.2 万', 80.4, 2],
-    ['deepseek-chat', 'DeepSeek', '2 万', 19.6, 1],
+    ['桌伴通行证', '', '8.2 万词元', 80.4, 2],
+    ['deepseek-chat', 'DeepSeek', '2 万词元', 19.6, 1],
   ])
   assert.equal(view.months[3].models[0].name, '更早的记录（没记模型）')
   assert.equal(view.months[4].rounds, 0)
@@ -108,18 +141,18 @@ test('最近 10 条按时间倒序，每条 任务名 · 日期 · 用量', () =
   for (let i = 1; i <= 12; i += 1) records.push(row({ at: at(2026, 11, i), name: `第${i}天的活`, inputTokens: i * 1000 }))
   const view = usageView(records, at(2026, 11, 20))
   assert.equal(view.recent.length, 10)
-  assert.deepEqual(view.recent[0], { name: '第12天的活', date: '11-12', usage: '1.2 万' })
+  assert.deepEqual(view.recent[0], { name: '第12天的活', date: '11 月 12 日', usage: '1.2 万词元' })
   assert.equal(view.recent[9].name, '第3天的活')
-  assert.equal(view.recent[9].date, '11-03')
-  assert.equal(view.recent[9].usage, '3000')
+  assert.equal(view.recent[9].date, '11 月 3 日')
+  assert.equal(view.recent[9].usage, '3000 词元')
 })
 
 test('视图对坏行和没名字的行不崩', () => {
   const view = usageView([null, { at: 'x' }, { at: NOV }, { at: NOV, name: '', inputTokens: 12345 }], at(2026, 11, 9))
-  assert.equal(view.total, '1.2 万')
+  assert.equal(view.total, '1.2 万词元')
   assert.deepEqual(view.recent, [
-    { name: '未命名任务', date: '11-08', usage: '0' },
-    { name: '未命名任务', date: '11-08', usage: '1.2 万' },
+    { name: '未命名任务', date: '11 月 8 日', usage: '0 词元' },
+    { name: '未命名任务', date: '11 月 8 日', usage: '1.2 万词元' },
   ])
 })
 
@@ -189,7 +222,7 @@ test('bindUsageStore 之后 noteUsage 记进去，没绑过就什么都不记', 
   assert.equal(rows.length, 1)
   assert.equal(rows[0].name, '这句话特别长特别长特别长特别长特别长'.slice(0, 20))
   assert.equal(rows[0].searches, 1)
-  assert.equal(usageView(rows, at(2026, 11, 9)).total, '24.7 万')
+  assert.equal(usageView(rows, at(2026, 11, 9)).total, '24.7 万词元')
   bindUsageStore(null)
   assert.equal(noteUsage('没绑', { at: NOV, inputTokens: 1 }), false)
   bindUsageStore(dirname(store.file))
@@ -225,8 +258,8 @@ test('run.mjs 那一处调用：一轮结束真的写进 userData 下的 usage.j
   assert.equal(rows[0].name, '把这份范本和三份材料汇成本周周报，语气照')
   assert.equal(rows[0].searches, 3)
   const view = usageView(rows, at(2026, 11, 8))
-  assert.equal(view.total, '124.6 万')
-  assert.equal(view.recent[0].date, '11-08')
+  assert.equal(view.total, '124.6 万词元')
+  assert.equal(view.recent[0].date, '11 月 8 日')
 })
 
 test('usage.json 存的形状一眼能看懂', () => {
@@ -363,4 +396,32 @@ test('用量记录在主进程起来时就绑上，不等设置窗打开（开�
   const main = readFileSync(new URL('../../app/main/main.mjs', import.meta.url), 'utf8')
   const ready = main.slice(main.indexOf('app.whenReady().then('))
   assert.match(ready.slice(0, 2000), /bindUsageStore\(dataPaths\(\)\.dir\)/)
+})
+
+test('用量页看得懂（P2-8）：用量 0 的不列；模型 ID 换成显示名；哪条线路都不算钱；截断的任务名补「…」', () => {
+  const peak = Date.UTC(2026, 10, 2, 2)
+  const off = Date.UTC(2026, 10, 7, 2)
+  const records = [
+    row({ at: peak, inputTokens: 100000, outputTokens: 10000, route: 'deepseek', model: 'deepseek-flash' }),
+    row({ at: off, inputTokens: 100000, cacheReadTokens: 500000, route: 'deepseek', model: 'deepseek-flash' }),
+    row({ at: off, inputTokens: 20000, route: 'custom', model: 'fake-model' }),
+    row({ at: off, route: 'custom', model: 'broken-model' }), // 失败的那轮：用量 0
+    row({ at: off, inputTokens: 300000, route: 'sidepass', model: 'deepseek-flash' }),
+    row({ at: off + 1000, name: '帮我写一份下周五团建的通知，做成 Wor', inputTokens: 10, route: 'deepseek', model: 'deepseek-flash' }),
+  ]
+  const names = { 'deepseek|deepseek-flash': 'DeepSeek', 'custom|fake-model': '测试线路' }
+  const view = usageView(records, at(2026, 11, 20), { nameOf: (route, model) => names[`${route}|${model}`] || '' })
+  const nov = view.months.at(-1)
+  assert.deepEqual(nov.models.map((m) => [m.name, m.route, m.total]), [
+    ['DeepSeek', '', '71 万词元'],
+    ['桌伴通行证', '', '30 万词元'],
+    ['测试线路', '自定义', '2 万词元'],
+  ])
+  assert.equal('cost' in nov, false)
+  assert.equal(nov.models.some((m) => 'cost' in m), false)
+  assert.equal(nov.models.some((m) => m.name === 'broken-model'), false, '用量 0 的不列')
+  assert.equal(view.recent[0].name, '帮我写一份下周五团建的通知，做成 Wor…')
+  assert.equal(view.recent[1].name, '汇成本周周报', '没截的不补')
+  // 界面上的字里没有 token
+  assert.equal(JSON.stringify(view).toLowerCase().includes('token'), false)
 })

@@ -73,7 +73,7 @@ test('忙：停在这儿，已保存执行进度；给「接着干」和「换�
   assert.equal(line.text, '模型忙，已保存执行进度')
   assert.deepEqual(line.buttons.map((one) => one.action), ['continue', 'settings'])
   // 停在这儿以后输入框占位字不变
-  assert.equal(toTaskView(state).input.hint, '拖动文件到聊天框，或随便说点什么')
+  assert.equal(toTaskView(state).input.hint, '拖动文件到任务窗，或随便说点什么')
 })
 
 test('并发满了、平台过载：都是模型忙（Si429）', () => {
@@ -103,7 +103,7 @@ test('挂死不回：停在这儿说模型响应超时（Si303），等待那行
 
 test('点了停下：定稿的那句', () => {
   const stopped = reduceTask(working(), { type: 'end', taskId: 'w1', status: 'cancelled' }).state
-  assert.equal(stopped.flow.at(-1).text, '用户手动停止，已保存执行进度')
+  assert.equal(stopped.flow.at(-1).text, '你让我停下了，点「继续」接着做')
   assert.deepEqual(stopped.flow.at(-1).buttons.map((one) => one.action), ['continue', 'retry'])
 })
 

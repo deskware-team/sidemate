@@ -9,17 +9,19 @@ import { registerFeedbackIpc } from './feedback-ipc.mjs'
 import { fileURLToPath } from 'node:url'
 import { bindUsageStore, createUsageStore, usageView } from '../usage/index.mjs'
 import { createCounts } from '../usage/counts.mjs'
-import { loadCatalog, removeEntry, removeModel as removeModelFrom, saveCatalog, stripSecrets } from '../models/catalog.mjs'
+import { loadCatalog, markTested, removeEntry, removeModel as removeModelFrom, saveCatalog, stripSecrets } from '../models/catalog.mjs'
 import { setDefault } from '../models/catalog.mjs'
 import { createKeyring, keyBroken, maskKey } from '../models/keys.mjs'
 import { GUIDES, isGuideUrl } from '../models/guides.mjs'
-import { probeDeepseek, probeEndpoint } from '../models/probe.mjs'
+import { keyLooksWrong, probeDeepseek, probeEndpoint } from '../models/probe.mjs'
 import { createVault } from '../byok/vault.mjs'
 import { busy as tasksBusy, daemonState, interrupt as interruptTasks, planChange, refreshConfig, restart as restartDaemon, waitHotReload } from '../models/restart-service.mjs'
-import { SIDEPASS_ENTRY_ID, isSidepass, normalizeCode, searchRoute } from '../models/sidepass.mjs'
+import { SIDEPASS_ENTRY_ID, isSidepass, normalizeCode, passUntil, searchRoute } from '../models/sidepass.mjs'
+import { toolsRoute } from '../abilities/deepseek-tools.mjs'
 import { checkCode, logoutSidepass, saveSidepass, withSidepass, withoutSidepass } from '../models/sidepass-login.mjs'
 import { deviceIdentity, fetchConfig, fetchQuota, forgetQuota, passHeaders, wechatPoll, wechatStart } from '../models/sidepass-account.mjs'
 import { createDailySync } from '../main/daily-sync.mjs'
+import { trackMenu } from '../main/menu-state.mjs'
 
 // 桌伴通行证须知的版本（跟首次运行那边 app/byok/shell.mjs 一致；改了须知要一起加版本，用户得重新同意）
 const SIDEPASS_TERMS_VERSION = '1.0'
@@ -34,7 +36,7 @@ import { generate as generateNews, nameTopic, openIssue } from '../news/bridge.m
 import { onStatusChange as onNewsStatus } from '../news/status.mjs'
 import { iconPath } from '../assets/icon.mjs'
 import { DOCS, MAIL, SITE_URL, SOURCE_URL, docPath, isSourceUrl } from './about.mjs'
-import { chooseDefault, modelRows, removeCustom, removeKey, removeModel, rowsWarning, saveDeepseekKey, setConcurrency } from './models.mjs'
+import { catalogWithoutKey, chooseDefault, modelRows, removeCustom, removeKey, removeModel, rowsWarning, saveDeepseekKey, setConcurrency, usableOf } from './models.mjs'
 import { dialogPayload, probeInput, saveForm } from './custom.mjs'
 import {
   loadNewsPrefs,
@@ -62,7 +64,7 @@ import {
   setMcpEnabled,
   setSkillEnabled,
 } from './abilities.mjs'
-import { loadMcp } from '../abilities/mcp.mjs'
+import { loadMcp, mcpDisplayNames } from '../abilities/mcp.mjs'
 import { parsePasted } from '../abilities/mcp-paste.mjs'
 import { applyZoomWindow, currentDisplay, onDisplay, setIslandScale, setFontScale } from '../main/display.mjs'
 import { zoomWindowSize } from '../main/zoom.mjs'
@@ -110,6 +112,21 @@ onNewsStatus(() => newsNotify({}))
 function log(event, data = {}) {
   ensureDataDir()
   try { appendFileSync(dataPaths().settingsLog, `${JSON.stringify({ t: Date.now(), event, ...data })}\n`) } catch { /* 日志坏了不能误事 */ }
+}
+
+// 用量页「按模型」的显示名：记录里只有线路和模型 ID，照模型清单换成界面上的叫法。
+// 自定义那条只有一个模型写条目名，几个模型写「条目名 模型名」；删掉了的条目给不出，用量页写模型 ID
+function usageNames(catalog) {
+  const names = new Map()
+  for (const entry of catalog?.entries || []) {
+    const route = entry.kind === 'deepseek' ? 'deepseek' : isSidepass(entry) ? '' : 'custom'
+    if (!route) continue
+    for (const model of entry.models || []) {
+      const key = `${route}|${model.id}`
+      if (!names.has(key)) names.set(key, route === 'custom' && entry.models.length > 1 ? `${entry.name} ${model.name || model.id}` : route === 'custom' ? entry.name : model.name || model.id)
+    }
+  }
+  return (route, model) => names.get(`${route}|${model}`) || ''
 }
 
 // 没成的时候把细节记一笔，结果原样交回页面
@@ -180,10 +197,11 @@ function rememberPage(page) {
   try { writeFileSync(pageFile(), `${JSON.stringify({ page })}\n`) } catch { /* 记不下就下次从「用量」开始 */ }
 }
 
-function open(page) {
+// doc：关于页里直接打开哪一篇（首次运行的《隐私与使用声明》），只认 DOCS 里的名字
+function open(page, doc = '') {
   if (win && !win.isDestroyed()) {
     // 开着的窗：点名要哪一页（通知点进「关于」、新闻菜单进「新闻」）就切过去；没点名就停在原处
-    if (page) win.webContents.send('settings:go', page)
+    if (page) win.webContents.send('settings:go', page, doc)
     win.show()
     win.focus()
     return
@@ -198,7 +216,7 @@ function open(page) {
   // 尺寸定下来以后摆到屏幕正中
   win.center()
   win.once('ready-to-show', () => win.show())
-  win.loadFile(join(dir, 'page.html'), { query: { page } })
+  win.loadFile(join(dir, 'page.html'), { query: doc ? { page, doc } : { page } })
 }
 
 function readDoc(name) {
@@ -267,7 +285,11 @@ function bind() {
   })
   // 用量记录跟 byok 那份是同一个文件（都在程序数据目录 data\ 下）
   usageStore = bindUsageStore(dataPaths().dir)
-  ipcMain.handle('settings:usage', () => usageView(usageStore ? usageStore.read() : []))
+  // 按模型那几行写显示名（DeepSeek、用户给自定义起的名字），不写模型 ID；外部工具写用户起的名字
+  ipcMain.handle('settings:usage', () => usageView(usageStore ? usageStore.read() : [], Date.now(), {
+    nameOf: usageNames(loadCatalog(modelFiles().catalog)),
+    serverNames: mcpDisplayNames(loadMcp(modelFiles().mcp)),
+  }))
   ipcMain.handle('settings:about', () => ({
     version: app.getVersion(),
     docs: DOCS,
@@ -334,22 +356,28 @@ function bind() {
   // DeepSeek 钥匙框的「测试」：只测不存；钥匙原文只到这里，不回传页面、不进日志
   ipcMain.handle('settings:deepseek-probe', async (_event, key) => {
     const probed = await probeDeepseek({ key: String(key ?? '') })
-    return { ok: probed.ok === true, message: String(probed.message ?? '') }
+    // detail：服务商回的原话（英文、request_id），页面收进能展开的「详情」
+    return { ok: probed.ok === true, message: String(probed.message ?? ''), detail: String(probed.raw ?? '') }
   })
   // 「保存」：测没测通都存（空着不行）；options.tested 是页面上最后一次测试的结果，没通就回一句灰字
   ipcMain.handle('settings:deepseek-save', async (_event, key, options) => {
     const text = String(key ?? '').trim()
     if (!text) return modelsAnswer(false, t('probe.empty'))
+    if (keyLooksWrong(text)) return modelsAnswer(false, t('probe.keyFormat'))
     // 钥匙换了：常驻的 dsh 进程只在起的时候读一次环境变量，得重起
     const guard = askBefore({ keys: { deepseek: text } }, confirmed(options))
     if (guard.ask) return { ...modelsAnswer(true, ''), ask: guard.ask }
     const saved = saveDeepseekKey(modelKeyring(), text, { tested: options?.tested })
     if (!saved.ok) return modelsAnswer(false, saved.message)
+    // 测没测通记在 DeepSeek 那条上：没测通的错密钥不能接住删掉的默认（P1-1）
+    try { saveCatalog(modelFiles().catalog, markTested(loadCatalog(modelFiles().catalog), 'deepseek', options?.tested)) } catch { /* 记不上不误事 */ }
     const after = await afterSave(guard.plan)
     return { ...modelsAnswer(true, saved.message), ...(after.ask ? { ask: after.ask } : {}) }
   })
   ipcMain.handle('settings:remove-key', async (_event, id, options) => {
-    const guard = askBefore({ keys: { [String(id)]: null } }, confirmed(options))
+    // 删的是默认那条的钥匙：默认跟着换（removeKey 里同一套），重不重起按换过以后的清单算
+    const next = catalogWithoutKey(loadCatalog(modelFiles().catalog), String(id), modelsView())
+    const guard = askBefore({ catalog: next, keys: { [String(id)]: null } }, confirmed(options))
     if (guard.ask) return { ...modelsAnswer(true, ''), ask: guard.ask }
     const back = removeKey(modelFiles(), modelKeyring(), id, modelsView())
     const after = await afterSave(guard.plan)
@@ -357,7 +385,7 @@ function bind() {
   })
   ipcMain.handle('settings:remove-custom', async (_event, id, options) => {
     const files = modelFiles()
-    const removed = removeEntry(loadCatalog(files.catalog), String(id))
+    const removed = removeEntry(loadCatalog(files.catalog), String(id), { usable: usableOf(modelsView()) })
     if (!removed.ok) return modelsAnswer(false, removed.errors[0])
     // 删条目：连这把钥匙一起没了；正在用它的任务会被打断
     const guard = askBefore({ catalog: removed.catalog, keys: { [String(id)]: null }, deleting: true }, confirmed(options))
@@ -408,8 +436,10 @@ function bind() {
     // 额度和微信扫码开关一次问（开这一页问一次，不自己刷新）
     const back = await fetchQuota({ key, device: device(), version: app.getVersion(), minGapMs: quotaGap() })
     if (!back.ok) log('pass-quota', { kind: back.kind })
-    // 体验码登录的：小程序上线了（同一个开关）就介绍小程序，让他把码兑换进微信账号
-    return { loggedIn: true, login, quota: back.ok ? back.quota : null, error: back.ok ? null : back.kind, wechat: back.ok ? back.quota.wechatLogin === true : undefined }
+    // 体验码登录的：小程序上线了（同一个开关）就介绍小程序，让他把码兑换进微信账号。
+    // passUntil：权益到期日（码还没开始用是 0）；codeTail：手里那张码的最后 4 位（码本身不出主进程）
+    const codeTail = login === 'code' ? String(key || '').slice(-4) : ''
+    return { loggedIn: true, login, codeTail, passUntil: back.ok ? passUntil(back.quota) : 0, quota: back.ok ? back.quota : null, error: back.ok ? null : back.kind, wechat: back.ok ? back.quota.wechatLogin === true : undefined }
   }
   async function passChanged(plan) {
     forgetQuota()
@@ -478,7 +508,7 @@ function bind() {
   ipcMain.handle('settings:user-logout', async () => {
     const files = modelFiles()
     const ring = modelKeyring()
-    const { plan } = planChange(files, ring, { catalog: withoutSidepass(loadCatalog(files.catalog)), keys: { [SIDEPASS_ENTRY_ID]: null }, deleting: true })
+    const { plan } = planChange(files, ring, { catalog: withoutSidepass(loadCatalog(files.catalog), { keyring: ring }), keys: { [SIDEPASS_ENTRY_ID]: null }, deleting: true })
     logoutSidepass({ files, keyring: ring })
     await passChanged(plan)
     const ask = pendingAsk
@@ -540,7 +570,8 @@ function bind() {
     if (back.ask) return back
     if (back.ok !== true) return noted('custom-save-failed', back)
     const after = await afterSave(plan || { reasons: [], hit: [] })
-    return { ...back, ...(after.ask ? { ask: after.ask } : {}) }
+    // 行照模型页同一份重算：DeepSeek 那行的打码跟别的时候一样（P2-7）
+    return { ...back, ...modelsAnswer(true, back.message), ...(after.ask ? { ask: after.ask } : {}) }
   })
   // 新闻页：主题清单在程序数据目录下的 news.json，跟模型清单不是一个文件
   function hasDeepseekKey() {
@@ -552,10 +583,11 @@ function bind() {
   }
   // 有没有开着的外部工具服务：搜索工具靠它
   // 联网搜索现在走哪家：跟着默认模型（能力页右边那句字）；读不出就当搜不了
-  function currentSearchRoute() {
+  // route：searchRoute（联网搜索）或 toolsRoute（识别扫描件、读打不开的网页：不换别的密钥）
+  function currentSearchRoute(route = searchRoute) {
     try {
       const ring = openKeyring()
-      return searchRoute({ catalog: loadCatalog(modelFiles().catalog), hasKey: (id) => ring.has(id) })
+      return route({ catalog: loadCatalog(modelFiles().catalog), hasKey: (id) => ring.has(id) })
     } catch {
       return null
     }
@@ -624,7 +656,7 @@ function bind() {
       ...buildAbilitiesView(abilitiesPaths(), {
         hasKey: hasDeepseekKey(),
         searchRoute: currentSearchRoute(),
-        records: usageStore ? usageStore.read() : [],
+        toolsRoute: currentSearchRoute(toolsRoute),
       }),
       ...extra,
     }
@@ -646,10 +678,11 @@ function bind() {
           resolve(value)
         }
       }
-      Menu.buildFromTemplate([
+      // 登记菜单开着：不然任务窗每半秒往前提一次会盖住它
+      trackMenu(Menu.buildFromTemplate([
         { label: t('skills.pickFolder'), click: () => finish('dir') },
         { label: t('skills.pickZip'), click: () => finish('zip') },
-      ]).popup({ window: parent, callback: () => finish('') })
+      ])).popup({ window: parent, callback: () => finish('') })
     })
     if (!kind) return { canceled: true, ok: false, problems: [] }
     const picked = kind === 'dir'
@@ -730,8 +763,9 @@ function bind() {
   })
 }
 
-// page 不给（右键菜单、托盘）：打开上次看的那一页
-export function openSettings(page = '') {
+// page 不给（右键菜单、托盘）：打开上次看的那一页。doc：关于页里直接打开哪一篇
+export function openSettings(page = '', { doc = '' } = {}) {
   bind()
-  open(PAGE_IDS.includes(page) ? page : '')
+  const wanted = PAGE_IDS.includes(page) ? page : ''
+  open(wanted, wanted === 'about' && DOCS.some((one) => one.name === doc) ? doc : '')
 }

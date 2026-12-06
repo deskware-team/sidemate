@@ -39,7 +39,8 @@ export function errorKind(reason, status = 0) {
   if (code === 429) return 'rate'
   if (code === 408) return 'timeout'
   if (code >= 500 && code <= 599) return 'server'
-  return { network: 'net', key: 'key', busy: 'rate', server: 'server', noreply: 'timeout' }[String(reason || '')] || 'other'
+  // pass：通行证退出了、默认那条没密钥（app/task/pass-out.mjs），跟密钥一类
+  return { network: 'net', key: 'key', pass: 'key', busy: 'rate', server: 'server', noreply: 'timeout' }[String(reason || '')] || 'other'
 }
 
 // 输出文件 → 算哪一样功能（只看扩展名）

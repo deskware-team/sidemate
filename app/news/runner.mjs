@@ -295,7 +295,10 @@ export function createNewsRunner(deps = {}) {
     }
   }
 
-  async function one(topicId, reason) {
+  // stamp 是这一轮开始的时刻：生成的是哪一天、状态里记的时刻都用它，
+  // 免得跑着跑着跨过零点，菜单里标着「生成中」的是前一天、文件却写到后一天，
+  // 那一期的半成品就还点得开（日期由外面算好传进来）。
+  async function one(topicId, reason, stamp = now()) {
     const done = (result) => {
       deps.onDone?.(result)
       return result
@@ -317,7 +320,6 @@ export function createNewsRunner(deps = {}) {
       return done({ ok: false, topicId, date, files: [], items: 0, message: said, historyId })
     }
     try {
-      const stamp = now()
       date = todayString(new Date(stamp))
       const root = rootOf()
       const file = topicsFileOf()
@@ -359,6 +361,8 @@ export function createNewsRunner(deps = {}) {
         if (!event || typeof event !== 'object') return
         if (event.type === 'error') failure = event
         else if (event.type === 'reply') replyTexts.push(String(event.text ?? ''))
+        // 这一轮的用量跟任务窗一样记进本地用量（设置里的「用量」、分享统计数据都要算上新闻这一份）
+        else if (event.type === 'usage') deps.noteUsage?.(topic.name || topic.id, { ...event, route: picked.route, model: picked.modelId, task: taskBase })
       }
       const taskBase = `news-${topic.id}-${date}`
       const handle = deps.runTask({
@@ -495,9 +499,12 @@ export function createNewsRunner(deps = {}) {
     if (busy || !waiting.length) return
     const next = waiting.shift()
     busy = true
-    startRun(next.topicId, nameOfTopic(next.topicId), next.reason)
+    // 这一轮的时刻只取一次：状态里的时刻和生成的是哪一天是同一个，
+    // 菜单里「生成中」标的那一天就是这一轮写文件的那一天
+    const stamp = now()
+    startRun(next.topicId, nameOfTopic(next.topicId), next.reason, stamp)
     Promise.resolve()
-      .then(() => one(next.topicId, next.reason))
+      .then(() => one(next.topicId, next.reason, stamp))
       .catch(() => ({ ok: false, topicId: next.topicId, date: '', files: [], items: 0, message: t('stops.newsError') }))
       .then((result) => {
         const runsFile = typeof deps.runsFile === 'function' ? deps.runsFile() : String(deps.runsFile ?? '')

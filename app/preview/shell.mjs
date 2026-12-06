@@ -1,33 +1,56 @@
 // 预览窗：桌伴里看成品和用户拖进来的材料，只读。
-// 760×580、frame: false、preload、contextIsolation、sandbox；只开一个，已开就 show + focus。
-// 主进程只认任务文件夹根上的文件和 received 里的文件，别的路径一律拒绝。
+// 760×580（字号标准档；别的档按档位放大缩小）、frame: false、能最大化、preload、contextIsolation、sandbox；只开一个，已开就 show + focus。
+// 主进程只认任务文件夹根上的文件、received 里的文件（真实路径也得在任务文件夹里，见 ./real.mjs），
+// 加上对话记录里记的用户原文件（副本被清掉的哪几份），别的路径一律拒绝；也只认预览窗自己发来的消息。
 // Word / PPT / Excel 的转换交给常驻 dsh 里的 Office 套件（app/dsh/index.mjs 的 previewFile），
-// 错误只有 unavailable / unsupported / unreadable / failed 四个码，原文只进日志。
+// 错误码见 app/dsh/preview.mjs，原文只进日志。CSV、txt、md、网页自己读（./read.mjs：认编码，异步读）。
+// md 照 Markdown 排（页面用任务窗那份 markdownEl）：里面的链接交这里用系统浏览器开（只认 http(s)），
+// 本地图片核过任务文件夹才给地址；网页里的本地图片照同一套规矩核过，读出来内联（./read.mjs 的 inlineWebImages）。
+// 页面自己不跳转、不开新窗。能运行的程序和脚本不给打开。
+// 字号跟着设置里的档位走（同任务窗、设置窗：页面 zoom，存取在 app/main/display.mjs）。
+// 主进程这边不做同步的文件系统调用（左栏开着时隔几秒就刷一次）。
 
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { appendFileSync, copyFileSync, readFileSync, statSync } from 'node:fs'
+import { BrowserWindow, dialog, ipcMain, screen, shell } from 'electron'
+import { appendFileSync } from 'node:fs'
+import { access, copyFile, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { previewFile } from '../dsh/index.mjs'
 import { iconPath } from '../assets/icon.mjs'
 import { stack } from '../main/stack.mjs'
 import { taskbarIcon } from '../main/app-id.mjs'
+import { applyZoomFactor, currentDisplay, onDisplay } from '../main/display.mjs'
+import { zoomWindowSize } from '../main/zoom.mjs'
 import { dataPaths, ensureDataDir } from '../paths.mjs'
 import { t } from '../copy/copy.mjs'
-import { listFolder } from './list.mjs'
-import { allowedPath, cssSize, hasFiles, kindOf, MAX_PAGES, pickFile, srcdocFor, taskFolderOf } from './model.mjs'
+import { httpUrl, imageKind } from '../task/markdown.mjs'
+import { originalsOfAsync, reachable } from './list.mjs'
+import {
+  allowedPath, cssSize, extOf, isExecutable, kindOf, MAX_PAGES, mdImagePath, pickViewable, SHEET_FIRST_ROWS,
+  sheetRanges, srcdocFor, taskFolderOf, textView,
+} from './model.mjs'
+import { createTempDirs, inlineWebImages, pdfPageCount, readTextFile } from './read.mjs'
+import { allowedReal, listViewable, mdImageReal } from './real.mjs'
+import { xlsxSheets } from './xlsx.mjs'
 
 const dir = dirname(fileURLToPath(import.meta.url))
-// 读成文字的这份文件最大这么大，再大就当这里看不了
-const MAX_TEXT = 2 * 1024 * 1024
 // 分页文档：先要第 1 页（马上能看），往后一批 19 页；最多 30 页
 const PAGE_DPI = 200
 const PAGE_DPI_HI = 300
+// 窗口尺寸（字号标准档时的内容区）：别的档按档位放大缩小，不超过所在屏的工作区
+const BASE_SIZE = { width: 760, height: 580 }
+const MIN_SIZE = { width: 560, height: 420 }
+// Excel 大表按行渲时，页面传来的那一段：A1:F195 这种
+const RANGE = /^[A-Z]{1,3}[1-9]\d{0,6}:[A-Z]{1,3}[1-9]\d{0,6}$/
 
 let win = null
 let bound = false
 // 现在看的是哪个任务文件夹、哪个文件
 let current = { taskFolder: '', path: '' }
+// 设置里的字号档位（页面 zoom 跟着它）
+let fontScale = 1
+// 这个窗口渲出来的临时图：换一份看、关窗时删
+const temps = createTempDirs()
 
 // 预览窗的日志：界面上不写错的原文，只写进这里
 function log(event, data = {}) {
@@ -35,19 +58,22 @@ function log(event, data = {}) {
   try { appendFileSync(dataPaths().taskLog, `${JSON.stringify({ t: Date.now(), event, ...data })}\n`) } catch { /* 日志坏了不能误事 */ }
 }
 
-function windowOptions() {
+function windowOptions(scale) {
+  const area = screen.getPrimaryDisplay().workArea
+  const size = zoomWindowSize({ ...BASE_SIZE, scale, workArea: area })
+  const min = zoomWindowSize({ ...MIN_SIZE, scale, workArea: area })
   return {
-    width: 760,
-    height: 580,
-    minWidth: 560,
-    minHeight: 420,
+    width: size.width,
+    height: size.height,
+    minWidth: min.width,
+    minHeight: min.height,
     useContentSize: true,
     center: true,
-    // 不要系统标题栏：页面顶上那一条自己画（照设置窗的做法）
+    // 不要系统标题栏：页面顶上那一条自己画（照设置窗的做法）；双击那一条最大化 / 还原
     frame: false,
     show: false,
     resizable: true,
-    maximizable: false,
+    maximizable: true,
     autoHideMenuBar: true,
     backgroundColor: '#f5f1e8',
     title: t('preview.title'),
@@ -68,56 +94,32 @@ function fileUrl(path) {
   return pathToFileURL(path).href
 }
 
-// 左栏的两组：成品（任务文件夹根上）和材料（received 里的）
+// 左栏的两组：成品（任务文件夹根上，按时间倒序）和材料（received 里的，副本清掉了的指回用户原文件，原文件在不在异步查）。
+// 真实路径落在任务文件夹外面的（received 是指到别处的链接）不列：列了也看不了、打不开（./real.mjs 的 listViewable）
 function listFiles() {
-  return listFolder(current.taskFolder)
+  return listViewable(current.taskFolder)
 }
 
-// PDF 有几页：数一下文件里的页对象（数不出来就当不知道）
-function pdfPages(path) {
-  try {
-    const text = readFileSync(path, 'latin1')
-    const hits = text.match(/\/Type\s*\/Page[^s]/g)
-    return hits ? hits.length : 0
-  } catch {
-    return 0
-  }
+// 指回的原文件（在任务文件夹外面）读之前先异步看一眼在不在：在掉线的网络盘上时同步读会把整个程序卡 40 多秒
+async function gone(path) {
+  return !allowedPath(current.taskFolder, path) && !(await reachable(path))
 }
 
-// 读成文字：太大就当这里看不了
-function readText(path) {
-  try {
-    if (statSync(path).size > MAX_TEXT) return null
-    return readFileSync(path, 'utf8')
-  } catch {
-    return null
-  }
+// 路径放不放行：任务文件夹根上的、received 里的（真实路径也得在任务文件夹里），加上材料指回的用户原文件。
+// 名单由主进程从对话记录里算（originalsOfAsync），页面传来的路径照样得一条一条对上
+async function allowed(path) {
+  return allowedReal(current.taskFolder, path, await originalsOfAsync(current.taskFolder))
 }
 
-// Word / PPT：转成 PDF 再看
-async function toPdf(path, kind) {
-  const back = await previewFile({ path, kind: 'pdf' })
-  if (back?.ok !== true) {
-    log('preview-failed', { path, code: back?.code || 'failed', detail: back?.detail || '' })
-    return { ok: false, code: back?.code || 'failed' }
-  }
-  return { ok: true, kind, view: 'pdf', url: fileUrl(back.path), pages: Number(back.pages) || 0, name: basename(path) }
-}
-
-// Excel：渲成图片，一张一张看（跟分页文档一样按 200 dpi，倍率高的屏幕上不虚）
-async function toImages(path) {
-  const back = await previewFile({ path, kind: 'images', dpi: PAGE_DPI })
-  if (back?.ok !== true) {
-    log('preview-failed', { path, code: back?.code || 'failed', detail: back?.detail || '' })
-    return { ok: false, code: back?.code || 'failed' }
-  }
-  const images = imagesOf(back.images, back.dpi || PAGE_DPI)
-  return { ok: true, kind: 'excel', view: 'images', images, name: basename(path) }
+// 在不在（任务文件夹里的文件被删了、原文件被挪走了）
+async function exists(path) {
+  return access(path).then(() => true, () => false)
 }
 
 // 渲出来的那些图（改成页面能用的样子）：
 // cssWidth / cssHeight 是 100%（真实大小）时占的 CSS 像素
 function imagesOf(images, dpi) {
+  temps.track(images)
   return (images || []).map((one) => {
     const size = cssSize(one.width, one.height, dpi)
     return {
@@ -133,14 +135,59 @@ function imagesOf(images, dpi) {
   })
 }
 
+// 套件那边没成：日志里留原文，回一个码
+function failed(event, path, back) {
+  log(event, { path, code: back?.code || 'failed', detail: back?.detail || '' })
+  return { ok: false, code: back?.code || 'failed' }
+}
+
+// Word / PPT：转成 PDF 再看
+async function toPdf(path, kind) {
+  const back = await previewFile({ path, kind: 'pdf' })
+  if (back?.ok !== true) return failed('preview-failed', path, back)
+  return { ok: true, kind, view: 'pdf', url: fileUrl(back.path), pages: Number(back.pages) || 0 }
+}
+
+// Excel：渲成图片（跟分页文档一样按 200 dpi，倍率高的屏幕上不虚）。
+// 读得出表名和数据区（.xlsx，./xlsx.mjs）、又有超过一屏的大表：按行一段一段渲，先渲第一张表的第一段（第一眼快），
+// 后面的段、别的表由页面往后要（preview:sheet）。原来整本一次渲：3000 行等 15 秒，5000 行超上限直接失败。
+// 都是小表、或者读不出来（.xls、坏的）：整本一次渲，几张表的标签一次都有；太大回 too-large（界面说「表太大」）
+async function toSheets(path) {
+  const sheets = (await xlsxSheets(path))?.filter((one) => !one.hidden) || []
+  if (sheets.some((one) => one.rows > SHEET_FIRST_ROWS)) {
+    const list = sheets.map((one) => ({ name: one.name, rows: one.rows, ranges: sheetRanges(one.cols, one.rows) }))
+    const first = await sheetImages(path, list[0].name, list[0].ranges[0])
+    if (!first.ok) return first
+    return { ok: true, kind: 'excel', view: 'sheets', sheets: list, images: first.images }
+  }
+  const back = await previewFile({ path, kind: 'images', dpi: PAGE_DPI })
+  if (back?.ok !== true) return failed('preview-failed', path, back)
+  return { ok: true, kind: 'excel', view: 'images', images: imagesOf(back.images, back.dpi || PAGE_DPI) }
+}
+
+// Excel 大表的一段：哪张表、哪几行（A1:F195）
+async function sheetImages(path, sheet, range) {
+  const back = await previewFile({ path, kind: 'images', sheet, range, dpi: PAGE_DPI })
+  if (back?.ok !== true) return failed('preview-sheet-failed', path, back)
+  return { ok: true, images: imagesOf(back.images, back.dpi || PAGE_DPI) }
+}
+
+// 页面往后要大表的下一段
+async function moreSheet(path, sheet, range) {
+  if (!(await allowed(path)) || kindOf(path) !== 'excel' || typeof sheet !== 'string' || sheet === '' || !RANGE.test(range)) {
+    return { ok: false, code: 'unsupported' }
+  }
+  return sheetImages(path, sheet, range)
+}
+
 // 分页文档（Word / PPT / PDF）：一页一张图，页数从回包里拿
 // 只先要第 1 页（第一眼要快），剩下的页由页面往后要；套件对某种格式渲不出来时返回 null，
-// 调用方退回 PDF 查看器
+// 调用方退回 PDF 查看器（太大的回 too-large，不再退）
 async function toPages(path, kind) {
   const first = await previewFile({ path, kind: 'images', pages: [1], dpi: PAGE_DPI })
   if (first?.ok !== true) {
-    log('preview-pages-failed', { path, code: first?.code || 'failed', detail: first?.detail || '' })
-    return null
+    const out = failed('preview-pages-failed', path, first)
+    return out.code === 'too-large' ? out : null
   }
   const total = Number(first.pages) || 0
   return { ok: true, kind, view: 'pages', pages: total, images: imagesOf(first.images, first.dpi || PAGE_DPI) }
@@ -148,7 +195,7 @@ async function toPages(path, kind) {
 
 // 再要几页（页面往后接的时候，或者放大到 150% 以上重渲看得见的那几页）
 async function morePages(path, pages, dpi) {
-  if (!allowedPath(current.taskFolder, path)) {
+  if (!(await allowed(path))) {
     log('preview-denied', { path })
     return { ok: false, code: 'unsupported' }
   }
@@ -158,100 +205,192 @@ async function morePages(path, pages, dpi) {
   if (list.length === 0) return { ok: false, code: 'unsupported' }
   const want = Number(dpi) >= PAGE_DPI_HI ? PAGE_DPI_HI : PAGE_DPI
   const back = await previewFile({ path, kind: 'images', pages: list, dpi: want })
-  if (back?.ok !== true) {
-    log('preview-pages-failed', { path, code: back?.code || 'failed', detail: back?.detail || '' })
-    return { ok: false, code: back?.code || 'failed' }
-  }
+  if (back?.ok !== true) return failed('preview-pages-failed', path, back)
   return { ok: true, images: imagesOf(back.images, back.dpi || want) }
 }
 
-// 这份文件在这里怎么显示
+// 这份文件在这里怎么显示。看不了的也回文件名和看不了的原因（太大带大小和上限、格式带扩展名、空文件、程序……）
 async function showFile(path) {
-  if (!allowedPath(current.taskFolder, path)) {
+  const name = basename(path)
+  if (!(await allowed(path))) {
     log('preview-denied', { path })
-    return { ok: false, code: 'unsupported' }
+    return { ok: false, code: 'unsupported', name }
   }
+  if (await gone(path)) return { ok: false, code: 'missing', name }
+  // 上一份渲出来的图用不上了
+  void temps.clear()
   current.path = path
   const kind = kindOf(path)
-  const name = basename(path)
-  if (kind === 'image') return { ok: true, kind, view: 'image', url: fileUrl(path), name }
+  let info
+  try { info = await stat(path) } catch { return { ok: false, code: 'missing', name } }
+  if (info.size === 0) return { ok: false, code: 'empty', kind, name }
+  if (kind === 'program') return { ok: false, code: 'program', kind, name }
+  if (kind === 'heic') return { ok: false, code: 'heic', kind, name }
+  const back = await viewOf(path, kind, name)
+  return { kind, name, ...back }
+}
+
+async function viewOf(path, kind, name) {
+  if (kind === 'image') return { ok: true, view: 'image', url: fileUrl(path) }
   if (kind === 'pdf') {
     // 一页一张图；渲不出来就退回 PDF 查看器
     const paged = await toPages(path, kind)
-    if (paged) return { ...paged, name }
-    return { ok: true, kind, view: 'pdf', url: fileUrl(path), pages: pdfPages(path), name }
+    if (paged) return paged
+    return { ok: true, view: 'pdf', url: fileUrl(path), pages: await pdfPageCount(path) }
   }
-  if (kind === 'web') {
-    const text = readText(path)
-    if (text === null) return { ok: false, code: 'unsupported' }
-    return { ok: true, kind, view: 'web', srcdoc: srcdocFor(text), name }
-  }
-  if (kind === 'text') {
-    const text = readText(path)
-    if (text === null) return { ok: false, code: 'unsupported' }
-    return { ok: true, kind, view: 'text', text, name }
+  if (kind === 'web' || kind === 'text' || kind === 'csv') {
+    const read = await readTextFile(path, kind)
+    if (!read.ok) return read
+    if (kind === 'web') return { ok: true, view: 'web', srcdoc: srcdocFor(await inlineWebImages(current.taskFolder, path, read.text)) }
+    if (kind === 'csv') return { ok: true, view: 'csv', text: read.text, partial: read.partial }
+    // .md 照 Markdown 排，.txt 原样摆；md 太长也原样摆（model.mjs 的 textView）
+    return { ok: true, view: textView(name, read.text), text: read.text }
   }
   if (kind === 'word' || kind === 'ppt') {
     // 一页一张图；渲不出来就退回转 PDF 再看
     const paged = await toPages(path, kind)
-    if (paged) return { ...paged, name }
+    if (paged) return paged
     return toPdf(path, kind)
   }
-  if (kind === 'excel') return toImages(path)
-  return { ok: false, code: 'unsupported' }
+  if (kind === 'excel') return toSheets(path)
+  return { ok: false, code: 'format', ext: extOf(name) }
 }
 
-// 用电脑上的程序打开这份文件
-function openWithSystem(path) {
-  if (!allowedPath(current.taskFolder, path)) return { ok: false }
-  void shell.openPath(path)
+// md 里的本地图片：这份 md 得放行，图片路径照 mdImagePath 算（任务文件夹里任意深度的图片，
+// . 开头的文件夹不算），真实路径也得在任务文件夹里（子文件夹换成指到别处的链接也不行），才给页面一个 file: 地址；
+// 别的一律不给（页面摆说明文字）。网上的图页面那边不加载（bridge.remoteImages: false）
+async function mdImage(doc, url) {
+  if (imageKind(url) !== 'local' || !(await allowed(doc))) return { ok: false }
+  const target = mdImagePath(current.taskFolder, doc, url)
+  if (target === '') return { ok: false }
+  const real = await mdImageReal(current.taskFolder, target)
+  if (real === '') return { ok: false }
+  return { ok: true, src: fileUrl(real), path: real }
+}
+
+// md 里的链接：页面已挑过一遍，这里再核一遍（new URL 解析得动、协议是 http(s)、不带空白和控制字符），
+// 用系统浏览器开规范化后的地址（跟任务窗 task:link 一样，用同一个 httpUrl）
+function openLink(url) {
+  const href = httpUrl(url)
+  if (!href) return
+  void shell.openExternal(href)
+}
+
+// 消息是不是预览窗自己发的
+function mine(event) {
+  return Boolean(win) && !win.isDestroyed() && event?.sender === win.webContents
+}
+
+// 用电脑上的程序打开这份文件。能运行的程序和脚本一律不开（模型能往任务文件夹里写任何文件，
+// 被人在材料里埋了话时就可能写出一个 .cmd 再让用户去点）；文件没了、系统没打开都回个码，页面说一声
+async function openWithSystem(path) {
+  if (isExecutable(path)) {
+    log('preview-open-denied', { path })
+    return { ok: false, code: 'program' }
+  }
+  if (!(await allowed(path))) return { ok: false, code: 'unsupported' }
+  if ((await gone(path)) || !(await exists(path))) return { ok: false, code: 'missing' }
+  const error = await shell.openPath(path)
+  if (error) {
+    log('preview-open-failed', { path, error })
+    return { ok: false, code: 'failed' }
+  }
   return { ok: true }
 }
 
-// 在文件夹里显示：选中当前这一份（路径照样要过 allowedPath）
-function revealWithSystem(path) {
-  if (!allowedPath(current.taskFolder, path)) return { ok: false }
-  void shell.showItemInFolder(path)
+// 在文件夹里显示：选中当前这一份（路径照样要过 allowed；能运行的程序也可以，只是选中它）
+async function revealWithSystem(path) {
+  if (!(await allowed(path))) return { ok: false, code: 'unsupported' }
+  if ((await gone(path)) || !(await exists(path))) return { ok: false, code: 'missing' }
+  shell.showItemInFolder(path)
   return { ok: true }
 }
 
 // 另存为：系统另存为对话框，拷一份到用户选的地方（照 app/task/shell.mjs 的 saveAs）
 async function saveAs(path) {
-  if (!allowedPath(current.taskFolder, path)) return { ok: false }
+  if (!(await allowed(path))) return { ok: false, code: 'unsupported' }
+  if ((await gone(path)) || !(await exists(path))) return { ok: false, code: 'missing' }
   try {
     const done = await dialog.showSaveDialog(win, { title: t('output.saveAs'), defaultPath: basename(path) })
     if (done?.canceled || !done?.filePath) return { ok: false }
-    copyFileSync(path, done.filePath)
+    await copyFile(path, done.filePath)
     log('preview-save-as', { path })
     return { ok: true, path: done.filePath }
   } catch (error) {
     log('preview-save-as-failed', { error: error?.message || '' })
-    return { ok: false }
+    return { ok: false, code: 'failed' }
   }
 }
 
+// Ctrl+F：交给 Chromium 自己的页内查找（会高亮、会滚过去）；找到几个由 found-in-page 回给页面
+function find(text, options) {
+  const query = String(text ?? '')
+  if (query === '') {
+    win.webContents.stopFindInPage('clearSelection')
+    return
+  }
+  win.webContents.findInPage(query, { forward: options?.forward !== false, findNext: options?.findNext === true })
+}
+
+// 字号档位变了：页面 zoom 跟着变，页面那边知道现在是几（分页的图、图片按它折回去，不跟字号）；
+// 开着的窗按新旧档位的比例放大缩小（用户拖过的大小按比例留着），不超过所在屏的工作区，最小尺寸也跟着走
+function applyFontScale(next) {
+  const prev = fontScale
+  fontScale = next
+  if (!win || win.isDestroyed() || next === prev) return
+  applyZoomFactor(win.webContents, next)
+  win.webContents.send('preview:scale', next)
+  if (win.isMaximized()) return
+  const area = screen.getDisplayMatching(win.getBounds()).workArea
+  const min = zoomWindowSize({ ...MIN_SIZE, scale: next, workArea: area })
+  const box = win.getContentBounds()
+  const size = zoomWindowSize({ width: box.width, height: box.height, scale: next / prev, workArea: area })
+  const width = Math.max(size.width, min.width)
+  const height = Math.max(size.height, min.height)
+  // 先把最小尺寸放到不挡这一步，摆好再定新的（变小的时候旧的最小尺寸会把窗卡住）
+  win.setMinimumSize(Math.min(min.width, box.width), Math.min(min.height, box.height))
+  win.setContentBounds({
+    x: Math.round(Math.min(Math.max(box.x, area.x), area.x + Math.max(0, area.width - width))),
+    y: Math.round(Math.min(Math.max(box.y, area.y), area.y + Math.max(0, area.height - height))),
+    width,
+    height,
+  })
+  win.setMinimumSize(min.width, min.height)
+}
+
+// 页面传来的消息只认预览窗自己发的（别的窗、别的页面发来的一律当没收到）
 function bind() {
   if (bound) return
   bound = true
-  ipcMain.handle('preview:list', () => listFiles())
-  ipcMain.handle('preview:show', (_event, path) => showFile(String(path ?? '')))
-  ipcMain.handle('preview:pages', (_event, path, pages, dpi) => morePages(String(path ?? ''), pages, dpi))
-  ipcMain.handle('preview:open', (_event, path) => openWithSystem(String(path ?? '')))
-  ipcMain.handle('preview:reveal', (_event, path) => revealWithSystem(String(path ?? '')))
-  ipcMain.handle('preview:save-as', (_event, path) => saveAs(String(path ?? '')))
-  ipcMain.on('preview:close', () => { if (win && !win.isDestroyed()) win.close() })
+  const denied = { ok: false, code: 'unsupported' }
+  ipcMain.handle('preview:list', (event) => (mine(event) ? listFiles() : { done: [], material: [] }))
+  ipcMain.handle('preview:show', (event, path) => (mine(event) ? showFile(String(path ?? '')) : denied))
+  ipcMain.handle('preview:pages', (event, path, pages, dpi) => (mine(event) ? morePages(String(path ?? ''), pages, dpi) : denied))
+  ipcMain.handle('preview:sheet', (event, path, sheet, range) => (mine(event) ? moreSheet(String(path ?? ''), sheet, String(range ?? '')) : denied))
+  ipcMain.handle('preview:open', (event, path) => (mine(event) ? openWithSystem(String(path ?? '')) : { ok: false }))
+  ipcMain.handle('preview:reveal', (event, path) => (mine(event) ? revealWithSystem(String(path ?? '')) : { ok: false }))
+  ipcMain.handle('preview:save-as', (event, path) => (mine(event) ? saveAs(String(path ?? '')) : { ok: false }))
+  ipcMain.handle('preview:image', (event, doc, url) => (mine(event) ? mdImage(String(doc ?? ''), String(url ?? '')) : { ok: false }))
+  ipcMain.on('preview:link', (event, url) => { if (mine(event)) openLink(String(url ?? '')) })
+  ipcMain.on('preview:find', (event, text, options) => { if (mine(event)) find(text, options) })
+  ipcMain.on('preview:max', (event) => { if (mine(event)) { if (win.isMaximized()) win.unmaximize(); else win.maximize() } })
+  ipcMain.on('preview:close', (event) => { if (mine(event)) win.close() })
+  // 字号档位：设置里存的那份，改了（设置页、任务窗 Ctrl 加减）开着的预览窗立刻跟着变
+  fontScale = currentDisplay().fontScale
+  onDisplay(({ fontScale: next }) => applyFontScale(next))
 }
 
-// 打开预览窗看这份文件。任务文件夹：父目录叫 received 的，任务文件夹是它的上一层；否则就是父目录
-export function openPreview(path) {
+// 打开预览窗看这份文件。任务文件夹：父目录叫 received 的，任务文件夹是它的上一层；否则就是父目录。
+// folder 给了就用它（材料指回的原文件在任务文件夹外面，拿它的父目录去推会推错）
+export function openPreview(path, folder = '') {
   const file = String(path ?? '')
-  const folder = taskFolderOf(file)
-  if (folder === '') {
+  const task = folder !== '' ? String(folder) : taskFolderOf(file)
+  if (task === '') {
     log('preview-denied', { path: file })
     return
   }
   bind()
-  current = { taskFolder: folder, path: file }
+  current = { taskFolder: task, path: file }
   if (win && !win.isDestroyed()) {
     // 窗已经开着：换一份看
     win.show()
@@ -259,25 +398,43 @@ export function openPreview(path) {
     win.webContents.send('preview:pick', file)
     return
   }
-  win = new BrowserWindow(windowOptions())
+  win = new BrowserWindow(windowOptions(fontScale))
+  // 字号跟着设置走（页面 zoom）；Ctrl 滚轮那路浏览器缩放关掉（页面自己的 Ctrl 滚轮是缩放图，不受影响）
+  applyZoomFactor(win.webContents, fontScale)
+  // 页面自己不跳转、不开新窗：md 里的链接点了走 preview:link，中键 / Shift 点、拖进来的文件也不会把预览页换掉
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // 页内查找的结果：第几个、一共几个
+  win.webContents.on('found-in-page', (_event, result) => {
+    if (win && !win.isDestroyed()) win.webContents.send('preview:found', { active: result.activeMatchOrdinal, matches: result.matches, final: result.finalUpdate === true })
+  })
   // 预览窗在任务窗（聊天窗）上一层（app/main/stack.mjs）
   stack.addFront(win)
   taskbarIcon(win)
   win.once('ready-to-show', () => win.show())
-  win.on('closed', () => { win = null })
-  win.loadFile(join(dir, 'page.html'), { query: { path: file } })
+  // 关窗：这个窗口渲出来的临时图都删掉
+  win.on('closed', () => { win = null; void temps.clear() })
+  // scale：页面一起来就知道现在是几档（往后变了走 preview:scale）
+  win.loadFile(join(dir, 'page.html'), { query: { path: file, scale: String(fontScale) } })
 }
 
-// 按文件夹打开预览窗：选中最新的一份成品；没有成品就选第一份材料
-export function openPreviewFolder(folder) {
+// 按文件夹打开预览窗：选中最新的一份成品；没有成品就选第一份材料。
+// 从左栏那份清单里挑（listViewable：异步，指回的原文件在不在异步查，真实路径在外面的不算），
+// 标了「文件已移动或删除」的不挑；一份都挑不到就跟文件夹里没东西一样：记一笔，不开窗。
+// 原来用同步的 listFolder 挑：原文件在掉线的网络盘上时要卡主进程，还可能挑中 received 链接到别处的那份
+export async function openPreviewFolder(folder) {
   const target = String(folder ?? '')
   if (target === '') return
-  const groups = listFolder(target)
-  if (!hasFiles(groups)) {
+  let pick = null
+  try {
+    pick = pickViewable(await listViewable(target))
+  } catch (error) {
+    log('preview-list-failed', { folder: target, error: error?.message || '' })
+  }
+  if (!pick) {
     log('preview-empty', { folder: target })
     return
   }
-  const pick = pickFile(groups)
-  if (!pick) return
-  openPreview(pick.path)
+  // 挑中的可能是材料指回的原文件（在任务文件夹外面）：任务文件夹照传进来的这个
+  openPreview(pick.path, target)
 }

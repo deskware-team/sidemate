@@ -10,6 +10,45 @@ import { mathEl } from './math-view.js'
 import { imageEl } from './image-view.js'
 import { setChartTarget, svgSource } from './chart-export.js'
 
+// ───────── 一长串中文标点不卡住排版
+//
+// 一行里连着几千个中文标点（「。。。」「））））」「”」这种），Chromium 换行时找不到能断的地方，
+// 又因为要自动折行，一个字一个字地试，越长越慢：实测 2000 个「）」0.15 秒、4000 个 1.2 秒、8000 个 11.6 秒，
+// 窗口就卡在那儿（任务窗回话、预览窗的 md 和纯文本都一样）。
+// 卡的是这几类：中文的句号、顿号、逗号、冒号、分号，全角括号、书名号、引号（“” ‘’ 也算）；
+// 英文标点、汉字、省略号、破折号、感叹号、问号都不卡。
+// 办法：这种标点连着 32 个以上时，每 16 个插一个 <wbr>——只是告诉浏览器这里能断，
+// 页面上看不出来，复制出来的字一个不多一个不少。
+const SLOW_PUNCT = /[\u2018\u2019\u201c\u201d\u3001\u3002\u3008-\u3011\u3014-\u301b\uff08\uff09\uff0c\uff0e\uff1a\uff1b\uff3b\uff3d\uff5b\uff5d\uff5f\uff60\uff62\uff63]{32,}/g
+const SLOW_STEP = 16
+
+// 拆成几截：字符串照原样摆，null 的地方插一个 <wbr>（纯函数，测试用；拼回去就是原文）
+export function breakableParts(text) {
+  const src = String(text ?? '')
+  const out = []
+  let last = 0
+  for (const hit of src.matchAll(SLOW_PUNCT)) {
+    if (hit.index > last) out.push(src.slice(last, hit.index))
+    for (let at = 0; at < hit[0].length; at += SLOW_STEP) {
+      if (at > 0) out.push(null)
+      out.push(hit[0].slice(at, at + SLOW_STEP))
+    }
+    last = hit.index + hit[0].length
+  }
+  if (last < src.length || out.length === 0) out.push(src.slice(last))
+  return out
+}
+
+// 一段字放进页面：平常就是一个文字节点；有一长串中文标点时是一段带 <wbr> 的片段。
+// 用法：原来 el.textContent = text 的地方写 el.append(breakableText(text))（任务窗「我说的」气泡也该这么放）
+export function breakableText(text) {
+  const parts = breakableParts(text)
+  if (parts.length === 1) return document.createTextNode(parts[0])
+  const frag = document.createDocumentFragment()
+  for (const one of parts) frag.append(one === null ? document.createElement('wbr') : document.createTextNode(one))
+  return frag
+}
+
 // 链接：点了交主进程用系统浏览器开，页面不自己跳；裸网址太长中间省一点，地址仍是原网址
 function linkEl(one, bridge) {
   const a = document.createElement('a')
@@ -19,10 +58,10 @@ function linkEl(one, bridge) {
     ? `${one.text.slice(0, 24)}…${one.text.slice(-12)}` : one.text
   if (one.bold) {
     const strong = document.createElement('strong')
-    strong.textContent = show
+    strong.append(breakableText(show))
     a.append(strong)
   } else {
-    a.textContent = show
+    a.append(breakableText(show))
   }
   a.addEventListener('click', (event) => {
     event.preventDefault()
@@ -40,16 +79,16 @@ function segs(node, list, bridge) {
       node.append(imageEl(one.text, one.image, bridge))
     } else if (one.code) {
       const code = document.createElement('code')
-      code.textContent = one.text
+      code.append(breakableText(one.text))
       node.append(code)
     } else if (one.link && httpUrl(one.link)) {
       node.append(linkEl(one, bridge))
     } else if (one.bold) {
       const strong = document.createElement('strong')
-      strong.textContent = one.text
+      strong.append(breakableText(one.text))
       node.append(strong)
     } else {
-      node.append(document.createTextNode(one.text))
+      node.append(breakableText(one.text))
     }
   }
 }

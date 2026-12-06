@@ -98,6 +98,9 @@ process.stdin.on('data', (chunk) => {
         setTimeout(() => {
           usageFile(sessionId, { steps: plan.steps, last: { turn: 1, step: 3, buckets: {} }, boundary: closedBoundary(1), seq: 20 })
         }, plan.delay)
+      } else if (plan.mode === 'fail') {
+        usageFile(sessionId, { steps: plan.steps.slice(0, 2), last: { turn: 1, step: 2, buckets: {} }, boundary: openBoundary(1), seq: 10 })
+        send({ jsonrpc: '2.0', id: id, error: { code: -32603, message: 'Internal error' } })
       } else if (plan.mode === 'never') {
         usageFile(sessionId, { steps: plan.steps.slice(0, 2), last: { turn: 1, step: 2, buckets: {} }, boundary: openBoundary(1), seq: 10 })
         send({ jsonrpc: '2.0', id: id, result: { stopReason: 'end_turn' } })
@@ -208,6 +211,24 @@ describe('usage waits for the file to catch up', { concurrency: 1 }, () => {
     assert.match(stale[0], /^usage stale \d+ms step 2$/)
   })
 
+  test('a round that errors out still reports what it used (the gateway already charged it), without waiting long', { timeout: 60_000 }, async () => {
+    const events = []
+    const logs = []
+    const handle = runTask(fakeOptions({ mode: 'fail', steps: STEPS }, {
+      onEvent: event => events.push(event),
+      onLog: line => logs.push(line),
+    }))
+    const end = await handle.done
+    assert.equal(end.status, 'error', JSON.stringify(events))
+    const usage = usageEvent(events)
+    assert.equal(usage?.inputTokens, 4, logs.join('\n'))
+    assert.equal(usage?.outputTokens, 6)
+    // 出错、停下时只等一小下，不按做完的三秒等（日志里写着等了多久）
+    const stale = logs.find(line => line.startsWith('usage stale'))
+    assert.ok(stale, logs.join('\n'))
+    assert.ok(Number(/^usage stale (\d+)ms/.exec(stale)[1]) < 1_000, stale)
+  })
+
   test('a file written before the turn ends is used as is', { timeout: 60_000 }, async () => {
     const events = []
     const logs = []
@@ -243,6 +264,22 @@ describe('usage waits for the file to catch up', { concurrency: 1 }, () => {
     assert.equal(usage?.inputTokens, 3)
     assert.equal(usage?.outputTokens, 4)
     assert.equal(logs.some(line => line.startsWith('usage caught up')), true, logs.join('\n'))
+  })
+
+  test('a continued session stopped before the baseline is read reports nothing (not the whole history again)', { timeout: 60_000 }, async () => {
+    const options = fakeOptions({ mode: 'ontime', steps: STEPS }, { sessionId: 'fake-usage' })
+    writeUsageFile(options.lowRoot, 'fake-usage', {
+      totals: { uncachedInputTokens: 100, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      last: { turn: 5, step: 1, buckets: {} },
+      boundary: { openTurnStartSeq: null, lastStepStartSeq: 1, lastStepBoundary: { kind: 'end', seq: 4 }, lastTurn: 5 },
+    })
+    const events = []
+    options.onEvent = event => events.push(event)
+    const handle = runTask(options)
+    handle.cancel()
+    const end = await handle.done
+    assert.equal(end.status, 'cancelled', JSON.stringify(events))
+    assert.equal(usageEvent(events), undefined, JSON.stringify(events))
   })
 
   test('three real steps add up to one usage event', { timeout: 180_000 }, async () => {

@@ -8,7 +8,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { after, describe } from 'node:test'
 import { payloadLayout, runTask } from '../../app/dsh/index.mjs'
+import * as sweepModule from '../../app/dsh/temp-sweep.mjs'
 import { STALE_MS, isLeftover, newestMtime, startSweep, sweepPending, sweepTemp } from '../../app/dsh/temp-sweep.mjs'
+
+const PREVIEW_STALE_MS = sweepModule.PREVIEW_STALE_MS
+const staleMsFor = (name) => (typeof sweepModule.staleMsFor === 'function' ? sweepModule.staleMsFor(name) : undefined)
 import { startFake } from './fake-messages.mjs'
 
 const roots = []
@@ -96,6 +100,25 @@ describe('收拾 dsh 的临时目录', { concurrency: 1 }, () => {
     assert.deepEqual(out.skipped.sort(), ['libreoffice-kit-Ab12Cd', '模型脚本的临时文件.txt'])
     assert.deepEqual(out.failed, [])
     assert.deepEqual(readdirSync(dir).sort(), ['dsh-spill-NewOne', 'libreoffice-kit-Ab12Cd', 'retry-task-2.log', '模型脚本的临时文件.txt'])
+  })
+
+  test('预览渲出来的图（sidemate-preview-XXXXXX）也收：放了一小时以上就删（不等一天：桌伴起来时没有开着的预览窗）', async () => {
+    assert.equal(isLeftover('sidemate-preview-a1B2c3'), true)
+    for (const name of ['sidemate-preview-', 'sidemate-preview-abc', 'sidemate-preview-a1B2c3d', 'sidemate-preview-cache']) {
+      assert.equal(isLeftover(name), false, name)
+    }
+    assert.equal(staleMsFor('sidemate-preview-a1B2c3'), PREVIEW_STALE_MS)
+    assert.equal(staleMsFor('dsh-spill-mcwIwS'), STALE_MS)
+    assert.ok(PREVIEW_STALE_MS <= 60 * 60 * 1000)
+    const dir = tempDir()
+    const hourAgo = new Date(NOW - PREVIEW_STALE_MS - 60_000)
+    file(dir, 'sidemate-preview-Old001/image-0001.png', hourAgo)
+    file(dir, 'sidemate-preview-New001/image-0001.png', FRESH)
+    file(dir, 'dsh-spill-Hour01/out.log', hourAgo)
+    const out = await sweepTemp({ dir, now: NOW })
+    assert.deepEqual(out.removed, ['sidemate-preview-Old001'])
+    assert.deepEqual(out.kept.sort(), ['dsh-spill-Hour01', 'sidemate-preview-New001'])
+    assert.equal(existsSync(join(dir, 'sidemate-preview-Old001')), false)
   })
 
   test('dsh-acl-locks 再旧也不碰：几个 dsh 共用的锁', async () => {

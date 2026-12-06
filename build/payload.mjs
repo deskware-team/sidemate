@@ -16,7 +16,23 @@ const LOCK_MIRROR = 'https://cdn.jsdelivr.net/gh/deepseek-ai/deepseek-harness@ds
 // 换版本时两个一起改，build/licenses.mjs 照 NODE_VERSION 这一行认版本。
 export const NODE_VERSION = '24.22.3'
 export const NODE_SHA256 = 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
+// 随包 Python 照 dsh 自己的锁文件整份装（Office 那几个、numpy、pandas 和它们的依赖；12-03：尽量靠 dsh）。
+// 这几个 Office 包只用来核对锁文件里该有的都有
 const OFFICE = ['python-docx', 'lxml', 'typing-extensions', 'python-pptx', 'pillow', 'xlsxwriter', 'openpyxl', 'et-xmlfile']
+
+// dsh 的锁文件里没有画图库：matplotlib 和它不在锁文件里的依赖另外钉（跟 pypdf 一样校验后解进 site-packages）。
+// shortcut: 只钉了 win-x64 的 wheel（matplotlib、contourpy、fonttools、kiwisolver 分平台编译），别的平台的开发包不带画图库；要在 mac/linux 上画图时再钉那几个平台的
+export const PLOT_WHEELS = {
+  'win-x64': [
+    { name: 'matplotlib', version: '3.11.2', url: 'https://files.pythonhosted.org/packages/04/93/0d239bde12b308262265c2d98909b2f0ecad2b5deeae96241642e822e9c7/matplotlib-3.11.2-cp312-cp312-win_amd64.whl', sha256: 'c5c1c68ee401fc98271263410f0e5ce88285abacf7627132914e8adf3d70ff43' },
+    { name: 'contourpy', version: '1.4.0', url: 'https://files.pythonhosted.org/packages/50/a9/dab08786bb4d77ef9a046b3c1be923be4e73c5d07d91f5a54e8ea9b09e41/contourpy-1.4.0-cp312-cp312-win_amd64.whl', sha256: '6e697d94e69f499ff6bebb899cae97a58d5d14f0e1fe9568b43a0248d2f9af8c' },
+    { name: 'cycler', version: '0.12.1', url: 'https://files.pythonhosted.org/packages/e7/05/c19819d5e3d95294a6f5947fb9b9629efb316b96de511b418c53d245aae6/cycler-0.12.1-py3-none-any.whl', sha256: '85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30' },
+    { name: 'fonttools', version: '4.69.1', url: 'https://files.pythonhosted.org/packages/37/a4/c64ac8a6259a43b00e1690898d25df897cc6ccdd61b3336c49048ed7e5bc/fonttools-4.69.1-cp312-cp312-win_amd64.whl', sha256: 'fc373eed76df520e33cdc37709f0e86c2b519a54faa0e84e7d9f772ce88d063a' },
+    { name: 'kiwisolver', version: '1.5.1', url: 'https://files.pythonhosted.org/packages/6e/7c/7b210498f9f92e1cd7855f260fa69ef056881087b199ee20c208f0e4189a/kiwisolver-1.5.1-cp312-cp312-win_amd64.whl', sha256: '06a6917674de9e0fe3f66f5430787f59a9f2ddb64af9b714eaec547e29ef5c19' },
+    { name: 'packaging', version: '26.4', url: 'https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl', sha256: '81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2' },
+    { name: 'pyparsing', version: '3.3.3', url: 'https://files.pythonhosted.org/packages/38/bb/d215ee7c73b61497b28a5503f9f53523f294fcc936762b7caf90e0c1c2b5/pyparsing-3.3.3-py3-none-any.whl', sha256: 'ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4' },
+  ],
+}
 
 // runtime lock 里没有 pypdf：钉 6.1.1，跟 office wheel 一样校验后解进 site-packages。
 export const PYPDF_WHEEL = {
@@ -48,26 +64,26 @@ export function selectWheels(lock, target) {
   const picked = []
   for (const wheel of [...lock.targets[target].wheels, ...lock.wheels]) {
     const key = wheelKey(wheel.url)
-    if (!OFFICE.includes(key) || seen.has(key)) continue
+    if (seen.has(key)) continue
     seen.add(key)
     picked.push(wheel)
   }
-  const missing = OFFICE.filter(name => !seen.has(name))
+  const wanted = [...OFFICE, ...Object.keys(lock.pythonPackages ?? {}).map(normPkg)]
+  const missing = [...new Set(wanted)].filter(name => !seen.has(name))
   if (missing.length) throw new Error(`missing wheels: ${missing.join(', ')}`)
   return picked
 }
 
-export function officePackages(lock) {
-  const out = {}
-  for (const [name, version] of Object.entries(lock.pythonPackages)) {
-    if (OFFICE.includes(normPkg(name))) out[name] = version
-  }
-  if (Object.keys(out).length !== OFFICE.length) throw new Error('lock is missing an office package')
+export function runtimePackages(lock) {
+  const out = { ...lock.pythonPackages }
+  const names = Object.keys(out).map(normPkg)
+  if (OFFICE.some(name => !names.includes(name))) throw new Error('lock is missing an office package')
   return out
 }
 
-export function bundledPackages(lock) {
-  return { ...officePackages(lock), pypdf: PYPDF_WHEEL.version }
+export function bundledPackages(lock, target = hostTarget()) {
+  const plot = Object.fromEntries((PLOT_WHEELS[target] ?? []).map(wheel => [wheel.name, wheel.version]))
+  return { ...runtimePackages(lock), pypdf: PYPDF_WHEEL.version, ...plot }
 }
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -156,6 +172,16 @@ function stripPython(root) {
   walk(root)
 }
 
+// 库自带的测试（pandas 12 MB、numpy、matplotlib 加起来约 21 MB）用不上；numpy.testing、pandas._testing 是另外的目录，不受影响
+function dropTests(dir) {
+  for (const ent of readdirSync(dir, { withFileTypes: true })) {
+    if (!ent.isDirectory()) continue
+    const path = join(dir, ent.name)
+    if (ent.name === 'tests') rmSync(path, { recursive: true, force: true })
+    else dropTests(path)
+  }
+}
+
 function sitePackages(root, version, windows) {
   if (windows) return join(root, 'Lib', 'site-packages')
   const minor = version.split('.').slice(0, 2).join('.')
@@ -178,17 +204,19 @@ async function preparePython(lock, target) {
   mkdirSync(site, { recursive: true })
   for (const wheel of selectWheels(lock, target)) unzip(await downloadChecked(wheel.url, wheel.sha256), site)
   unzip(await downloadChecked(PYPDF_WHEEL.url, PYPDF_WHEEL.sha256), site)
+  for (const wheel of PLOT_WHEELS[target] ?? []) unzip(await downloadChecked(wheel.url, wheel.sha256), site)
+  dropTests(site)
   const manifest = {
     desktopVersion: '0.1.0',
     platform: windows ? 'win32' : target.startsWith('linux-') ? 'linux' : 'darwin',
     arch: target.endsWith('-arm64') ? 'arm64' : 'x64',
     python: lock.pythonVersion,
-    pythonPackages: bundledPackages(lock),
+    pythonPackages: bundledPackages(lock, target),
   }
   writeFileSync(join(dest, 'runtime.json'), `${JSON.stringify(manifest, null, 2)}\n`)
   if (target === hostTarget()) {
     const bin = windows ? join(dest, 'python.exe') : join(dest, 'bin', 'python3')
-    run(bin, ['-I', '-c', 'import docx, pptx, openpyxl, pypdf'])
+    run(bin, ['-I', '-c', `import docx, pptx, openpyxl, pypdf, numpy, pandas${PLOT_WHEELS[target] ? ', matplotlib' : ''}`])
   }
 }
 

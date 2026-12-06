@@ -16,7 +16,7 @@
     --font-stack: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
     --island-w: 112px;
     --island-h: 30px;
-    --line-h: 4px;   /* 收成细线时那根线的高（跟小岛大小那档一起走） */
+    --line-h: 12px;  /* 全屏时收起的那截小把手的高（跟小岛大小那档一起走） */
     --eye-zone: 56px;   /* 表情区宽：收着时是整条，冒一行时是左边这一段 */
     --zone-gap: 8px;    /* 两区之间的空 */
     --pad-right: 16px; /* 右边留 16 */
@@ -26,8 +26,10 @@
     --dot-size: 6px;
     --eye-shift: 28;   /* 展开时眼睛往左挪多少 px：pet.js 按这一档小岛算（整条宽的一半 − 表情区宽的一半） */
     --eye-u: 1;        /* SVG 单位换成 px：这一档小岛的比例（1:1 是 1） */
-    --expand-ms: 240ms;  /* 跟壳里张开窗口同一个时长（theme.expandMs） */
-    --collapse-ms: 200ms; /* 跟壳里收起窗口同一个时长（theme.collapseMs） */
+    --expand-ms: 240ms;  /* 长宽的时长（theme.expandMs）：眼睛挪过去和条变宽同一条 */
+    --collapse-ms: 200ms; /* 收窄的时长（theme.collapseMs）：眼睛挪回来和条收窄同一条 */
+    --scene-ms: 160ms;   /* 接文件、细线那两下（theme.sceneMs） */
+    --strip-w: 112px;   /* 看得见的岛有多宽：跟场景走（pet.js 按壳带来的宽改） */
   }
   html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; user-select: none; }
   body {
@@ -49,20 +51,39 @@
      Windows 给透明无边框的窗垫了最小高（要 30 实得 36，100% 缩放时垫到 71），
      底色要是铺满整个窗，眼睛和字就都偏上：排版是按主题的 30 算的，落在更高的窗里。
      窗外多出来的那一截是透明的，看得见的小条还是 30。 */
+  /* 看得见的岛：窗口只在开合那一瞬改一次大小（壳里 resize.mjs），条自己在窗里
+     用 CSS 过渡长宽 / 收窄——居中对齐，从中间往两边长，跟眼睛挪过去同一个时长、同一条曲线 */
   #strip {
     position: absolute; left: 0; top: 0; right: 0;
+    width: var(--strip-w); margin-left: auto; margin-right: auto;
     height: var(--island-h);
     background: var(--ink);
     border-radius: 10px;
     overflow: hidden;
+    transition: width var(--collapse-ms) var(--curve-in);
   }
-  /* 被点那一下：缩到 0.96 再弹回（80ms 缩 + 120ms 回） */
-  #strip.press { transform: scale(var(--press-scale, .96)); transition: transform 80ms var(--curve-out); }
-  #strip.press-back { transform: scale(1); transition: transform 120ms var(--curve-out); }
-  /* 收成细线的时候：整条就是那根线。
-     墨色只画那根线那么高，下面透明——不然窗被 Windows 垫高的那一截也是墨的，
-     全屏放 PPT 时顶上就挂着一块黑。 */
-  body[data-scene="line"] #strip { height: var(--line-h); border-radius: 2px; }
+  /* 长宽 / 收窄跟场景走：张开 240ms 出来曲线，接文件 160ms，收起 200ms 收回曲线 */
+  body[data-scene="expanded"] #strip { transition: width var(--expand-ms) var(--curve-out); }
+  body[data-scene="tray"] #strip { transition: width var(--scene-ms) var(--curve-out); }
+  /* 贴着屏幕边长开那一帧（居中长会跳位）、拖着走、换小岛大小那档：一落到位，不过渡 */
+  #strip.snap, #strip.snap * { transition: none !important; }
+  body[data-dragging] #strip { transition: none !important; }
+  /* 被点那一下：缩到 0.96 再弹回（80ms 缩 + 120ms 回）。前面带 body：跟上面按场景写的 transition 一样分量、写在后面，
+     张开着、接文件时点也有回弹（光写 #strip.press 会被 body[data-scene] #strip 盖掉） */
+  body #strip.press { transform: scale(var(--press-scale, .96)); transition: transform 80ms var(--curve-out); }
+  body #strip.press-back { transform: scale(1); transition: transform 120ms var(--curve-out); }
+  /* 全屏程序在前台时收起来：顶边挂一截小把手，露两只不动的小眼睛（4 像素的线太难找，用户以为程序没了；
+     眼睛不眨不动，放 PPT、看视频时不抢眼）。墨色只画把手那么高，下面透明——不然窗被 Windows 垫高的
+     那一截也是墨的，全屏放 PPT 时顶上就挂着一块黑。 */
+  body[data-scene="line"] #strip { height: var(--line-h); border-radius: 0 0 6px 6px; transition: width var(--scene-ms) var(--curve-out); }
+  body[data-scene="line"] #strip::before, body[data-scene="line"] #strip::after {
+    content: ''; position: absolute; top: 50%;
+    width: calc(4px * var(--eye-u)); height: calc(4px * var(--eye-u));
+    margin: calc(-2px * var(--eye-u)) 0 0 calc(-2px * var(--eye-u));
+    border-radius: 50%; background: var(--eye); opacity: .85;
+  }
+  body[data-scene="line"] #strip::before { left: calc(50% - 6px * var(--eye-u)); }
+  body[data-scene="line"] #strip::after { left: calc(50% + 6px * var(--eye-u)); }
 
   /* 眼睛：1:1 时两只眼睛中心在 x=46、x=66、y=15。
      每只眼睛一个 <g>（pet.js 每帧写 translate + scale），里面一个椭圆（上下眼皮用 clip-path）
@@ -81,7 +102,7 @@
   .lid { fill: none; stroke: var(--eye); stroke-width: 1.4; stroke-linecap: round; }
   /* 拖着走的 > < 是折线：2.2 宽、圆头圆角、不填充（frame.shape 为 'drag' 时只显示它们） */
   .sh-drag { fill: none; stroke: var(--eye); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-  /* 展开时眼睛从整条正中滑到左边表情区的正中，跟壳里改窗口大小同一个时长、同一条曲线：
+  /* 展开时眼睛从整条正中滑到左边表情区的正中，跟条变宽同一个时长、同一条曲线：
      张开 240ms 出来曲线，收起 200ms 收回曲线 */
   #eye-shift { transition: transform var(--collapse-ms) var(--curve-in); }
   body[data-scene="expanded"] #eye-shift,

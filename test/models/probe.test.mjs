@@ -185,7 +185,8 @@ test('a 401 list is a bad key and stops right there', async () => {
     kind: 'key',
     code: 'Si401',
     raw: '{"error":"bad key ***"}',
-    message: '密钥无效 · Si401 错误，bad key ***',
+    // 第一眼只摆人话：英文原文留在 raw 里（设置和首次运行收进「详情」）
+    message: '密钥不对，看看是不是复制全了 · Si401 错误',
   })
   assert.equal(f.calls.length, 1)
 })
@@ -199,7 +200,7 @@ test('a 402 chat：照 HTTP 码报，厂商原话原样摆出来', async () => {
     fetchImpl: f.fetchImpl,
   })
   seen.push(result)
-  assert.deepEqual(result, { ok: false, kind: 'other', code: 'Si402', raw: '{"error":{"message":"no balance"}}', message: '测试失败 · Si402 错误，no balance' })
+  assert.deepEqual(result, { ok: false, kind: 'other', code: 'Si402', raw: '{"error":{"message":"no balance"}}', message: '测试失败 · Si402 错误' })
 })
 
 test('a 429 是忙：只看状态码，回包里写什么都不改', async () => {
@@ -226,7 +227,7 @@ test('a 429 是忙：只看状态码，回包里写什么都不改', async () =>
     kind: 'busy',
     code: 'Si429',
     raw: 'rate limited, retry later',
-    message: '服务繁忙 · Si429 错误，rate limited, retry later',
+    message: '服务繁忙 · Si429 错误',
   })
 })
 
@@ -244,7 +245,7 @@ test('a 404 chat means wrong address or model name', async () => {
     kind: 'address',
     code: 'Si404',
     raw: '{"error":{"message":"model not found"}}',
-    message: '地址或模型名错误 · Si404 错误，model not found',
+    message: '地址或模型名错误 · Si404 错误',
   })
 })
 
@@ -257,14 +258,14 @@ test('那边回了 HTTP 码，码就是它回的那个（400、403、500）', as
     kind: 'address',
     code: 'Si400',
     raw: '{"error":{"message":"bad request"}}',
-    message: '地址或模型名错误 · Si400 错误，bad request',
+    message: '地址或模型名错误 · Si400 错误',
   })
   const forbidden = fake([respond(200, OPENAI_LIST), respond(403, 'no access')])
   const two = await probeEndpoint({ protocol: 'openai', baseUrl: 'https://api.side.example/v1', key: KEY, fetchImpl: forbidden.fetchImpl })
   seen.push(two)
   assert.equal(two.kind, 'key')
   assert.equal(two.code, 'Si403')
-  assert.match(two.message, /^密钥无效 · Si403 错误/)
+  assert.match(two.message, /^密钥不对，看看是不是复制全了 · Si403 错误/)
   const broken = fake([respond(200, OPENAI_LIST), respond(500, 'oops')])
   const three = await probeEndpoint({ protocol: 'openai', baseUrl: 'https://api.side.example/v1', key: KEY, fetchImpl: broken.fetchImpl })
   seen.push(three)
@@ -457,4 +458,45 @@ test('DeepSeek 密钥框空着点「测试并保存」：一个请求都不发�
     assert.equal(result.code, 'Si101')
     assert.equal(result.message, '密钥未填写 · Si101 错误')
   }
+})
+
+test('密钥里有中文、全角字或空格：不发请求，直接说格式不对（以前被 fetch 抛错当成「连接失败」）', async () => {
+  for (const key of ['随便一串字', 'ｓｋ－１２３', 'sk-abc def', 'sk-abc，def']) {
+    const f = fake([])
+    const result = await probeDeepseek({ key, fetchImpl: f.fetchImpl })
+    seen.push(result)
+    assert.equal(f.calls.length, 0, `${key}：不连 DeepSeek`)
+    assert.deepEqual(result, { ok: false, kind: 'format', code: '', raw: '', message: '密钥格式不对：里面有中文、全角字符或空格，重新复制一遍' })
+  }
+  // 头尾的空格不算（存之前会去掉）
+  const f = fake([respond(404), respond(200, ANTHROPIC_REPLY)])
+  assert.equal((await probeDeepseek({ key: `  ${KEY}  `, fetchImpl: f.fetchImpl })).ok, true)
+})
+
+test('接口地址不像网址：不发请求，说网址不对（文案表里那句）', async () => {
+  for (const baseUrl of ['不是网址', 'api.side.example/v1', 'ftp://api.side.example', '']) {
+    const f = fake([])
+    const result = await probeEndpoint({ protocol: 'openai', baseUrl, key: KEY, model: 'side-chat', fetchImpl: f.fetchImpl })
+    seen.push(result)
+    assert.equal(f.calls.length, 0, `${baseUrl}：不发请求`)
+    assert.deepEqual(result, { ok: false, kind: 'url', code: '', raw: '', message: '网址格式错误' })
+  }
+})
+
+test('DeepSeek 回 401：第一眼说「密钥不对，看看是不是复制全了」，英文原文和 request_id 只在 raw 里', async () => {
+  const said = '{"error":{"message":"Authentication Fails, Your api key: ****cdef is invalid","type":"authentication_error"},"request_id":"fe55f8b1-e2aa"}'
+  const f = fake([respond(401, said)])
+  const result = await probeDeepseek({ key: KEY, fetchImpl: f.fetchImpl })
+  seen.push(result)
+  assert.equal(result.message, '密钥不对，看看是不是复制全了 · Si401 错误')
+  assert.match(result.raw, /Authentication Fails/)
+  assert.match(result.raw, /fe55f8b1/)
+})
+
+test('服务商说的是中文：第一眼照摆，request_id 去掉', async () => {
+  const f = fake([respond(200, OPENAI_LIST), respond(429, '{"error":{"message":"该模型当前访问量过大 (request_id: 0b909ecd-30aa)"}}')])
+  const result = await probeEndpoint({ protocol: 'openai', baseUrl: 'https://api.side.example/v1', key: KEY, fetchImpl: f.fetchImpl })
+  seen.push(result)
+  assert.equal(result.message, '服务繁忙 · Si429 错误，该模型当前访问量过大')
+  assert.match(result.raw, /0b909ecd/)
 })

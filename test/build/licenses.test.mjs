@@ -3,7 +3,27 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { compare, normalizeLicense, normalizeName, npmLicense, parseDeclared, renderList, syncList } from '../../build/licenses.mjs'
+import { compare, normalizeLicense, normalizeName, npmLicense, parseDeclared, renderList, scanPython, syncList } from '../../build/licenses.mjs'
+
+// License 字段写的是许可正文第一行（numpy、matplotlib）或「Dual License」时改看分类；像许可证名字的照用
+test('python license falls back to classifiers when the License field is prose', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sidemate-lic-'))
+  try {
+    const add = (name, lines) => {
+      const dir = join(root, 'python', 'Lib', 'site-packages', `${name}-1.0.dist-info`)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'METADATA'), [`Name: ${name}`, 'Version: 1.0', ...lines, ''].join('\n'))
+    }
+    add('prose', ['License: Copyright (c) 2005-2025, NumPy Developers.', 'Classifier: License :: OSI Approved :: BSD License'])
+    add('dual', ['License: Dual License', 'Classifier: License :: OSI Approved :: BSD License', 'Classifier: License :: OSI Approved :: Apache Software License'])
+    add('plain', ['License: BSD-2-Clause', 'Classifier: License :: OSI Approved :: BSD License'])
+    add('spdx', ['License-Expression: Apache-2.0 OR BSD-2-Clause', 'License: whatever'])
+    const got = Object.fromEntries(scanPython(root).map((item) => [item.name, item.license]))
+    assert.deepEqual(got, { prose: 'BSD-3-Clause', dual: 'BSD-3-Clause AND Apache-2.0', plain: 'BSD-2-Clause', spdx: 'Apache-2.0 OR BSD-2-Clause' })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 test('package names normalize underscores and case', () => {
   assert.equal(normalizeName('et_xmlfile'), 'et-xmlfile')

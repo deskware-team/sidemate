@@ -8,6 +8,7 @@
      里面的网页继承本页的 CSP，内联样式和脚本要靠这一条才跑得起来。 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; frame-src 'self' file:; font-src 'self'; connect-src 'none'">
 <title data-t="preview.title"></title>
+<link rel="stylesheet" href="../assets/press.css">
 <link rel="stylesheet" href="page.css">
 <div id="winbar">
   <span id="win-title" data-t="preview.title"></span>
@@ -16,12 +17,12 @@
 <main>
   <nav id="files">
     <section class="group" id="done-group">
-      <h2><span data-t="preview.groupDone"></span><span class="group-count" id="done-count"></span></h2>
+      <h2><button class="group-toggle" type="button"><span data-t="preview.groupDone"></span><span class="group-count" id="done-count"></span></button></h2>
       <ul id="done-list"></ul>
     </section>
     <div class="divider" id="files-divider" hidden></div>
     <section class="group" id="material-group">
-      <h2><span data-t="preview.groupMaterial"></span><span class="group-count" id="material-count"></span></h2>
+      <h2><button class="group-toggle" type="button"><span data-t="preview.groupMaterial"></span><span class="group-count" id="material-count"></span></button></h2>
       <ul id="material-list"></ul>
     </section>
   </nav>
@@ -37,10 +38,18 @@
         <button id="btn-save" class="btn" type="button" data-t="preview.saveAs"></button>
       </div>
     </header>
+    <div id="findbar" hidden>
+      <input id="find-input" type="text" data-t-placeholder="preview.findPlaceholder">
+      <span id="find-count"></span>
+      <button id="find-prev" class="zbtn" type="button" data-t-title="preview.findPrev">↑</button>
+      <button id="find-next" class="zbtn" type="button" data-t-title="preview.findNext">↓</button>
+      <button id="find-close" class="zbtn" type="button" data-t-title="preview.findClose">×</button>
+    </div>
     <div id="canvas">
       <p id="loading" data-t="preview.loading" hidden></p>
       <div id="content"></div>
     </div>
+    <p id="toast" hidden></p>
     <footer id="foot">
       <div id="sheets"></div>
       <span id="pages"></span>

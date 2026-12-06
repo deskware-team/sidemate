@@ -254,7 +254,7 @@ test('MCP 弹窗：「本机程序」那一页填程序、参数和环境变量�
   try {
     findByText(h.dialog, '本机程序').dispatch('click')
     const inputs = findAll(h.dialog, (one) => one.tagName === 'INPUT' || one.tagName === 'TEXTAREA')
-    const command = inputs.find((one) => one.getAttribute('placeholder') === '完整路径，或 npx 这类能直接运行的名字')
+    const command = inputs.find((one) => one.getAttribute('placeholder') === '程序的完整路径，或服务商说明里写的启动命令')
     assert.ok(command, '有程序那一格')
     command.value = 'C:\\tools\\search.exe'
     const area = inputs.find((one) => one.tagName === 'TEXTAREA' && one.parentNode && (one.parentNode.children || []).some((kid) => kid.textContent === '参数（一行一个，选填）'))
@@ -324,7 +324,7 @@ test('MCP 弹窗：粘贴一个服务填回「填写网址」那一页，请求�
   const h = harness(NEW_FORM, { parse: async () => ({ entries: [entry], problems: [] }) })
   try {
     findByText(h.dialog, '粘贴配置').dispatch('click')
-    const area = findAll(h.dialog, (one) => one.tagName === 'TEXTAREA').find((one) => one.getAttribute('placeholder') === '贴上服务商给的 mcpServers 配置，整段或其中一条都行')
+    const area = findAll(h.dialog, (one) => one.tagName === 'TEXTAREA').find((one) => one.getAttribute('placeholder') === '贴上服务商给的那段配置，整段或其中一条都行')
     area.value = '{"mcpServers": {}}'
     area.dispatch('input')
     await new Promise((resolve) => setTimeout(resolve, 400))
@@ -351,7 +351,7 @@ test('MCP 弹窗：新加时粘贴好几个服务，留在粘贴那一页，一�
   })
   try {
     findByText(h.dialog, '粘贴配置').dispatch('click')
-    const area = findAll(h.dialog, (one) => one.tagName === 'TEXTAREA').find((one) => one.getAttribute('placeholder') === '贴上服务商给的 mcpServers 配置，整段或其中一条都行')
+    const area = findAll(h.dialog, (one) => one.tagName === 'TEXTAREA').find((one) => one.getAttribute('placeholder') === '贴上服务商给的那段配置，整段或其中一条都行')
     area.value = '{"mcpServers": {}}'
     area.dispatch('input')
     await new Promise((resolve) => setTimeout(resolve, 400))
@@ -395,10 +395,52 @@ test('MCP 弹窗：连点几下也只开一个；关了以后能再开', () => {
   }
 })
 
+// 弹窗开着的时候再点一次「＋ 加一个 MCP」：第二个面板不叠出来，
+// 第一个面板也不被换掉（用户填了一半的东西还在）。
+test('MCP 弹窗开着时再开一次：不叠第二个面板，第一个面板原样留着', () => {
+  const doc = makeDocument()
+  global.document = doc
+  global.window = { settings: { abilitiesParse: async () => ({ entries: [], problems: [] }) }, confirm: () => true }
+  try {
+    const first = { ...NEW_FORM, name: '第一个' }
+    const second = { ...NEW_FORM, name: '第二个' }
+    openMcpDialog({ form: first })
+    const dialog = doc.body.children[0]
+    // 第一个面板填了名字
+    const nameInput = findAll(dialog, (one) => one.tagName === 'INPUT').find((one) => one.value === '第一个')
+    assert.ok(nameInput, '第一个面板里有名字那一格')
+    nameInput.value = '改过的名字'
+    // 弹窗还开着的时候又点了一次
+    openMcpDialog({ form: second })
+    assert.equal(doc.body.children.length, 1, '没有第二个面板叠上来')
+    assert.equal(doc.body.children[0], dialog, '还是原来那个面板')
+    const names = findAll(dialog, (one) => one.tagName === 'INPUT').map((one) => one.value)
+    assert.ok(names.includes('改过的名字'), '第一个面板里填的东西没丢')
+    assert.equal(names.includes('第二个'), false, '第二个面板没开出来')
+  } finally {
+    cleanup()
+  }
+})
+
 test('能力页的代码里不再有「下一步接上」这句占位话', () => {
   for (const file of ['app/settings/abilities-view.js', 'app/settings/abilities.mjs']) {
     const text = readFileSync(resolve(appRoot, file), 'utf8')
     assert.equal(text.includes('下一步接上'), false, `${file} 里不再写「下一步接上」`)
     assert.equal(text.includes('再加一个请求头'), false, `${file} 里不再写「再加一个请求头」`)
+  }
+})
+
+test('外部工具弹窗（P2-1、P2-2）：界面上不写 MCP、mcpServers、npx；有「取消」，点了就关', () => {
+  const h = harness(NEW_FORM)
+  try {
+    const shown = findAll(h.dialog, () => true).flatMap((one) => [one.textContent || '', one.getAttribute?.('placeholder') || '', one.getAttribute?.('title') || ''])
+    for (const word of ['MCP', 'mcpServers', 'npx']) assert.equal(shown.some((text) => text.includes(word)), false, `弹窗里出现了 ${word}`)
+    assert.ok(findByText(h.dialog, '添加外部工具'), '标题叫「添加外部工具」')
+    const cancel = findByText(h.dialog, '取消')
+    assert.ok(cancel, '有「取消」')
+    cancel.dispatch('click')
+    assert.equal(h.doc.body.children.length, 0, '点「取消」弹窗关了')
+  } finally {
+    cleanup()
   }
 })

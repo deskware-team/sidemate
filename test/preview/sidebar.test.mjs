@@ -5,9 +5,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { nameParts, rowNote, rowTitle, sortGroups } from '../../app/preview/model.mjs'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../app/preview/page.css', import.meta.url)), 'utf8')
 const PAGE = readFileSync(fileURLToPath(new URL('../../app/preview/page.js', import.meta.url)), 'utf8')
+const VIEWS = readFileSync(fileURLToPath(new URL('../../app/preview/page-views.js', import.meta.url)), 'utf8')
 
 // 每种类型的底色和字色
 const KIND_COLORS = {
@@ -72,6 +74,65 @@ test('分组标题：名字 + 个数', () => {
 test('一组没有文件就整组藏起来（标题、个数、列表都不显示）', () => {
   assert.match(PAGE, /doneGroup\.hidden\s*=\s*!meta\.showDone/)
   assert.match(PAGE, /materialGroup\.hidden\s*=\s*!meta\.showMaterial/)
+})
+
+test('名字、说明太长截成「…」：行上有系统提示，一行全名一行全的说明', () => {
+  const name = '十一月报销单-扫描件-第二版-最终版.pdf'
+  assert.equal(rowTitle(name, rowNote('pdf', true, true)), `${name}\nPDF · 文件已移动或删除`)
+  assert.equal(rowTitle('报告.docx', 'Word'), '报告.docx\nWord')
+  assert.equal(rowTitle('报告.docx', ''), '报告.docx')
+  // 页面：每一行挂上 title（跟行里显示的说明是同一句；行在 page-views.js 里建）
+  assert.match(VIEWS, /row\.title = rowTitle\(one\.name, note\.textContent\)/)
+  // 上条的文件名也一样
+  assert.match(PAGE, /els\.name\.title = text/)
+  // 名字截中间（前一截省略、后一截一直显示），说明还是截成「…」
+  assert.match(CSS, /\.row-name \.head \{[^}]*text-overflow:\s*ellipsis/)
+  assert.match(CSS, /\.row-name \.tail \{[^}]*flex:\s*none/)
+  assert.match(CSS, /\.row-note \{[^}]*text-overflow:\s*ellipsis/)
+})
+
+test('长名字截中间、留结尾：「关于二〇二六…（终稿）.docx」；标题条换行显示全名', () => {
+  const base = '关于二〇二六年度第四季度全市重点项目建设推进情况及下一步工作安排的报告'
+  assert.deepEqual(nameParts(`${base}（终稿）.docx`), { head: base, tail: '（终稿）.docx' })
+  assert.deepEqual(nameParts(`${base}（征求意见稿）.docx`), { head: base, tail: '（征求意见稿）.docx' })
+  // 没有括号：留扩展名和前面 4 个字
+  assert.deepEqual(nameParts(`${base}.docx`), { head: base.slice(0, -4), tail: `${base.slice(-4)}.docx` })
+  // 短名字不拆
+  assert.deepEqual(nameParts('报告.docx'), { head: '报告.docx', tail: '' })
+  assert.deepEqual(nameParts('没有扩展名的很长很长很长的名字'), { head: '没有扩展名的很长很长很', tail: '长的名字' })
+  // 拼回去就是原名
+  for (const name of [`${base}（终稿）.docx`, 'a.b.c.d.pptx', '[v2]草稿-第三版-修改.md', '']) {
+    const parts = nameParts(name)
+    assert.equal(parts.head + parts.tail, name)
+  }
+  assert.match(VIEWS, /const parts = nameParts\(one\.name\)/)
+  assert.doesNotMatch(CSS.split('}').find((one) => one.includes('#head-name {')), /white-space:\s*nowrap|text-overflow/)
+  assert.match(CSS, /#head-name \{[^}]*overflow-wrap:\s*anywhere/)
+})
+
+test('成品按时间倒序（模型刚做好的在最上面）；两组能折起来；选中的那一行滚到看得见', () => {
+  const sorted = sortGroups({ done: [{ name: 'a', mtime: 1 }, { name: 'c', mtime: 3 }, { name: 'b', mtime: 2 }], material: [{ name: 'z' }, { name: 'y' }] })
+  assert.deepEqual(sorted.done.map((one) => one.name), ['c', 'b', 'a'])
+  assert.deepEqual(sorted.material.map((one) => one.name), ['z', 'y'])
+  assert.match(PAGE, /group\.classList\.toggle\('folded', folded\.has\(id\)\)/)
+  assert.match(CSS, /#files \.group\.folded ul \{ display: none; \}/)
+  assert.match(PAGE, /if \(on && scroll\) row\.scrollIntoView\(\{ block: 'nearest' \}\)/)
+})
+
+test('文件已移动或删除：右上角三个钮（打开 / 在文件夹里显示 / 另存为）灰掉', () => {
+  assert.match(PAGE, /actions: \['btn-open', 'btn-reveal', 'btn-save'\]/)
+  const sync = PAGE.slice(PAGE.indexOf('function syncActions('), PAGE.indexOf('function showMissing('))
+  assert.match(sync, /const off = !current\.path \|\| current\.missing/)
+  assert.match(sync, /button\.disabled = off/)
+  // 每次换一份都重算（missing 的在 select 里就灰掉，不等主进程）
+  const select = PAGE.slice(PAGE.indexOf('async function select('), PAGE.indexOf('async function init('))
+  assert.ok(select.indexOf('syncActions()') > 0 && select.indexOf('syncActions()') < select.indexOf('if (current.missing)'))
+  // 列出来以后原文件才不在的（主进程回 missing）：也灰掉
+  const render = PAGE.slice(PAGE.indexOf('function render('), PAGE.indexOf('async function select('))
+  assert.match(render, /back\?\.code === 'missing'\) \{\s*current\.missing = true\s*syncActions\(\)/)
+  // 灰掉的样子，悬停不变色
+  assert.match(CSS, /button\.btn:disabled \{[^}]*cursor:\s*default/)
+  assert.match(CSS, /button\.btn:hover:not\(:disabled\)/)
 })
 
 test('Excel 工作表标签：重画前先清掉上一次的标签和图，一进来默认选第一张表', () => {

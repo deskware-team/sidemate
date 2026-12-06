@@ -279,7 +279,7 @@ test('粘贴出毛病说得清：不是 JSON、找不到服务、sse、不认识
   }))
   assert.deepEqual(mixed.entries.map((one) => one.name), ['good'], '好的那个照收')
   assert.deepEqual(mixed.problems.map((one) => [one.name, one.message]), [
-    ['old', '还不支持 sse，请改用 streamableHttp 地址'],
+    ['old', '这种连接方式（sse）还不支持，请换成服务商给的另一种网址'],
     ['ws', '不认识的连接方式：websocket'],
     ['broken', '网址未填写'],
     ['nocmd', '程序未填写'],

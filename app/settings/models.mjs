@@ -1,8 +1,9 @@
 // 「模型」页的纯函数：每行显示什么，加上选默认、删钥匙、删条目三个动作。
 // 不碰 electron，node --test 直接测。钥匙原文只留在 keyring，rows 和返回值里都不带。
 
-import { defaults, loadCatalog, removeEntry, removeModel as removeModelFromCatalog, saveCatalog, setDefault, updateEntry } from '../models/catalog.mjs'
+import { defaults, fallbackDefault, loadCatalog, removeEntry, removeModel as removeModelFromCatalog, saveCatalog, setDefault, updateEntry } from '../models/catalog.mjs'
 import { SIDEPASS_CONCURRENCY, isSidepass } from '../models/sidepass.mjs'
+import { keyLooksWrong } from '../models/probe.mjs'
 import { t } from '../copy/copy.mjs'
 
 // 默认那条选不了（没钥匙）时，页面顶上提醒这一句
@@ -17,7 +18,8 @@ const KEY_BROKEN_TEXT = t('modelPage.keyBroken')
 // 条目的小字：DeepSeek 看钥匙，自定义看格式和模型数（几段之间用「，」，设置里的行不用「· 」隔开）
 function noteOf(entry, kind, { withKey, broken, maskedKey }) {
   if (broken) return KEY_BROKEN_TEXT
-  if (kind === 'deepseek') return withKey ? (maskedKey || t('modelPage.maskedKey')) : t('modelPage.noKey')
+  // 打码只用真那把密钥的头尾（maskKey）；拿不到就只写 ***，不摆一个像密钥的占位（P2-7）
+  if (kind === 'deepseek') return withKey ? (maskedKey || t('modelPage.maskedShort')) : t('modelPage.noKey')
   const label = entry.protocol === 'anthropic' ? t('modelPage.formatAnthropic') : t('modelPage.formatOpenai')
   const count = (entry.models || []).length
   const parts = [label, t('modelPage.modelCount', { count })]
@@ -112,14 +114,31 @@ export function rowsWarning(rows) {
   return row && !row.canBeDefault ? BROKEN_DEFAULT_TEXT : null
 }
 
-// 动作返回的 rows 要跟页面刚画的一样：hasKey 缺了就现读。
+// 动作返回的 rows 要跟页面刚画的一样：hasKey 缺了就现读；坏钥匙、打码也照传，
+// 不然动一下以后 DeepSeek 那行的打码就变回占位的样子（P2-7）。
 // removeKey / removeCustom 自带 keyring；chooseDefault 不碰钥匙，hasKey 由 view 传进来。
 function viewOf(files, keyring, view) {
   const given = view && typeof view === 'object' ? view : {}
   return {
     hasKey:
       typeof given.hasKey === 'function' ? given.hasKey : (id) => keyring?.has(id) === true,
+    ...(typeof given.brokenKey === 'function' ? { brokenKey: given.brokenKey } : {}),
+    ...(given.maskedKey !== undefined ? { maskedKey: given.maskedKey } : {}),
   }
+}
+
+// 换默认时这条能不能接住：有钥匙、读得出（跟圆点能不能选同一个口径）
+export function usableOf(view) {
+  const has = typeof view?.hasKey === 'function' ? view.hasKey : () => false
+  const broken = typeof view?.brokenKey === 'function' ? view.brokenKey : () => false
+  return (id) => has(id) === true && broken(id) !== true
+}
+
+// 删掉某把钥匙以后清单长什么样（不写盘）：删的是默认那条就换一条还能用的（设置窗先拿它算要不要重起 dsh）
+export function catalogWithoutKey(catalog, id, view = {}) {
+  if (catalog?.default?.entry !== id) return catalog
+  const usable = usableOf(view)
+  return { ...catalog, default: fallbackDefault(catalog, (one) => one !== id && usable(one), id) }
 }
 
 function answer(ok, message, catalog, view) {
@@ -150,24 +169,30 @@ export function chooseDefault(files, id, view = {}) {
 export function saveDeepseekKey(keyring, key, { tested = '' } = {}) {
   const text = String(key ?? '').trim()
   if (!text) return { ok: false, message: t('probe.empty') }
+  // 有中文、全角、空格的一定用不了（放不进请求头）：没测通照存那条规矩不管它，直接说
+  if (keyLooksWrong(text)) return { ok: false, message: t('probe.keyFormat') }
   const saved = keyring.save('deepseek', text)
   if (!saved || saved.ok !== true) return { ok: false, message: saved?.message || t('common.saveFailed') }
   return { ok: true, message: tested === 'failed' ? t('common.savedUnverified') : '' }
 }
 
-// 删一把钥匙：条目留在清单里，那一行变回「还没填钥匙」；删的是默认条目时顶上提醒。
+// 删一把钥匙：条目留在清单里，那一行变回「还没填钥匙」；删的是默认条目时换到还能用的一条
+// （先通行证，再有密钥的），都用不了才留着、顶上提醒。
 export function removeKey(files, keyring, id, view = {}) {
   const fresh = viewOf(files, keyring, view)
   const catalog = loadCatalog(files.catalog)
+  const next = catalogWithoutKey(catalog, id, fresh)
+  // 清单先写、钥匙后删：读进来的清单还带着这把钥匙的密文，后写清单会把它写回去
+  if (next !== catalog) saveCatalog(files.catalog, next)
   keyring.remove(id)
-  return answer(true, '', catalog, fresh)
+  return answer(true, '', next, fresh)
 }
 
-// 删一条自定义：先删条目再删钥匙；删的是默认时默认按 removeEntry 的规矩回到 DeepSeek。
+// 删一条自定义：先删条目再删钥匙；删的是默认时换到还能用的一条（removeEntry 的规矩）。
 export function removeCustom(files, keyring, id, view = {}) {
   const fresh = viewOf(files, keyring, view)
   const catalog = loadCatalog(files.catalog)
-  const removed = removeEntry(catalog, id)
+  const removed = removeEntry(catalog, id, { usable: usableOf(fresh) })
   if (!removed.ok) return answer(false, removed.errors[0], catalog, fresh)
   keyring.remove(id)
   saveCatalog(files.catalog, removed.catalog)

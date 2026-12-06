@@ -1,6 +1,6 @@
-# Sidemate 0.3.0
+# sidemate 0.3.0
 
-This project is developed on DeepSeek Harness. Sidemate is your companion: it sits at the top of your screen and shows nothing but a pair of eyes. Version 0.3 supports DeepSeek, a third-party model route or BYOK (bring your own key), supports Skills and MCP, and adds a news feature that brings you the content you care about at the time you choose.
+This project is developed on DeepSeek Harness. sidemate is your companion: it sits at the top of your screen and shows nothing but a pair of eyes. Version 0.3 supports DeepSeek, a third-party model route or BYOK (bring your own key), supports Skills and MCP, and adds a news feature that brings you the content you care about at the time you choose.
 
 This version still supports Windows only.
 
@@ -29,8 +29,8 @@ This version still supports Windows only.
   - Say what you want to read and when. At that time your model searches and reads the original pages itself, and every item links to a page it actually opened in that run. "Generate now" runs it right away.
   - It needs web search: add a DeepSeek API key, or add a search tool under Capabilities.
   - Each topic has "Auto-grant permissions: allow / deny". With deny, actions that need extra permission while generating are refused, which may make generation fail.
-  - The island tells you when news is ready. Right-click the island and choose "News" to browse by topic and day. News stays inside Sidemate; say "turn this into Word" in that news conversation to get a file.
-  - If the computer was asleep at the scheduled time, it catches up when it wakes (you can turn this off). Nothing is generated while Sidemate is closed.
+  - The island tells you when news is ready. Right-click the island and choose "News" to browse by topic and day. News stays inside sidemate; say "turn this into Word" in that news conversation to get a file.
+  - If the computer was asleep at the scheduled time, it catches up when it wakes (you can turn this off). Nothing is generated while sidemate is closed.
 - **Task window**:
   - **A word before the work**: after you send, the model says in one sentence what it is about to do, then starts.
   - **Add a message mid-task**: what you type while it works is sent right away.
@@ -66,7 +66,7 @@ This version still supports Windows only.
 
 ## Uninstall
 
-Uninstalling asks once, "Uninstall Sidemate?", with one option that is unticked by default: "Also delete all settings and records (including files made in tasks; this cannot be undone)". Leave it unticked to remove only the program and keep your conversations and files.
+Uninstalling asks once, "Uninstall sidemate?", with one option that is unticked by default: "Also delete all settings and records (including files made in tasks; this cannot be undone)". Leave it unticked to remove only the program and keep your conversations and files.
 
 ## Known issues
 
@@ -78,4 +78,4 @@ Uninstalling asks once, "Uninstall Sidemate?", with one option that is unticked 
 
 ## Privacy
 
-Sidemate has no accounts and no servers of its own, and collects no usage data. With the third-party model route, content is sent to that provider for processing. See [PRIVACY.md](../PRIVACY.md).
+sidemate has no accounts and no servers of its own, and collects no usage data. With the third-party model route, content is sent to that provider for processing. See [PRIVACY.md](../PRIVACY.md).

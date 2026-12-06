@@ -34,9 +34,10 @@ export const theme = {
   bubbleHardMax: 460,
   bubbleGap: 8, // 字和能点的按钮之间留的空
 
-  // 收成细线的样子（小球去掉了，小岛只能吸顶）；接文件时长开多宽见 shell.mjs 的 dropWidth
+  // 全屏程序在前台时收起来的样子：顶上挂一截露两只眼睛的小把手（4 像素的线太难找，用户以为程序没了）；
+  // 接文件时长开多宽见 shell.mjs 的 dropWidth
   lineWidth: 64,
-  lineHeight: 4, // 细线那根线的高（跟小岛大小那档一起缩放，见 applyFont）
+  lineHeight: 12, // 小把手的高（跟小岛大小那档一起缩放，见 applyFont）
 
   // 时长（毫秒）
   hoverMs: 300, // 鼠标停 0.3 秒冒一行

@@ -67,6 +67,31 @@ test('全局配置里多一行搜索地址；环境变量配了的照环境变�
   }
 })
 
+test('调网关都带上是哪台电脑：搜索地址里写设备号；配置里每一处 api.deskware.cn 不是带请求头就是地址里有设备号', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sidepass-'))
+  try {
+    const files = { catalog: join(dir, 'model.json') }
+    saveCatalog(files.catalog, withPass())
+    const keyring = { has: (id) => id === 'sidepass', read: (id) => (id === 'sidepass' ? 'sk-test' : ''), env: () => ({}), list: () => ['sidepass'] }
+    const device = 'a1b2c3d4-0000-4000-8000-000000000001'
+    const passHeaders = { 'X-Sidemate-Device': device, 'X-Sidemate-Computer': 'PC', 'X-Sidemate-Client': '0.4.3' }
+    const all = globalPatchTexts({ files, keyring, passHeaders }).join('\n')
+    assert.match(all, new RegExp(`searchBaseURL: "https://api\\.deskware\\.cn/v1/tools/d/${device}"`))
+    // 以后加了新的调用（读网页、别的工具）漏了标签，这里就不过
+    const lines = all.split('\n')
+    lines.forEach((line, i) => {
+      if (!line.includes('api.deskware.cn')) return
+      const inPath = line.includes(`/d/${device}`)
+      const withHeaders = /baseURL:/.test(line) && lines.slice(i + 1, i + 8).some((next) => next.includes(`X-Sidemate-Device: "${device}"`))
+      assert.ok(inPath || withHeaders, `这一行调网关没带电脑标签：${line.trim()}`)
+    })
+    // 设备号格式不对（拿不到）：照旧不带，不拼出怪地址
+    assert.equal(sidepassSearch({ catalog: withPass(), hasKey: (id) => id === 'sidepass', device: '../x' }).baseUrl, SIDEPASS_SEARCH_BASE_URL)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('码前后的空格去掉，没带 sk- 的补上', () => {
   assert.equal(normalizeCode(''), '')
   // 码：16 位，带不带空格、横线、大小写都行，发出去是 16 位大写

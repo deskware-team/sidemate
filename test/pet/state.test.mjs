@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { clearHeld, createState, heldTask, reduce } from '../../app/pet/state.mjs'
+import { bubbleOf } from '../../app/pet/bubble.mjs'
+import { t } from '../../app/copy/copy.mjs'
 
 const at = 1
 
@@ -36,6 +38,42 @@ test('做完了：笑眼，一直保持到点开小岛', () => {
   const cancelled = reduce(done.state, { type: 'end', taskId: 't1', at, status: 'cancelled' })
   assert.equal(cancelled.state.mode, 'idle')
   assert.equal(cancelled.hold, false)
+})
+
+test('正看着时做完（notify: false）：照样笑眼；窗一直开着接着说下一句，新一轮照常变回干活中，不停在上一轮', () => {
+  let state = reduce(createState(), { type: 'progress', taskId: 'run1', text: '在写' }).state
+  state = reduce(state, { type: 'end', status: 'done', taskId: 'run1', notify: false }).state
+  assert.equal(state.mode, 'done')
+  state = reduce(state, { type: 'running', count: 1 }).state
+  state = reduce(state, { type: 'progress', taskId: 'run2', text: '在读' }).state
+  assert.equal(state.mode, 'work')
+  assert.equal(state.taskId, 'run2')
+  // 没在看时做完的那个，别的任务的动静照旧顶不掉（等用户点开小岛）
+  let held = reduce(createState(), { type: 'end', status: 'done', taskId: 'run1' }).state
+  held = reduce(held, { type: 'progress', taskId: 'run2', text: '在读' }).state
+  assert.equal(held.mode, 'done')
+  assert.equal(held.taskId, 'run1')
+})
+
+test('做完时没在看（任务窗在后台）、之后直接在那条对话里接着说：seen 一来，新一轮照常变回干活中', () => {
+  let state = reduce(createState(), { type: 'end', status: 'done', taskId: 'run1' }).state
+  assert.equal(reduce(state, { type: 'progress', taskId: 'run2', text: '在读' }).state.mode, 'done', '没 seen 时别的任务顶不掉')
+  state = reduce(state, { type: 'seen', taskId: 'run1' }).state
+  state = reduce(state, { type: 'progress', taskId: 'run2', text: '在读' }).state
+  assert.equal(state.mode, 'work')
+  // seen 说的不是停着的这一轮：不动
+  const held = reduce(createState(), { type: 'end', status: 'done', taskId: 'run1' }).state
+  assert.equal(reduce(held, { type: 'seen', taskId: 'other' }).state, held)
+})
+
+test('停下了：回待命，悬停那行说「停下了，点我接着做」；新一轮来了照常干活', () => {
+  let state = reduce(createState(), { type: 'progress', taskId: 'run1', text: '在写' }).state
+  state = reduce(state, { type: 'end', status: 'cancelled', taskId: 'run1' }).state
+  assert.equal(state.mode, 'idle')
+  assert.equal(bubbleOf(state).text, t('St709'))
+  state = reduce(state, { type: 'progress', taskId: 'run2', text: '在读' }).state
+  assert.equal(state.mode, 'work')
+  assert.equal(state.stopped, undefined)
 })
 
 test('没干成是平线，不是等你说话', () => {

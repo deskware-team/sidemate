@@ -5,6 +5,7 @@
 
 import { makeEscStack } from './overlay.js'
 import { t } from '../copy/copy.mjs'
+import { dayText } from './day.mjs'
 
 // 跟服务器、小程序一样的上限（server/feedback.mjs 的 FEEDBACK）
 export const MAX_CHARS = 300
@@ -30,12 +31,10 @@ const count = (text) => Array.from(String(text || '')).length
 const FAIL = { empty: 'feedback.empty', net: 'feedback.net', limit: 'feedback.limit', too_big: 'feedback.tooBig', bad_image: 'feedback.badImage', auth: 'feedback.auth' }
 export const failText = (kind) => t(FAIL[kind] || 'feedback.other')
 
-// 一条反馈的日子：服务器给秒或毫秒都认，北京时间的月、日
+// 一条反馈的日子：服务器给秒或毫秒都认，北京时间；写法跟别处一样（day.mjs）
 function dayOf(at) {
   const n = Number(at) || 0
-  const ms = n > 1e12 ? n : n * 1000
-  const d = new Date(ms + 8 * 3600 * 1000)
-  return t('feedback.day', { month: d.getUTCMonth() + 1, day: d.getUTCDate() })
+  return dayText(n > 1e12 ? n : n * 1000, { bj: true })
 }
 
 // 一张能折起来的卡：标题那一行点了展开、再点收起，默认收着（通行证页不用一进来就是一大张表）。

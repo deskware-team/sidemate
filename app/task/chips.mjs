@@ -4,6 +4,7 @@
 
 import { existsSync, realpathSync } from 'node:fs'
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { skipKey } from './skipped.mjs'
 
 // 图片：带缩略图
 const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp)$/i
@@ -19,12 +20,16 @@ export function kindOf(path) {
 }
 
 // 这一轮带的材料：原件路径对到工作区里的那份拷贝。
-// 对不上的（没拷进去的）path 留空：那块灰着，点不开。
-export function chipsOf({ paths = [], copied = [] } = {}) {
+// 对不上的（没拷进去的）path 留空：那块灰着，点不开。拷的时候跳过了的（skipped）记下原因（skip），鼠标停上去写为什么
+export function chipsOf({ paths = [], copied = [], skipped = [] } = {}) {
   const map = new Map()
   for (const one of Array.isArray(copied) ? copied : []) {
     if (!one || typeof one.from !== 'string' || typeof one.to !== 'string') continue
     map.set(resolve(one.from), one.to)
+  }
+  const why = new Map()
+  for (const one of Array.isArray(skipped) ? skipped : []) {
+    if (one && typeof one.path === 'string' && skipKey(one)) why.set(resolve(one.path), skipKey(one))
   }
   const out = []
   const seen = new Set()
@@ -35,7 +40,8 @@ export function chipsOf({ paths = [], copied = [] } = {}) {
     seen.add(key)
     const to = map.get(key) || ''
     const kind = kindOf(to || raw)
-    out.push({ name: basename(to || raw), path: to, kind, thumb: kind === 'image' })
+    const skip = !to && why.get(key)
+    out.push({ name: basename(to || raw), path: to, kind, thumb: kind === 'image', ...(skip ? { skip } : {}) })
   }
   return out
 }

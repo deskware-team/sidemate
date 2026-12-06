@@ -47,7 +47,14 @@ const workOf = () => ({ mode: 'work', taskId: null, message: '', artifact: '', n
 
 export function reduce(state, event) {
   const step = reduceMode(state, event)
-  return step.state === state ? step : { ...step, state: keep(state, step.state) }
+  const out = step.state === state ? step : { ...step, state: keep(state, step.state) }
+  // 任务窗说用户正看着这条对话（事件里带 notify: false）：只换样子，不弹系统通知；
+  // 也记一笔「看过了」——窗一直开在前台、没有再打开那一下来清它，下一轮（新的 taskId）的动静得能顶掉它
+  if (event && event.notify === false) {
+    out.notify = false
+    if (out.state !== state && HELD.has(out.state.mode)) out.state = { ...out.state, seen: true }
+  }
+  return out
 }
 
 function reduceMode(state, event) {
@@ -70,9 +77,14 @@ function reduceMode(state, event) {
     if (!phase || phase === state.phase) return none
     return { state: { ...state, phase }, notify: false, hold: false }
   }
+  // 任务窗说：用户在那一轮所在的对话里接着说了（看过了）。停在那一轮上的就不再挡新一轮的动静
+  if (event.type === 'seen') {
+    if (!HELD.has(state.mode) || state.taskId !== event.taskId || state.seen) return none
+    return { state: { ...state, seen: true }, notify: false, hold: false }
+  }
   const taskId = event.taskId ?? null
-  // 有一个做完了（没干成、在问你）还没看：别的任务的动静不顶掉它，换成另一个做完的才换
-  const other = HELD.has(state.mode) && taskId !== state.taskId
+  // 有一个做完了（没干成、在问你）还没看：别的任务的动静不顶掉它，换成另一个做完的才换（用户正看着时出的不算「没看」）
+  const other = HELD.has(state.mode) && !state.seen && taskId !== state.taskId
   const artifact = typeof event.path === 'string' && event.path ? event.path : state.artifact
   // 任务窗问了一句：要你看一眼（睁大 + 红点，一直保持）
   if (event.type === 'ask' || event.type === 'question') {
@@ -84,14 +96,15 @@ function reduceMode(state, event) {
     const message = textOf(event)
     return { state: { mode: 'confirm', taskId, message, artifact, notice: noticeOf(event, message) }, notify: true, hold: true }
   }
-  // 没干成：平线，一直保持
+  // 没干成：平线，一直保持。go：通行证退出了（冒的那行照任务窗横幅说、按钮去通行证页，见 ./bubble.mjs）
   if (event.type === 'error' || (event.type === 'end' && event.status === 'error')) {
     const message = textOf(event)
-    return { state: { mode: 'fail', taskId, message, artifact, notice: message }, notify: true, hold: true }
+    return { state: { mode: 'fail', taskId, message, artifact, notice: message, ...(event.go === 'pass' ? { go: 'pass' } : {}) }, notify: true, hold: true }
   }
   if (event.type === 'end' && event.status === 'cancelled') {
     if (other) return none
-    return { state: state.running ? workOf() : createState(), notify: false, hold: false }
+    // 停下了：悬停那行说「停下了，点我接着做」，不是平时的「拖个文件试试？」
+    return { state: state.running ? workOf() : { ...createState(), stopped: true }, notify: false, hold: false }
   }
   // 做完了：笑眼，一直保持（勾和「停一下回待命」都不要了）。
   // 「打开」只开这一轮自己交出去的那份：事件里没带就是这一轮没交文件，不沿用别的任务的

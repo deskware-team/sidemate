@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { addCustom, defaults, loadCatalog, saveCatalog, setDefault, updateEntry } from '../../app/models/catalog.mjs'
+import { addCustom, defaults, loadCatalog, markTested, saveCatalog, setDefault, updateEntry } from '../../app/models/catalog.mjs'
+import { sidepassEntry } from '../../app/models/sidepass.mjs'
 import { modelFiles } from '../../app/models/files.mjs'
 import { createKeyring } from '../../app/models/keys.mjs'
 import {
@@ -129,7 +130,7 @@ test('钥匙解不开：那一行写去设置·模型里重新填一次，圆点
     assert.equal(custom.whyNot, '密钥无效')
     // 没坏的那一行不受影响
     const deepseek = rowOf(rows, 'deepseek')
-    assert.equal(deepseek.note, 'sk-xx***xxxx')
+    assert.equal(deepseek.note, '***', '拿不到真打码就只写 ***，不摆像密钥的占位')
     assert.equal(deepseek.canBeDefault, true)
   } finally {
     s.done()
@@ -171,7 +172,7 @@ test('有钥匙时小字换成状态，圆点能选，按钮齐全', () => {
   try {
     const rows = modelRows({ catalog: loadCatalog(s.files.catalog), ...s.view })
     const deepseek = rowOf(rows, 'deepseek')
-    assert.equal(deepseek.note, 'sk-xx***xxxx')
+    assert.equal(deepseek.note, '***', '拿不到真打码就只写 ***，不摆像密钥的占位')
     assert.equal(deepseek.canBeDefault, true)
     assert.equal(deepseek.keyOpen, false)
     assert.deepEqual(deepseek.buttons, [
@@ -406,4 +407,105 @@ test('三块固定次序；通行证登录了才有那一行，不是自定义�
   assert.deepEqual(pass.models, [])
   assert.equal(pass.note, '')
   assert.equal(pass.buttons[0].label, '去通行证页')
+})
+
+// —— 删掉默认、删掉默认那条的密钥以后落到哪；页面上的几处 ——
+
+// 在 stage 搭好的清单上加一条登着的通行证
+function withPass(s) {
+  const catalog = loadCatalog(s.files.catalog)
+  saveCatalog(s.files.catalog, { ...catalog, entries: [...catalog.entries, sidepassEntry('桌伴通行证')] })
+  s.keyring.save('sidepass', 'ABCDEFGHJKMNPQRS')
+}
+
+test('删掉设成默认的自定义模型：通行证登着就落到通行证，不落到没密钥的 DeepSeek（P1-1）', () => {
+  const s = stage({ deepseekKey: false, custom: CUSTOM_TWO, customKey: true, defaultEntry: 'custom' })
+  try {
+    withPass(s)
+    const back = removeCustom(s.files, s.keyring, s.customId, s.view)
+    assert.equal(back.ok, true)
+    assert.equal(loadCatalog(s.files.catalog).default.entry, 'sidepass')
+    assert.equal(rowOf(back.rows, 'sidepass').isDefault, true)
+    assert.equal(back.warning, null, '顶上不再出「默认模型不可用」')
+  } finally {
+    s.done()
+  }
+})
+
+test('删掉默认那条（DeepSeek）的密钥：换到还有密钥的那条；钥匙真删掉了（P1-2）', () => {
+  const s = stage({ deepseekKey: true, custom: CUSTOM_TWO, customKey: true })
+  try {
+    assert.equal(loadCatalog(s.files.catalog).default.entry, 'deepseek')
+    const back = removeKey(s.files, s.keyring, 'deepseek', s.view)
+    assert.equal(back.ok, true)
+    assert.equal(s.keyring.has('deepseek'), false, '清单先写、钥匙后删：密文没被写回去')
+    assert.equal(loadCatalog(s.files.catalog).default.entry, s.customId)
+    assert.equal(rowOf(back.rows, s.customId).isDefault, true)
+    assert.equal(back.warning, null)
+  } finally {
+    s.done()
+  }
+})
+
+test('设置里没测通先存下的 DeepSeek 密钥（lastTest: failed）不接删掉的默认；都用不了才回 DeepSeek', () => {
+  const s = stage({ deepseekKey: true, custom: CUSTOM_TWO, customKey: true, defaultEntry: 'custom' })
+  try {
+    saveCatalog(s.files.catalog, markTested(loadCatalog(s.files.catalog), 'deepseek', 'failed'))
+    const back = removeCustom(s.files, s.keyring, s.customId, s.view)
+    assert.equal(back.ok, true)
+    // 没有别的能用：都用不了才回 DeepSeek（兜底，不是因为它的错密钥「能用」）
+    assert.equal(loadCatalog(s.files.catalog).default.entry, 'deepseek')
+  } finally {
+    s.done()
+  }
+  const t2 = stage({ deepseekKey: true, custom: CUSTOM_TWO, customKey: true, defaultEntry: 'custom' })
+  try {
+    // 再有一条有密钥的自定义：没测通的 DeepSeek 让开，落到这一条
+    const added = addCustom(loadCatalog(t2.files.catalog), { name: '第三条', protocol: 'openai', baseUrl: 'https://c.example.test/v1', models: [{ id: 'm3' }] })
+    saveCatalog(t2.files.catalog, markTested(added.catalog, 'deepseek', 'failed'))
+    t2.keyring.save(added.id, KEY_CUSTOM)
+    removeCustom(t2.files, t2.keyring, t2.customId, t2.view)
+    assert.equal(loadCatalog(t2.files.catalog).default.entry, added.id)
+  } finally {
+    t2.done()
+  }
+})
+
+test('DeepSeek 密钥里有中文、全角、空格：保存直接说格式不对，不存', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sidemate-settings-dsfmt-'))
+  try {
+    const keyring = createKeyring({ root, crypto: xor() })
+    for (const bad of ['随便一串字', 'ｓｋ－１２３', 'sk-abc def']) {
+      assert.deepEqual(saveDeepseekKey(keyring, bad), { ok: false, message: '密钥格式不对：里面有中文、全角字符或空格，重新复制一遍' })
+    }
+    assert.equal(keyring.has('deepseek'), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('动过以后 DeepSeek 那行的打码跟页面刚画的一样（不变回占位的样子）', () => {
+  const s = stage({ deepseekKey: true, custom: CUSTOM_TWO, customKey: true })
+  try {
+    const view = { ...s.view, maskedKey: (id) => (id === 'deepseek' ? 'demo***alue' : '') }
+    assert.equal(rowOf(chooseDefault(s.files, s.customId, view).rows, 'deepseek').note, 'demo***alue')
+    assert.equal(rowOf(removeKey(s.files, s.keyring, s.customId, view).rows, 'deepseek').note, 'demo***alue')
+  } finally {
+    s.done()
+  }
+})
+
+test('模型页那几处（页面脚本）：删密钥先问一句；切到能力页重新问；同时请求数收进「高级」；一个模型时不摆「删掉这个模型」', () => {
+  const page = readFileSync(new URL('../../app/settings/page.js', import.meta.url), 'utf8')
+  const removeKeyPart = page.slice(page.indexOf("one.id === 'remove-key'"), page.indexOf("one.id === 'remove')"))
+  assert.match(removeKeyPart, /openAskDialog\(\{ text: t\('modelPage\.removeKeyConfirm'/)
+  assert.match(removeKeyPart, /danger: true/)
+  assert.match(removeKeyPart, /if \(!yes\) return/)
+  const show = page.slice(page.indexOf('function showPage'), page.indexOf('async function refreshUser'))
+  assert.match(show, /if \(id === 'caps'\) refreshAbilities\(\)/)
+  const conc = page.slice(page.indexOf('function concurrencyField'), page.indexOf('function renderModels'))
+  assert.match(conc, /createElement\('details'\)/)
+  assert.match(conc, /t\('custom\.advanced'\)/)
+  assert.match(page, /const several = \(row\.models \|\| \[\]\)\.length > 1/)
+  assert.match(page, /several \? quiet\(t\('modelPage\.removeModel'\)/)
 })

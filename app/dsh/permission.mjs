@@ -1,9 +1,10 @@
 // 权限申请这一段：dsh 原生的 ask，桌伴把申请转到任务窗，用户点了才回。
 //
-// 卡上给用户看的那一行：写文件的工具给路径，跑命令的给命令（只留第一行）；
+// 卡上给用户看的：写文件的工具给路径；跑命令的给整段命令（卡上收在能展开的一块里），
+// 认得出来的再给一句人话（删除 / 改动任务文件夹外的哪个文件、运行哪个程序，见 commandGist）；
 // 模型自己给的理由（justification）另带一句，太长截掉。
 //
-// 这里的「允许一次 / 本任务都允许 / 拒绝」三选一里，「本任务都允许」多一步：
+// 这里的「允许一次 / 这条对话都允许 / 拒绝」三选一里，「这条对话都允许」多一步：
 // 先把这个会话切成 dsh 自己的完全访问（danger-full-access），再当允许一次回。
 // 切模式是往会话日志里追加一条 sandbox/mode 事件，dsh 按会话记，重启后还在，
 // 别的会话不受影响（dsh-sandbox-policy 的 README）。切不动就退化成「允许一次」。
@@ -22,13 +23,43 @@ function permissionPath(input) {
   return ''
 }
 
-// 权限卡上要给人看的那一行：写文件的工具给路径，别的（跑命令那些）给命令，只留第一行
+// 权限卡上要给人看的那一样：写文件的工具给路径，别的（跑命令那些）给整段命令。
+// 原来只留第一行：装 Python 那次卡上只有「$ws = (Get-Location).Path」，真要放行的静默安装藏在后面 8 行里
 export function permissionTarget(input) {
   const path = permissionPath(input)
   if (path !== '') return path
   if (!input || typeof input !== 'object') return ''
   const command = typeof input.command === 'string' ? input.command : ''
-  return command.split(/\r?\n/)[0].trim()
+  return command.trim()
+}
+
+// 命令里写着的 Windows 绝对路径：引号里的可以带空格；没引号的到空白、分号这些为止
+const QUOTED_PATH = /(['"])([A-Za-z]:\\[^'"\r\n]*)\1/g
+const BARE_PATH = /(?<![\w'"\\])[A-Za-z]:\\[^\s'"`;|<>,()]*/g
+// PowerShell 和 cmd 里删、写、起程序的那几个词（重定向 2>&1 太常见，不算写）
+const DELETE_WORD = /(?<![\w-])(Remove-Item|rm|rmdir|del|erase)(?![\w-])/i
+const CHANGE_WORD = /(?<![\w-])(Set-Content|Add-Content|Out-File|Clear-Content|Copy-Item|Move-Item|New-Item|Rename-Item|Expand-Archive|copy|move|xcopy|robocopy|mkdir)(?![\w-])/i
+const RUN_WORD = /(?<![\w-])(Start-Process|msiexec)(?![\w-])/i
+// 要运行的安装程序：命令里（网址、路径、变量里）出现的第一个 .exe / .msi 文件名
+const PROGRAM = /[^\s\\/'"`;|<>:*?=]+\.(exe|msi)\b/i
+
+function commandPaths(text) {
+  const out = []
+  for (const hit of text.matchAll(QUOTED_PATH)) out.push(hit[2])
+  for (const hit of text.matchAll(BARE_PATH)) out.push(hit[0])
+  return [...new Set(out.map((one) => one.replace(/[.\\]+$/, '')).filter(Boolean))]
+}
+
+// 这条命令要做什么，用人话说得出来的三种：删除 / 改动任务文件夹外的文件、运行安装程序。
+// 认不出来就空着（卡上只说「要执行命令」，整段命令照样能展开看）。只是给人看的提示，不拿它放行或拦
+export function commandGist(command, workspace) {
+  const text = typeof command === 'string' ? command : ''
+  const files = commandPaths(text).filter((one) => outsideWorkspace(one, workspace))
+  if (files.length && DELETE_WORD.test(text)) return { act: 'delete', files }
+  const program = RUN_WORD.test(text) ? PROGRAM.exec(text) : null
+  if (program) return { act: 'run', files: [program[0]] }
+  if (files.length && CHANGE_WORD.test(text)) return { act: 'change', files }
+  return { act: '', files: [] }
 }
 
 // 理由最长留这么多字
@@ -87,7 +118,7 @@ export function createPermissionDesk({ send, request, writeLog, workspace, onAsk
     }
   }
 
-  // 回权限申请：允许一次 / 本任务都允许（先切完全访问，再当允许一次回）/ 拒绝
+  // 回权限申请：允许一次 / 这条对话都允许（先切完全访问，再当允许一次回）/ 拒绝
   const answer = async (id, decision) => {
     const one = pending.get(id)
     if (!one) return { ok: false }
@@ -126,6 +157,7 @@ export function createPermissionDesk({ send, request, writeLog, workspace, onAsk
       target,
       justification,
       outside: outsideWorkspace(target, workspace),
+      ...commandGist(target, workspace),
     })
     return id
   }

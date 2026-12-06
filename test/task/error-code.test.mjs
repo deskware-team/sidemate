@@ -95,7 +95,7 @@ test('模型请求的错：dsh 的码和 HTTP 状态，显示成「停下那句 
   const event = { type: 'error', reason: 'busy', dshCode: 'RATE_LIMIT', status: 429, raw: 'Too Many Requests' }
   assert.equal(codeOf(event), 'RATE_LIMIT 429')
   assert.equal(stopText(event, codeOf(event)), '模型忙，已保存执行进度')
-  assert.equal(codeTail(codeOf(event), event.raw), '· RATE_LIMIT 429，Too Many Requests')
+  assert.equal(codeTail(codeOf(event), event.raw), '· RATE_LIMIT 429')
   // 没有状态：就只有码
   assert.equal(codeOf({ dshCode: 'EMPTY_RESPONSE' }), 'EMPTY_RESPONSE')
   assert.equal(stopText({ dshCode: 'EMPTY_RESPONSE' }, 'EMPTY_RESPONSE'), '模型请求失败，已保存执行进度')
@@ -119,7 +119,7 @@ test('模型请求的错：横幅上带的是 dsh 的码，后面那截灰字也
   assert.equal(item.code, 'RATE_LIMIT 429')
   const block = toTaskView(step.state, { root: '' }).banner
   assert.equal(block.code, 'RATE_LIMIT 429')
-  assert.equal(codeTail(block.code, block.raw), '· RATE_LIMIT 429，Too Many Requests')
+  assert.equal(codeTail(block.code, block.raw), '· RATE_LIMIT 429')
   // 日志里那一行：码、HTTP 状态、原文
   const line = errorCodeLine({ reason: 'busy', dshCode: 'RATE_LIMIT', status: 429, raw: 'Too Many Requests' })
   assert.equal(line.code, 'RATE_LIMIT 429')

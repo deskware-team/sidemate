@@ -17,13 +17,16 @@ const LIST_END = '== 清单结束 =='
 
 const CLASSIFIER_LICENSE = {
   'License :: OSI Approved :: MIT License': 'MIT',
-  'License :: OSI Approved :: BSD License': 'BSD-2-Clause',
+  // 只写「BSD License」分类、License 字段又不像许可证名字的：numpy、pandas、cycler、kiwisolver、python-dateutil，都是 BSD-3-Clause
+  'License :: OSI Approved :: BSD License': 'BSD-3-Clause',
   'License :: OSI Approved :: Apache Software License': 'Apache-2.0',
   'License :: OSI Approved :: ISC License (ISCL)': 'ISC',
   'License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)': 'MPL-2.0',
   'License :: OSI Approved :: Python Software Foundation License': 'PSF-2.0',
   'License :: OSI Approved :: GNU Lesser General Public License v2 or later (LGPLv2+)': 'LGPL-2.0-or-later',
 }
+
+const SPDX_LIKE = /^[A-Za-z0-9.+-]+(?: (?:AND|OR|WITH) [A-Za-z0-9.+-]+)*$/
 
 export function normalizeName(name) {
   return String(name ?? '').trim().toLowerCase().replaceAll('_', '-')
@@ -111,15 +114,17 @@ export function scanPython(payloadRoot) {
     const name = field('Name')
     const version = field('Version')
     if (!name || !version) continue
-    let license = field('License-Expression') || field('License')
+    // License 字段有的是整段许可正文的第一行（numpy「Copyright (c) …」、matplotlib「License agreement …」），有的是「Dual License」：
+    // 不像许可证名字（SPDX 那种写法）就改看分类，几条都列上
+    const named = field('License')
+    let license = field('License-Expression') || (SPDX_LIKE.test(named) ? named : '')
     if (!license) {
+      const found = []
       for (const line of body.split(/\r?\n/)) {
         const value = line.match(/^Classifier: (License :: .*)$/)?.[1]
-        if (value && CLASSIFIER_LICENSE[value]) {
-          license = CLASSIFIER_LICENSE[value]
-          break
-        }
+        if (value && CLASSIFIER_LICENSE[value] && !found.includes(CLASSIFIER_LICENSE[value])) found.push(CLASSIFIER_LICENSE[value])
       }
+      license = found.join(' AND ')
     }
     out.push({ name, version, license: license || 'UNKNOWN', kind: 'python' })
   }

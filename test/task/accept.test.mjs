@@ -35,7 +35,7 @@ test('点收下：有产出也好、只聊天也好，新任务的对话流都�
     assert.deepEqual(view.flow, [])
     // 空的新任务：对话区不放提示（占位字已经说了），输入框占位字还是那一句
     assert.equal(view.flowHint, undefined)
-    assert.equal(view.input.hint, '拖动文件到聊天框，或随便说点什么')
+    assert.equal(view.input.hint, '拖动文件到任务窗，或随便说点什么')
   }
 })
 

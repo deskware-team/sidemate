@@ -1,4 +1,4 @@
-// 「能力」页和「加一个 MCP」弹窗：只管摆界面、收输入、调 IPC。
+// 「能力」页和「加一个 MCP」弹窗（界面上叫「外部工具」，不出现 MCP 这个词）：只管摆界面、收输入、调 IPC。
 // 这一页跑在沙箱渲染进程里，引不了带 node 模块的文件，纯逻辑都在主进程那边，这里只 import 同目录的浏览器模块：
 // 纯逻辑都在主进程那边（app/settings/abilities.mjs），这里只管看得见的样子。
 // 样子：三张列表卡加弹窗，弹窗 480 宽、块间距 16、内边距 24、圆角 12。
@@ -71,7 +71,9 @@ function entryRow(row, handlers) {
   const text = el('div', { class: 'text' })
   const name = el('p', { class: 'name', text: row.name || '' })
   for (const badge of row.badges || []) name.append(el('span', { class: `tag${badge.kind === 'line' ? ' line' : ''}`, text: badge.text }))
-  text.append(name, noteNode(row, handlers))
+  // 没有第二行就不摆（空的一行也占地方）
+  text.append(name)
+  if (row.note || row.parts?.length) text.append(noteNode(row, handlers))
   const side = el('div', { class: 'side' })
   for (const one of row.buttons || []) {
     side.append(el('button', {
@@ -464,6 +466,8 @@ export function openMcpDialog(payload, { onSaved, onRemove } = {}) {
       el('span', { class: 'grow' }),
       problem,
       testButton,
+      // 跟「添加自定义模型」弹窗一样有「取消」：以前只能按 Esc 关（P2-2）
+      el('button', { class: 'ghost', type: 'button', text: t('common.cancel'), onclick: close }),
       saveButton),
     // 「填写说明」点开的那段说明放在按钮排底下，一直看得见
     howtoText)

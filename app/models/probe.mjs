@@ -3,9 +3,12 @@
 // 失败的话给一行「前一句 · Si 码 错误，原文」：码是模型服务那边的（那边回了 HTTP 码，码就是它回的那个：
 // Si401 密钥不对、Si402 余额、Si404、Si429、Si5xx…），原文是那边回的原话。
 // 桌伴自己查出来的毛病（地址不是 https、会跳到别处）用 Si1xx。
-// 不猜厂商的错因：那边回了什么码就照什么码说，原话原样摆出来。
+// 不猜厂商的错因：那边回了什么码就照什么码说，原话原样留在 raw 里（设置和首次运行收进能展开的「详情」）；
+// 第一眼的那行只带人话（line.mjs 的 humanRaw：中文原话照摆，英文和 request_id 不摆）。
+// 发请求之前就看得出来的（密钥里有中文、全角、空格，网址不像网址）直接说，不发请求：
+// 这种字放不进请求头、网址解析不了，fetch 会抛错，以前被当成「连接失败」。
 
-import { errorLine, stopKeyOf } from '../copy/line.mjs'
+import { errorLine, humanRaw, stopKeyOf } from '../copy/line.mjs'
 import { t } from '../copy/copy.mjs'
 
 const FAIL = {
@@ -48,7 +51,25 @@ function fail(kind, raw = '', status = 0) {
     kind,
     code,
     raw: String(raw ?? '').replace(/\s+/g, ' ').trim(),
-    message: errorLine(stopKeyOf(code, one.stop), code, raw),
+    message: errorLine(stopKeyOf(code, one.stop), code, humanRaw(raw)),
+  }
+}
+
+// 发请求前就看得出的毛病：只有一句人话，没有码（不是服务商回的，也不算连不上）
+const plain = (kind, message) => ({ ok: false, kind, code: '', raw: '', message })
+
+// 密钥只该是 ASCII 可见字符：有中文、全角字、空格（复制时带进来的）放不进请求头
+export function keyLooksWrong(key) {
+  const text = String(key ?? '').trim()
+  return text !== '' && !/^[\x21-\x7e]+$/.test(text)
+}
+
+// 网址得是 http(s):// 开头、解析得了的（https 的要求由清单校验和跳转那条另说）
+export function urlLooksWrong(url) {
+  try {
+    return !/^https?:$/.test(new URL(String(url ?? '').trim()).protocol)
+  } catch {
+    return true
   }
 }
 
@@ -131,6 +152,8 @@ function parseModels(bodyText) {
 
 export async function probeEndpoint({ protocol, baseUrl, key, model, fetchImpl = fetch, timeoutMs = 20_000 }) {
   const auth = String(key ?? '').trim()
+  if (urlLooksWrong(baseUrl)) return plain('url', t('common.badUrl'))
+  if (keyLooksWrong(auth)) return plain('format', t('probe.keyFormat'))
   const chosen = String(model ?? '').trim()
   const isAnthropic = protocol === 'anthropic'
   // 原文里不能出现密钥：那边把密钥原样回在错误里时，先涂掉

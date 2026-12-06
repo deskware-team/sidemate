@@ -8,6 +8,7 @@ import { makeEscStack } from './overlay.js'
 import { renderDoc } from './doc-view.js'
 import { t } from '../copy/copy.mjs'
 import { createCodeBoxes } from './code-boxes.js'
+import { dayText } from './day.mjs'
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag)
@@ -25,8 +26,8 @@ const button = (label, className, onClick) => {
 const ERRORS = { net: 'userPage.error_net', bad: 'userPage.error_bad', device_removed: 'userPage.error_removed', no_entitlement: 'userPage.error_no_entitlement', code_bound: 'userPage.error_code_bound', account_banned: 'userPage.error_banned' }
 // 这几种是这台电脑上的通行证用不了了：下面带「重新登录」，连不上（net）就不带
 
-// 北京时间的月、日
-const md = (sec) => { const d = new Date(sec * 1000 + 8 * 3600 * 1000); return { month: d.getUTCMonth() + 1, day: d.getUTCDate() } }
+// 服务器给的到期日（秒）：按北京时间写成「12 月 3 日」（day.mjs，跟首次运行同一种写法）
+const md = (sec) => ({ date: dayText(sec * 1000, { bj: true }) })
 function seen(sec) {
   if (!sec) return ''
   const today = Math.floor((Date.now() / 1000 + 8 * 3600) / 86400)
@@ -94,14 +95,17 @@ export function renderUser(box, view, h) {
   const off = q.state === 'exhausted' || q.state === 'expired'
   const tail = q.state === 'exhausted' ? t(month ? 'userPage.exhaustedMonth' : 'userPage.exhausted') : t(month ? 'userPage.resetMonth' : 'userPage.reset')
   const meta = q.state === 'expired' ? [t('userPage.expired')] : [tail]
-  if (q.state !== 'expired' && Number(q.until) > 0) meta.push(t('userPage.until', md(q.until)))
+  // 到期日用主进程算好的 passUntil（sidepass.mjs）：码还没开始用时服务器给的 until 不是到期日，那时是 0、不写
+  if (q.state !== 'expired' && Number(view.passUntil) > 0) meta.push(t('userPage.until', md(view.passUntil)))
   card.append(big, bar, el('p', off ? 'pass-meta warn' : 'pass-meta', meta.join(' · ')))
-  // 权益：在用的一份 + 排在后面的
+  // 权益：在用的一份 + 排在后面的。体验码的名字服务器按批次号起（体验码 K3F9…），跟用户手里的码对不上：
+  // 这台电脑登着的码写它真的尾号，别的只写「体验码」
+  const codeName = (one, mine) => (one.kind === 'account' ? t('userPage.account') : mine && view.codeTail ? t('userPage.codeTail', { tail: view.codeTail }) : t('userPage.codeName'))
   const rows = el('ul', 'pass-rows')
   const cur = q.current
   if (cur) {
     const li = el('li')
-    const name = el('span', 'nm', cur.kind === 'account' ? t('userPage.account') : cur.label)
+    const name = el('span', 'nm', codeName(cur, view.login === 'code'))
     name.append(el('span', 'tag dark', t('userPage.inUse')))
     const right = cur.activated === false ? t('userPage.notStarted') : Number(cur.until) > 0 ? t('userPage.rowUntil', md(cur.until)) : ''
     li.append(name, el('span', 'rt', right))
@@ -109,7 +113,7 @@ export function renderUser(box, view, h) {
   }
   for (const one of q.queued || []) {
     const li = el('li')
-    li.append(el('span', 'nm', one.kind === 'account' ? t('userPage.account') : one.label), el('span', 'rt', t('userPage.queued')))
+    li.append(el('span', 'nm', codeName(one, false)), el('span', 'rt', t('userPage.queued')))
     rows.append(li)
   }
   if (rows.childElementCount) card.append(rows)
@@ -125,7 +129,7 @@ export function renderUser(box, view, h) {
     // 「绑到微信」：扫码登录时这台电脑上的码一起带进微信账号，不用再输那一长串
     const acts = el('div', 'pass-actions')
     acts.append(button(t('userPage.carry'), 'btn dark', () => h.onCarry()))
-    side.append(el('h3', 'pass-sub', t('userPage.miniTitle')), el('p', 'pass-intro', t('userPage.miniIntro')), el('p', 'pass-note', t('userPage.miniNote')), acts)
+    side.append(el('h3', 'pass-sub', t('userPage.miniTitle')), el('p', 'pass-intro', t('userPage.miniIntro')), acts)
     mini.append(side)
     box.append(mini)
   }

@@ -1,4 +1,4 @@
-import { openCustomDialog } from './custom-view.js'
+import { openCustomDialog, showDetail } from './custom-view.js'
 import { openAskDialog, withAsk } from './ask-view.js'
 import { openMcpDialog, renderAbilities, renderImportProblems } from './abilities-view.js'
 import { initNews, refreshNews } from './news-page.js'
@@ -37,6 +37,8 @@ function showPage(id) {
   // 切到通行证页：额度重新问一遍；切到用量页：刚干完的活立刻算进去
   if (id === 'user') refreshUser()
   if (id === 'usage') initUsage()
+  // 能力页：联网搜索走哪条、本月搜了几次跟着默认模型和通行证变，切过来也重新问一遍（P1-3）
+  if (id === 'caps') refreshAbilities()
   // 模型页：通行证那一行只有名字和「去通行证页」，不用再问额度
   if (id === 'models') window.settings.models().then(renderModels).catch(() => {})
 }
@@ -219,6 +221,7 @@ async function initAbout() {
     clearTimeout(mailTimer)
     mailTimer = setTimeout(() => { addr.textContent = mail }, 2000)
   })
+  document.querySelector('#tour-replay').addEventListener('click', () => window.settings.tourReplay())
   // 导出诊断信息：存到桌面，右边小字换成存好的文件名，五秒后变回去
   const diagStatus = document.querySelector('#diag-status')
   let diagTimer = 0
@@ -231,7 +234,8 @@ async function initAbout() {
     diagStatus.textContent = back?.ok ? t('aboutPage.diagSaved', { name: back.name }) : t('aboutPage.diagFailed')
     diagStatus.title = diagStatus.textContent
     clearTimeout(diagTimer)
-    diagTimer = setTimeout(() => { diagStatus.textContent = t('aboutPage.diagHint'); diagStatus.title = '' }, 5000)
+    // 存好 / 存不了那句停 5 秒就收掉（平时右边不写字，左边的名字已经说清楚了）
+    diagTimer = setTimeout(() => { diagStatus.textContent = ''; diagStatus.title = '' }, 5000)
   })
 }
 
@@ -253,7 +257,10 @@ function rowButton(row, one, keyform) {
   } else if (one.id === 'add-model') {
     button.addEventListener('click', () => openCustom(row.id, { mode: 'add' }))
   } else if (one.id === 'remove-key') {
+    // 跟删条目一样先问一句（危险钮红色、默认焦点在取消）：密钥在服务商后台只显示一次，误删了得重新建
     button.addEventListener('click', async () => {
+      const yes = await openAskDialog({ text: t('modelPage.removeKeyConfirm', { name: row.name }), ok: t('common.delete'), cancel: t('common.cancel'), danger: true })
+      if (!yes) return
       renderModels(await withAsk(await window.settings.removeKey(row.id), (confirmed) => window.settings.removeKey(row.id, { confirmed })))
     })
   } else if (one.id === 'remove') {
@@ -288,6 +295,10 @@ function keyForm(open) {
   const save = button(t('common.save'))
   const result = document.createElement('span')
   result.className = 'result'
+  // 没测通时服务商回的原话（英文、request_id）收在能展开的「详情」里，第一眼只看 result 那句人话
+  const detail = document.createElement('details')
+  detail.className = 'detail'
+  detail.hidden = true
   // 最后一次测试：测的是哪把钥匙、通没通
   let last = null
   let busy = false
@@ -302,13 +313,16 @@ function keyForm(open) {
   }
   test.addEventListener('click', () => run(async () => {
     result.textContent = t('custom.testing')
+    detail.hidden = true
     const key = input.value
     const back = await window.settings.deepseekProbe(key)
     last = { key, ok: back?.ok === true }
     result.textContent = back?.message || (last.ok ? t('common.probeOk') : '')
+    showDetail(detail, last.ok ? '' : back?.detail)
   }))
   save.addEventListener('click', () => run(async () => {
     result.textContent = ''
+    detail.hidden = true
     const tested = last && last.key === input.value ? (last.ok ? 'ok' : 'failed') : ''
     const back = await window.settings.deepseekSave(input.value, { tested })
     if (back.ask) {
@@ -330,7 +344,7 @@ function keyForm(open) {
   guide.textContent = t('firstRun.guide')
   guide.insertAdjacentHTML('beforeend', ARROW_SVG)
   guide.addEventListener('click', () => window.settings.openGuide())
-  form.append(input, test, save, result, guide)
+  form.append(input, test, save, result, guide, detail)
   return {
     el: form,
     expand() {
@@ -386,10 +400,12 @@ function finishRow(item, row, dot = null) {
   // 通行证那一行没有小字：不摆空行
   text.append(name)
   if (row.note) text.append(note)
-  // 这一把钥匙底下的模型：一个模型一行，名字是正文的字，后面跟灰色的「修改」「删除」。
+  // 这一把钥匙底下的模型：一个模型一行，名字是正文的字，后面跟灰色的「修改」「删掉这个模型」。
   // （名字不做成红色链接：紧挨着红色「删除」看着像报错，也看不出名字能点）
+  // 只有一个模型时不摆「删掉这个模型」：删了这条就不成立，要删得点右边删整条的「删除」（P2-7）
   const models = document.createElement('div')
   models.className = 'models'
+  const several = (row.models || []).length > 1
   ;(row.models || []).forEach((model, index) => {
     const name = document.createElement('span')
     name.className = 'mname'
@@ -404,12 +420,12 @@ function finishRow(item, row, dot = null) {
       return one
     }
     const edit = quiet(t('modelPage.modify'), '', () => openCustom(row.id, { modelIndex: index }))
-    const drop = quiet(t('modelPage.remove'), ' drop', async () => {
+    const drop = several ? quiet(t('modelPage.removeModel'), ' drop', async () => {
       renderModels(await withAsk(await window.settings.removeModel(row.id, model.id), (confirmed) => window.settings.removeModel(row.id, model.id, { confirmed })))
-    })
+    }) : null
     const one = document.createElement('div')
     one.className = 'model'
-    one.append(name, edit, drop)
+    one.append(...[name, edit, drop].filter(Boolean))
     models.append(one)
   })
   if (models.childElementCount > 0) text.append(models)
@@ -424,10 +440,19 @@ function finishRow(item, row, dot = null) {
   return item
 }
 
-// 并发上限：同一把密钥同时能发几个请求，0 表示不限
+// 并发上限：同一把密钥同时能发几个请求，0 表示不限。普通用户用不上，收在每行的「高级」里（P2-7）
+const openFolds = new Set()
 function concurrencyField(row) {
+  const fold = document.createElement('details')
+  fold.className = 'conc-fold'
+  const head = document.createElement('summary')
+  head.textContent = t('custom.advanced')
   const wrap = document.createElement('div')
   wrap.className = 'conc'
+  fold.append(head, wrap)
+  // 改了数整张列表会重画：展开着的那行重画后还展开
+  fold.open = openFolds.has(row.id)
+  fold.addEventListener('toggle', () => { if (fold.open) openFolds.add(row.id); else openFolds.delete(row.id) })
   const label = document.createElement('span')
   label.className = 'conc-label'
   label.textContent = t('modelPage.concurrency')
@@ -446,7 +471,7 @@ function concurrencyField(row) {
   hint.className = 'conc-hint'
   hint.textContent = t('modelPage.concurrencyHint')
   wrap.append(label, input, hint)
-  return wrap
+  return fold
 }
 
 // 画整张列表
@@ -540,9 +565,16 @@ async function initDisplay() {
 }
 
 showPage(initial)
-// 窗开着时主进程点名切页（系统通知点进「关于」、小岛菜单「管理新闻」）
-window.settings.onGo((page) => { if (PAGES.includes(page)) showPage(page) })
-initAbout()
+// 窗开着时主进程点名切页（系统通知点进「关于」、小岛菜单「管理新闻」）；
+// 带着 doc 的（首次运行的《隐私与使用声明》）直接打开关于页里那一篇
+window.settings.onGo((page, doc) => {
+  if (!PAGES.includes(page)) return
+  showPage(page)
+  if (page === 'about' && doc) aboutReady.then(() => openDoc(doc))
+})
+const aboutReady = initAbout()
+const wantedDoc = new URLSearchParams(location.search).get('doc')
+if (initial === 'about' && wantedDoc) aboutReady.then(() => openDoc(wantedDoc))
 initModels()
 initNews()
 initAbilities()

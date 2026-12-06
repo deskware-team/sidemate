@@ -28,16 +28,19 @@ import { needsName, newsFile, renameTopic } from '../settings/news.mjs'
 import { createHistory } from '../task/history.mjs'
 import { startTask } from '../task/shell.mjs'
 import { modelFiles } from '../models/files.mjs'
+import { loadCatalog } from '../models/catalog.mjs'
+import { toolsRunTask } from '../abilities/deepseek-tools.mjs'
 import { acpRoute, globalPatchTexts, searchConfig } from '../models/global.mjs'
 import { resolveModel } from '../models/resolve.mjs'
 import { setRestartHandlers } from '../models/restart-service.mjs'
 import { openKeyring } from '../models/system-crypto.mjs'
 import { startPet } from '../pet/shell.mjs'
+import { createGuide } from '../guide/shell.mjs'
 import { createNewsEntry } from '../pet/news.mjs'
 import { appPaths, appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
 import { deviceIdentity, passHeaders } from '../models/sidepass-account.mjs'
 import { bindCounts, count } from '../usage/counts.mjs'
-import { bindUsageStore } from '../usage/index.mjs'
+import { bindUsageStore, noteUsage } from '../usage/index.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '..', '..')
@@ -88,12 +91,20 @@ if (uninstallMode) {
   setupUserData()
 }
 
-let pet = null, task = null
+let pet = null, task = null, guide = null
 // 开机启动那一次（命令行带 --login）：只出小岛，不开任务窗、不播出场、不自己弹首次运行
 const plan = startupPlan({ argv: process.argv })
 let news = null // 新闻后台：{ generate }
 let newsEntry = null // 新闻入口：订阅菜单、未读、已读（app/pet/news.mjs）
 let newsHistory = null // 新闻的对话记录：跟任务窗同一个目录，点开某份新闻要按工作区找那条
+
+// 小岛出场放完，新用户接着走一遍新手引导（小岛带路四步，app/guide/）。出场只放一次，引导跟着只出一次
+function introThenTour() {
+  // 「你好，我是桌伴」冒 2 秒就收回小条，再出第 1 步（第 1 步说的是「平时收成这样一小条」，张着说不对）
+  return Promise.resolve(pet?.playIntro?.()).then(() => {
+    setTimeout(() => { pet?.endIntro?.(); guide?.start() }, 2000)
+  })
+}
 
 // 小岛的开场只放一次：模型配好了但开场还没放过（小岛滑下来冒一行），放一次，不弹窗
 function playIslandIntro(configured) {
@@ -102,7 +113,7 @@ function playIslandIntro(configured) {
     const vault = createVault({ root: appRoot() })
     if (vault.introPlayed()) return
     vault.markIntro()
-    void pet?.playIntro?.()
+    void introThenTour()
   } catch {
     // 放不成也不耽误干活
   }
@@ -185,7 +196,14 @@ function startNews() {
     root,
     outputRoot: appRoot(),
     topicsFile,
-    runTask,
+    // 识别扫描件、读打不开的网页这两个工具：跟任务窗同一个包法（app/abilities/deepseek-tools.mjs），
+    // 走哪条线跟着模型页的默认模型，工作区用这一轮（新闻那期）自己的
+    runTask: toolsRunTask(runTask, {
+      catalog: () => loadCatalog(modelFiles().catalog),
+      keyring,
+      passHeaders: () => passHeaders({ device: deviceIdentity(dataPaths().device), version: app.getVersion() }),
+      log,
+    }),
     // 跟任务窗同一套：先算清用哪个模型（resolveModel），再并上能力（技能开关、外部工具服务）。
     // choice 是要用的条目：新闻这一轮用默认模型（传 null，跟任务窗没选模型时一样）。
     model: (choice) => {
@@ -203,6 +221,8 @@ function startNews() {
     history: createHistory({ tasksDir: paths.tasks, newsDir: paths.news }),
     // 跑完了记下出了几条（跟排期的上次跑的时间在同一个文件）：设置页状态行写「· N 条」
     runsFile: () => dataPaths().newsRun,
+    // 新闻这一轮的用量：跟任务窗记在同一个地方
+    noteUsage,
     log,
     // 跑完了：记一条日志；成功了小岛那边亮红点（生成那边给的对话编号也记下，点开不用再找）
     onDone: (result) => {
@@ -301,7 +321,8 @@ function refreshGlobalConfig() {
 // 设置改了就把全局配置重写一遍：看那几个文件的时间戳，变了就重写（整份换掉）。
 function watchGlobalConfig() {
   const files = modelFiles()
-  const paths = [files.catalog, files.ability, files.mcp]
+  // 用户技能文件夹也看：AI 装的技能（app/abilities/install.mjs）不写 ability.json，加删一个技能时文件夹的时间戳会变
+  const paths = [files.catalog, files.ability, files.mcp, appPaths().skills]
   const stamp = (path) => {
     try {
       const info = statSync(path)
@@ -432,6 +453,7 @@ else {
     pet = startPet({
       // 任务窗出来以后，小岛再说一遍层级
       openTask: (detail) => {
+        if (detail?.paths?.length || detail?.images?.length) guide?.saw('drop') // 新手引导：拖了文件就算这一步做了
         task.open(detail)
         pet?.refreshTop?.()
         // 小岛抢了层级，任务窗再抢回来：任务窗在小岛上面（点小岛还是能收回去）
@@ -442,8 +464,9 @@ else {
       toggleTask: (detail) => {
         const configured = modelConfigured(resolveModel({ files: modelFiles(), keyring: openKeyring() }))
         const route = islandClick({ configured, login: plan.login })
-        if (route === 'first-run' && begin({ playIntro: () => pet.playIntro() })) return 'opened'
+        if (route === 'first-run' && begin({ playIntro: introThenTour })) return 'opened'
         playIslandIntro(configured)
+        guide?.saw('click') // 新手引导：点了小岛就算这一步做了
         return task.toggle(detail)
       },
       openSettings,
@@ -466,6 +489,7 @@ else {
       // 小岛改了大小、或者被拖走了：任务窗跟着重摆到小岛正下方（缝 0）
       relayoutTask: () => task.relayout?.(),
     })
+    guide = createGuide({ anchor: () => pet?.anchor?.(), trayBounds: () => pet?.trayBounds?.(), taskBounds: () => task?.bounds?.(), tucked: () => pet?.tucked?.() === true, log: (event, data) => pet?.log?.(event, data) }) // 引导走到哪、怎么收的记进 pet.log
     news = startNews()
     // 设置页「现在生成」走这个口子：后台起来了，把生成的办法交给桥
     setGenerator((id) => news.generate(id, { reason: 'now' }))
@@ -485,7 +509,7 @@ else {
     // 开机启动的登记：打包了才真登记
     syncLoginItem()
     // 开机启动那次只出小岛：不开任务窗、不播出场、不自己弹首次运行
-    if (plan.firstRun && !begin({ playIntro: () => pet.playIntro() })) task.open()
+    if (plan.firstRun && !begin({ playIntro: introThenTour })) task.open()
   })
 }
 

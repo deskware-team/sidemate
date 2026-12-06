@@ -8,8 +8,9 @@ const here = dirname(fileURLToPath(import.meta.url))
 const NAMES = [
   'office.patch.yml',
   'skill.patch.yml',
-  'skill-dirs.patch.yml',
-  'ask.patch.yml',
+  // 技能目录不在这里定：--patch 比全局配置后叠、整块 config 换掉，原来这份把「能力」页按开关写的技能目录整个盖了
+  // （推荐的画图技能从没挂上、关掉的技能照样在）。技能目录只由全局配置写（app/abilities/skills.mjs 的 skillsPatchYaml）；
+  // 那份没写上时 dsh 照 DSH_AGENTS_HOME 环境变量找 agents 目录，用户的 ~/.agents 照样进不来
   'title.patch.yml',
   'rules.patch.yml',
   'present.patch.yml',

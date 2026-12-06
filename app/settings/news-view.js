@@ -136,7 +136,6 @@ function buildCard(id) {
   want.rows = 3
   want.spellcheck = false
   want.placeholder = t('newsPage.wantPlaceholder')
-  const hint = el('p', 'news-hint', t('newsPage.wantHint'))
 
   const when = el('div', 'news-when')
   const days = el('select', 'news-days')
@@ -158,7 +157,7 @@ function buildCard(id) {
   generate.type = 'button'
   today.append(status, look, generate, remove)
 
-  root.append(head, want, hint, when, el('hr', 'news-inner-line'), today)
+  root.append(head, want, when, el('hr', 'news-inner-line'), today)
 
   // 事件：id 从 card 上现取（空卡存成真的一项后会换 id）
   const typed = () => want.value.trim() !== ''

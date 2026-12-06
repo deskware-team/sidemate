@@ -8,13 +8,20 @@
 // 2. 新旧看整个条目里最新的那个修改时间：目录自己的修改时间只跟着下一层增删变，里面深处的文件在写它不知道。
 //    走不完（太深、太多）就当它还新，留着；
 // 3. 放了一天以上才删：上一个桌伴没收走还在跑的 dsh 正用着的不碰。删不掉的留着，下次起来再说。
+//    预览渲出来的图（sidemate-preview-XXXXXX，./steer-plugin.mjs 里的预览方法每渲一次建一个）例外：放了一小时就删。
+//    它们只给开着的预览窗用，预览窗关掉时自己删（app/preview/shell.mjs）；桌伴被强关、崩了才会留下，
+//    桌伴起来时没有开着的预览窗，不用等一天（原来不在名单里，测了 45 分钟就攒下 290 MB、两百多个目录）。
 
 import { lstat, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export const STALE_MS = 24 * 60 * 60 * 1000
+export const PREVIEW_STALE_MS = 60 * 60 * 1000
 const WALK_DEPTH = 6
 const WALK_ENTRIES = 500
+
+// 预览渲出来的图放的目录
+const PREVIEW_DIR = /^sidemate-preview-[A-Za-z0-9]{6}$/
 
 // 每轮 dsh 被掐掉后留下的几种：名字后面 6 个字是 mkdtemp 随机出来的
 const LEFTOVER = [
@@ -25,10 +32,16 @@ const LEFTOVER = [
   // 全是小写字母的可能是 dsh 哪天起的固定名字，不碰（真是随机出来的，留到下次也没事）
   /^dsh-(?=[a-z]*[A-Z0-9])[A-Za-z0-9]{6}$/,
   /^retry-[\w.-]+\.log$/, // 桌伴自己的重试播报（./index.mjs）
+  PREVIEW_DIR, // 预览渲出来的图（./steer-plugin.mjs 的预览方法）
 ]
 
 export function isLeftover(name) {
   return LEFTOVER.some((pattern) => pattern.test(name))
+}
+
+// 这一种放多久才删：预览的图一小时，别的一天（staleMs 是调用方给的「一天」）
+export function staleMsFor(name, staleMs = STALE_MS) {
+  return PREVIEW_DIR.test(name) ? Math.min(PREVIEW_STALE_MS, staleMs) : staleMs
 }
 
 // 整个条目里最新的修改时间（不跟进链接）；走不完返回 Infinity，当它还新
@@ -66,7 +79,7 @@ export async function sweepTemp({ dir, now = Date.now(), staleMs = STALE_MS } = 
     }
     const path = join(dir, name)
     try {
-      if (now - (await newestMtime(path)) < staleMs) {
+      if (now - (await newestMtime(path)) < staleMsFor(name, staleMs)) {
         out.kept.push(name)
         continue
       }

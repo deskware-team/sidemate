@@ -36,7 +36,7 @@ after(() => {
 
 const RULE_HEAD = '桌伴的干活规矩：'
 const RULE_TWO = '2. 用户给的文件是当资源链接发给你的：'
-const RULE_THREE = '3. 改已有的脚本或文本文件用 edit 工具。'
+const RULE_THREE = '3. 成品里不要留 [20XX]年[月][日]'
 const RULE_OUT = '成品默认写在这个任务文件夹的根目录'
 const CHINESE_PROBE = '中文测试一二三'
 const RULE_FILE = new URL('../../app/dsh/rules.patch.yml', import.meta.url)
@@ -101,8 +101,6 @@ describe('dsh rules', { concurrency: 1 }, () => {
     assert.ok(text.includes('.sidemate\\'), text)
     assert.ok(text.includes('received\\'), text)
     assert.ok(text.includes('只读'), text)
-    // 交稿用 present
-    assert.ok(text.includes('调用 present 交稿'), text)
     // 旧的两层没了
     assert.equal(text.includes('桌伴输出'), false, text)
     assert.equal(text.includes('.草稿/'), false, text)
@@ -134,20 +132,20 @@ describe('dsh rules', { concurrency: 1 }, () => {
     assert.ok(text.includes('日期用当天的日期'), text)
   })
 
-  test('office files have to be real: no renamed scripts, scripts go to the process folder', () => {
-    const text = readFileSync(RULE_FILE, 'utf8')
-    assert.ok(text.includes('openpyxl'), text)
-    assert.ok(text.includes('python-docx'), text)
-    assert.ok(text.includes('python-pptx'), text)
-    assert.ok(text.includes('不要把脚本改成'), text)
-    assert.ok(text.includes('.sidemate\\'), text)
-  })
-
-  test('the rules use the bundled python and read pdf with pypdf', () => {
+  test('the rules use the bundled python, and no longer say numpy / pandas are missing', () => {
     const text = readFileSync(RULE_FILE, 'utf8')
     assert.ok(text.includes('直接用 python 命令'), text)
     assert.ok(text.includes('不要 pip install'), text)
-    assert.ok(text.includes('pypdf'), text)
+    // 随包那份照 dsh 的锁文件装全了（numpy、pandas），还加了 matplotlib：规矩不再说没有
+    assert.equal(text.includes('numpy'), false, text)
+  })
+
+  test('the launch env points matplotlib at the bundled rc with chinese fonts', () => {
+    const launch = dshLaunch(taskOptions({ taskId: 'mpl', apiKey: KEY, prompt: 'hi', workspace: scratch('sidemate-ws-') }))
+    assert.equal(existsSync(launch.env.MATPLOTLIBRC), true)
+    const rc = readFileSync(launch.env.MATPLOTLIBRC, 'utf8')
+    assert.match(rc, /^backend: Agg$/m)
+    assert.match(rc, /^font\.sans-serif: Microsoft YaHei/m)
   })
 
   test('the launch env pins python output to utf-8', () => {

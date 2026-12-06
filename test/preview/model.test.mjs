@@ -2,6 +2,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import {
   allowedPath,
   cannotNote,
@@ -13,6 +14,7 @@ import {
   kindName,
   kindOf,
   pickFile,
+  pickViewable,
   previewShown,
   rowNote,
   srcdocFor,
@@ -24,7 +26,8 @@ test('扩展名 → 类型', () => {
   assert.equal(kindOf('报告.DOC'), 'word')
   assert.equal(kindOf('讲稿.pptx'), 'ppt')
   assert.equal(kindOf('表.xlsx'), 'excel')
-  assert.equal(kindOf('表.csv'), 'excel')
+  // CSV 自己排成表，不当 Excel（套件不收 csv）
+  assert.equal(kindOf('表.csv'), 'csv')
   assert.equal(kindOf('合同.pdf'), 'pdf')
   assert.equal(kindOf('图.png'), 'image')
   assert.equal(kindOf('图.JPEG'), 'image')
@@ -95,10 +98,13 @@ test('一组没有文件就整组藏起来：不显示「材料 0」那一组', 
   assert.equal(none.showMaterial, false)
 })
 
-test('每一行的说明：成品写类型，材料写「类型 · 你给的」', () => {
+test('每一行的说明：成品写类型，材料写「类型 · 你给的」，原文件没了的写「类型 · 文件已移动或删除」', () => {
   assert.equal(rowNote('word', false), 'Word')
   assert.equal(rowNote('word', true), 'Word · 你给的')
   assert.equal(rowNote('image', true), '图片 · 你给的')
+  assert.equal(rowNote('word', true, true), 'Word · 文件已移动或删除')
+  assert.equal(rowNote('pdf', false, true), 'PDF · 文件已移动或删除')
+  assert.equal(rowNote('word', false, false), 'Word')
 })
 
 test('上条下面那行说明：知道页数写页数，知道表数写表数', () => {
@@ -155,6 +161,16 @@ test('挑一份看：成品里最新的那份，没有成品就第一份材料',
   assert.equal(pickFile(undefined), null)
 })
 
+test('按文件夹打开时挑哪一份：规矩同上，标了「文件已移动或删除」的不挑，一份都挑不到给 null', () => {
+  const missing = { name: '扫描件.pdf', missing: true }
+  const there = { name: '材料.docx', missing: false }
+  assert.equal(pickViewable({ done: [{ name: '旧.docx', mtime: 1 }, { name: '新.docx', mtime: 9 }], material: [missing] }).name, '新.docx')
+  assert.equal(pickViewable({ done: [], material: [missing, there] }).name, '材料.docx')
+  assert.equal(pickViewable({ done: [], material: [missing] }), null)
+  assert.equal(pickViewable({ done: [], material: [] }), null)
+  assert.equal(pickViewable(undefined), null)
+})
+
 test('顶栏「预览」按钮：这次对话有成品或材料才显示', () => {
   assert.equal(previewShown({ path: 'C:/t', count: 1 }), true)
   assert.equal(previewShown({ path: 'C:/t', count: 0 }), false)
@@ -162,7 +178,7 @@ test('顶栏「预览」按钮：这次对话有成品或材料才显示', () =>
   assert.equal(previewShown(undefined), false)
 })
 
-test('路径只放行任务文件夹根上的文件和 received 里的文件', () => {
+test('路径只放行任务文件夹根上的文件、received 里的文件，加上名单里精确相等的哪几条', () => {
   const folder = 'C:/tasks/t1'
   assert.equal(allowedPath(folder, 'C:/tasks/t1/报告.docx'), true)
   assert.equal(allowedPath(folder, 'C:/tasks/t1/received/材料.pdf'), true)
@@ -172,4 +188,21 @@ test('路径只放行任务文件夹根上的文件和 received 里的文件', (
   assert.equal(allowedPath(folder, 'C:/tasks/t1/../t2/报告.docx'), false)
   assert.equal(allowedPath(folder, ''), false)
   assert.equal(allowedPath('', 'C:/tasks/t1/报告.docx'), false)
+})
+
+test('放行名单：只放行名单里精确等于的哪几条（大小写、斜杠都归一），别的路径一律不放行', () => {
+  const folder = 'C:/tasks/t1'
+  const from = 'C:\\Users\\slow\\桌面\\范本.docx'
+  assert.equal(allowedPath(folder, from, [from]), true)
+  assert.equal(allowedPath(folder, 'c:/users/SLOW/桌面/范本.docx', [from]), true)
+  assert.equal(allowedPath(folder, 'C:/tasks/t1/周报.docx', [from]), true)
+  assert.equal(allowedPath(folder, 'C:/Users/slow/桌面/别的.docx', [from]), false)
+  assert.equal(allowedPath(folder, join(from, '..'), [from]), false)
+  // 名单里没有（missing 的不在名单里）：原文件路径也不放行
+  assert.equal(allowedPath(folder, from, []), false)
+  // 名单形状不对的当没有
+  assert.equal(allowedPath(folder, from, '不是数组'), false)
+  assert.equal(allowedPath(folder, from, [null, 123]), false)
+  // 任务文件夹外面的路径没有名单就不放行
+  assert.equal(allowedPath(folder, 'C:/tasks/t2/报告.docx', [from]), false)
 })

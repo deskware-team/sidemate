@@ -1,0 +1,27 @@
+/* 点下去要有感觉（小岛那样）：按钮按下略缩、略暗，松手弹回；悬停变色带一点过渡。各页面都引这一份（小岛自己有一套，不引）。
+   用单独的 scale 属性，不覆盖元素自己居中用的 transform；全包在 :where() 里不加优先级，各页自己的样式照旧说了算 */
+:where(button, [role="button"], summary, #files li, #sheets .tab) {
+  transition: scale 140ms cubic-bezier(.2, .8, .2, 1), filter 120ms, background-color 120ms, border-color 120ms, color 120ms;
+}
+:where(button:not(:disabled):active, [role="button"]:active, #sheets .tab:active) {
+  scale: .96;
+  filter: brightness(.9);
+  transition-duration: 40ms;
+}
+/* 整行宽的（设置左栏、预览左栏、列表行、可展开的标题行）只变暗不缩：宽东西一缩晃眼 */
+:where(#menu .item:active, #files li:active, #doc-list .doc:active, #site-list .ext:active, summary:active) {
+  scale: none;
+  filter: brightness(.92);
+}
+/* 开关（.switch，样子在 settings/page.css）：切换时圆点滑过去、颜色渐变；按住时圆点往要去的那边拉长一点，松手弹回。
+   灰着的（.off）不动。按住那两条要压过 page.css 里圆点的宽和位置，所以不包 :where() */
+.switch .track { transition: background-color 160ms, border-color 160ms; }
+.switch .track::after { transition: left 180ms cubic-bezier(.2, .8, .2, 1), width 140ms cubic-bezier(.2, .8, .2, 1), background-color 160ms; }
+.switch:not(.off) input:active + .track::after { width: 18px; }
+.switch:not(.off) input:checked:active + .track::after { left: calc(100% - 20px); }
+/* 键盘 Tab 到开关上：轨条外留一圈看得见的焦点（关于、能力、新闻订阅页的开关都是这一套） */
+.switch input:focus-visible + .track { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  :where(button, [role="button"], #sheets .tab):active { scale: none; }
+  .switch .track, .switch .track::after { transition: none; }
+}

@@ -1,8 +1,9 @@
 // 统计图：模型在回话里给的 chart 代码块，画成 SVG。纯 DOM（createElementNS），不引第三方库。
 // 颜色、字号都在 task.css 里用 class 给；页面 CSP 不许内联样式。
 // 画法：柱状图（纵轴刻度、柱顶数字）、折线图（点、数字）、饼图（百分比），多组时有图例。
+// 数字写在哪由 ./chart-math.mjs 的 lineLabels / barLabels 定（写不开就少写，不叠、不压线）；每个点、每根柱子有悬停提示
 
-import { niceRange, formatNumber, percent, yIn } from './chart-math.mjs'
+import { barLabels, categoryStep, lineLabels, niceRange, formatNumber, percent, yIn } from './chart-math.mjs'
 import { t } from '../copy/copy.mjs'
 
 const NS = 'http://www.w3.org/2000/svg'
@@ -24,6 +25,25 @@ function textEl(x, y, content, cls, anchor) {
   node.textContent = content
   return node
 }
+
+// 悬停提示：哪一类（哪个月）、哪一组、多少（图上没写的数也看得到）
+function withTip(node, spec, j, i) {
+  const name = spec.series[j]?.name || ''
+  const vars = { category: spec.categories[i] ?? '', name, value: formatNumber(spec.series[j]?.data[i]) }
+  const tip = document.createElementNS(NS, 'title')
+  tip.textContent = name ? t('chart.point', vars) : t('chart.pointOne', vars)
+  node.append(tip)
+  return node
+}
+
+// 横轴上的名字：写不开隔几个写一个
+function categories(svg, spec, x, y, slot) {
+  const step = categoryStep(spec.categories, slot, 11)
+  spec.categories.forEach((name, i) => { if (i % step === 0) svg.append(textEl(x(i), y, name, 'ch-cat')) })
+}
+
+// 数字能写的那块：纵轴右边、横轴名字上面
+const LABEL_BOUNDS = { left: PAD.left, right: W, top: 0, bottom: H - PAD.bottom }
 
 // 纵轴：网格线、每格的数、零线（有负数时零线在中间）；单位写在轴的上头
 function axis(svg, scale, unit) {
@@ -66,6 +86,7 @@ function barChart(spec) {
   const slot = (x1 - x0) / count
   const area = slot * 0.68
   const width = area / spec.series.length
+  const bars = []
   spec.categories.forEach((name, i) => {
     const group = x0 + i * slot
     const left = group + (slot - area) / 2
@@ -73,12 +94,14 @@ function barChart(spec) {
       const value = one.data[i]
       const y = at(value)
       const x = left + j * width
-      // 柱子从零线长出去：正数往上，负数往下；数字写在柱子外头那一端
-      svg.append(svgEl('rect', { x: x + 1, y: Math.min(y, zero), width: Math.max(1, width - 2), height: Math.abs(zero - y), rx: 2 }, `ch-bar c${j % PALETTE}`))
-      svg.append(textEl(x + width / 2, value < 0 ? y + 13 : y - 5, formatNumber(value), 'ch-val'))
+      // 柱子从零线长出去：正数往上，负数往下；数字写在柱子外头那一端（写不开的不写，见 barLabels）
+      const rect = { x: x + 1, y: Math.min(y, zero), width: Math.max(1, width - 2), height: Math.abs(zero - y) }
+      svg.append(withTip(svgEl('rect', { ...rect, rx: 2 }, `ch-bar c${j % PALETTE}`), spec, j, i))
+      bars.push({ x: x + width / 2, left: rect.x, right: rect.x + rect.width, top: rect.y, bottom: rect.y + rect.height, value, s: j })
     })
-    svg.append(textEl(group + slot / 2, y1 + 16, name, 'ch-cat'))
   })
+  for (const one of barLabels(bars, { bounds: LABEL_BOUNDS })) svg.append(textEl(one.x, one.y, one.text, 'ch-val'))
+  categories(svg, spec, (i) => x0 + i * slot + slot / 2, y1 + 16, slot)
   return svg
 }
 
@@ -94,18 +117,14 @@ function lineChart(spec) {
   const slot = (x1 - x0) / count
   const at = (i) => x0 + (i + 0.5) * slot
   const yOf = (value) => yIn(value, scale.min, scale.max, y1, y1 - y0)
-  spec.series.forEach((one, j) => {
-    const points = one.data.map((value, i) => `${at(i)},${yOf(value)}`)
-    svg.append(svgEl('polyline', { points: points.join(' ') }, `ch-line s${j % PALETTE}`))
-    one.data.forEach((value, i) => {
-      const cy = yOf(value)
-      svg.append(svgEl('circle', { cx: at(i), cy, r: 3 }, `ch-dot s${j % PALETTE}`))
-      svg.append(textEl(at(i), cy - 8, formatNumber(value), 'ch-val'))
-    })
+  const lines = spec.series.map((one) => one.data.map((value, i) => ({ x: at(i), y: yOf(value), value })))
+  lines.forEach((points, j) => {
+    svg.append(svgEl('polyline', { points: points.map((p) => `${p.x},${p.y}`).join(' ') }, `ch-line s${j % PALETTE}`))
+    points.forEach((p, i) => svg.append(withTip(svgEl('circle', { cx: p.x, cy: p.y, r: 3 }, `ch-dot s${j % PALETTE}`), spec, j, i)))
   })
-  spec.categories.forEach((name, i) => {
-    svg.append(textEl(at(i), y1 + 16, name, 'ch-cat'))
-  })
+  // 数字写在所有线、点的上面一层：单线点少时每个点都写，别的时候只写最后、最高、最低（见 lineLabels）
+  for (const one of lineLabels(lines, { bounds: LABEL_BOUNDS })) svg.append(textEl(one.x, one.y, one.text, 'ch-val'))
+  categories(svg, spec, at, y1 + 16, slot)
   return svg
 }
 

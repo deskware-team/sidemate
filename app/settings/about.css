@@ -6,16 +6,15 @@
   background: var(--face); border: 1px solid var(--line); border-radius: var(--r-card);
 }
 /* 两个开关行：跟「开机时自动打开桌伴」、声明那几行一样高 */
-#update-toggle, #share-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 41px; padding: 0 16px; cursor: pointer; }
+/* margin: 0 —— 它们是 label，page.css 给表单的 label 统一上面空 16，在卡片里会把这两行撑高（12-04 截图） */
+#update-toggle, #share-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 41px; margin: 0; padding: 0 16px; cursor: pointer; }
 #share-toggle { border-top: 1px solid var(--line); }
 #update-toggle .pref-text, #share-toggle .pref-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #update-toggle .pref-title, #share-toggle .pref-title { font-size: var(--fs-row); font-weight: 500; line-height: 21px; color: var(--ink); }
-#update-toggle .switch input:focus-visible + .track, #share-toggle .switch input:focus-visible + .track { outline: 2px solid var(--ink); outline-offset: 2px; }
-/* 状态那一行：按钮 28 高，上下各留 6，也是 41 */
+/* 状态那一行：也是 41 高；按钮用设置里通用的 24 高那种，跟模型、能力页的按钮一样 */
 #update-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 41px; box-sizing: border-box; padding: 6px 16px; border-top: 1px solid var(--line); }
 #update-row .update-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-small); line-height: 19px; color: var(--sub); }
 #update-row.newer #update-status { color: var(--ink); font-weight: 500; }
 #update-row.must #update-status { color: var(--accent); font-weight: 500; }
 #update-notes:empty { display: none; }
 #update-row .update-acts { flex: none; display: flex; gap: 8px; }
-#update-row .update-acts .btn { height: 28px; padding: 5px 14px; }

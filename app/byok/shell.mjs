@@ -20,7 +20,8 @@ import { stack } from '../main/stack.mjs'
 import { taskbarIcon } from '../main/app-id.mjs'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { loginSidepass, saveSidepass } from '../models/sidepass-login.mjs'
-import { deviceIdentity, fetchConfig, passHeaders, wechatPoll, wechatStart } from '../models/sidepass-account.mjs'
+import { deviceIdentity, fetchConfig, fetchQuota, passHeaders, wechatPoll, wechatStart } from '../models/sidepass-account.mjs'
+import { normalizeCode, passDoneText } from '../models/sidepass.mjs'
 import { dataPaths } from '../paths.mjs'
 import { noteFirstRun } from '../usage/counts.mjs'
 import { app } from 'electron'
@@ -68,6 +69,13 @@ function agreePass() {
   } catch {
     // 写不下就算了
   }
+}
+
+// 登好了那一句：有效期跟通行证页同一个数（额度接口的权益到期日，见 sidepass.mjs 的 passDoneText）。
+// 查码接口回的 access_until 是码的 expired_time，码第一次用以前那是「最晚哪天开始用」，不能当到期日写（P0-1）
+async function passDone(key, device) {
+  const back = await fetchQuota({ key, device, version: app.getVersion() }).catch(() => null)
+  return passDoneText(back?.ok ? back.quota : null)
 }
 
 function useVault() {
@@ -137,10 +145,12 @@ function bind() {
       // 已经有能用的模型：第二页的「下一步」能直接点
       ready,
       step: firstStep({ ready, introPlayed: store.introPlayed() }),
+      // 开机自动启动开着（没记过偏好也算开着，跟关于页一样）：第三页提一句在哪关
+      loginOn: store.openAtLogin() !== false,
     }
   })
-  // 第一页底下的《隐私与使用声明》：开设置窗的「关于」页
-  ipcMain.handle('byok:open-privacy', () => openSettings('about'))
+  // 第一页底下的《隐私与使用声明》：开设置窗「关于」页里的那一篇（不是关于页首页）
+  ipcMain.handle('byok:open-privacy', () => openSettings('about', { doc: 'PRIVACY.md' }))
   // DeepSeek：先测后存，钥匙只在主进程过手，不回传页面
   ipcMain.handle('byok:save-deepseek', (_event, key) =>
     Promise.resolve(saveDeepseek({ files: modelFiles(), keyring: openKeyring(), key, probe: probeDeepseek })).then(chose('deepseek')),
@@ -158,11 +168,12 @@ function bind() {
     }
   })
   ipcMain.handle('byok:pass-login', async (_event, code) => {
-    const back = await loginSidepass({ files: modelFiles(), keyring: openKeyring(), code, name: t('firstRun.passTitle'), headers: passHeaders({ device: deviceIdentity(dataPaths().device), version: app.getVersion() }) })
+    const device = deviceIdentity(dataPaths().device)
+    const back = await loginSidepass({ files: modelFiles(), keyring: openKeyring(), code, name: t('firstRun.passTitle'), headers: passHeaders({ device, version: app.getVersion() }) })
     if (!back.ok) return { ok: false, message: t(CODE_ERRORS[back.kind] || CODE_ERRORS.other) }
     agreePass()
     noteFirst('model', 'sidepass')
-    return { ok: true, message: back.until > 0 ? t('firstRun.passDone', { date: new Date(back.until * 1000).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' }) }) : '' }
+    return { ok: true, message: await passDone(normalizeCode(code), device) }
   })
   // 微信扫码：服务器开关开着才走这一屏；跟设置窗「用户」页同一套接口
   ipcMain.handle('byok:pass-config', () => fetchConfig())

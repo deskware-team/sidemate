@@ -51,6 +51,23 @@ test('输码登录——问通了才写；首次运行没有能用的默认就�
   }
 })
 
+test('退出通行证时默认换到还能用的那条（这里是自定义线路）；都用不了才回 DeepSeek', async () => {
+  const s = stage()
+  try {
+    const keyring = fakeKeyring()
+    const { saveCatalog } = await import('../../app/models/catalog.mjs')
+    const base = loadCatalog(s.files.catalog)
+    saveCatalog(s.files.catalog, { ...base, entries: [...base.entries, { id: 'mine', kind: 'custom', name: '公司线路', protocol: 'openai', baseUrl: 'https://a.example/v1', models: [{ id: 'm1' }] }] })
+    keyring.save('mine', 'sk-mine')
+    await loginSidepass({ files: s.files, keyring, code: 'ABCD2345EFGH6789', fetchImpl: reply(200, {}) })
+    assert.equal(loadCatalog(s.files.catalog).default.entry, 'sidepass', 'DeepSeek 没密钥：登录时通行证当了默认')
+    logoutSidepass({ files: s.files, keyring })
+    assert.equal(loadCatalog(s.files.catalog).default.entry, 'mine', '原来固定回到没填密钥的 DeepSeek')
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true })
+  }
+})
+
 test('已经有能用的默认（自己的 DeepSeek 钥匙）时，登通行证不抢默认', async () => {
   const s = stage()
   try {

@@ -50,7 +50,10 @@ export function bubbleOf(state, now = Date.now()) {
   if (state?.news === true) return { text: SAY.news, actions: [] }
   // 做完了：有产出才给「打开文件夹」（开的是成品所在的那个文件夹）
   if (mode === 'done') return { text: SAY.done, actions: artifact ? [{ id: 'open', label: t('top.openFolder') }] : [] }
+  // 通行证退出了：说任务窗横幅那句（不是「出错了！」），按钮去通行证页重新登录
+  if (mode === 'fail' && state?.go === 'pass') return { text: state.message || SAY.fail, actions: [{ id: 'pass', label: t('pass.login') }] }
   if (mode === 'fail') return { text: SAY.fail, actions: [{ id: 'settings', label: t('desk.goSettings') }] }
+  if (state?.stopped === true) return { text: t('St709'), actions: [] }
   const tips = state?.sees === true ? [...SAY.tips, SAY.imageTip] : SAY.tips.slice()
   return { text: tips[0], actions: [], tips }
 }

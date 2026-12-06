@@ -66,11 +66,32 @@ function chipFiles(list) {
       name: one.name,
       path: typeof one.path === 'string' ? one.path : '',
       kind: one.kind === 'image' || one.kind === 'text' ? one.kind : '',
+      // 没收下的那份：为什么（重开对话时灰着那块照样写得出原因）
+      ...(typeof one.skip === 'string' && one.skip ? { skip: one.skip } : {}),
     }))
 }
 
+// 改名时目标文件被别的程序短暂开着（杀毒、模型刚在工作区里跑过命令）：Windows 报这几种，隔一下再试
+const LOCKED = new Set(['EPERM', 'EBUSY', 'EACCES'])
+const RETRY_MS = [20, 50, 100, 200]
+// 主进程里同步地等一小会儿（最多加起来 370ms，只在碰上占用时才等）
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
+function renameRetry(rename, from, to) {
+  for (let i = 0; ; i += 1) {
+    try {
+      rename(from, to)
+      return
+    } catch (error) {
+      if (!LOCKED.has(String(error?.code || '')) || i >= RETRY_MS.length) throw error
+      pause(RETRY_MS[i])
+    }
+  }
+}
+
 // 建对话记录：每个任务（每一期新闻）一个文件，放在它自己那个文件夹里
-export function createHistory({ tasksDir, newsDir, now = Date.now } = {}) {
+// rename 只给测试换（模拟文件被占着）
+export function createHistory({ tasksDir, newsDir, now = Date.now, rename = renameSync } = {}) {
   const taskRoot = String(tasksDir ?? '')
   const newsRoot = String(newsDir ?? '')
 
@@ -95,7 +116,7 @@ export function createHistory({ tasksDir, newsDir, now = Date.now } = {}) {
     mkdirSync(join(record.id, '.sidemate'), { recursive: true })
     const tmp = `${target}.tmp`
     writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, 'utf8')
-    renameSync(tmp, target)
+    renameRetry(rename, tmp, target)
   }
 
   // 读一个对话；文件不在或者坏了就当没有，不报错

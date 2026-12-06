@@ -14,7 +14,7 @@ test('落定后停 0.3 秒才冒那一行，冒完停 6 秒收回', () => {
 })
 
 test('冒的那一行跟设置页说的是同一句', () => {
-  assert.equal(INTRO_LINE, '把文件拖给我试试')
+  assert.equal(INTRO_LINE, '你好，我是桌伴')
 })
 
 test('只放一次：放过就不再来一遍', async () => {

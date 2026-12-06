@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRunner } from '../../app/task/run.mjs'
@@ -21,7 +21,7 @@ async function until(predicate) {
 const OUTSIDE = 'D:\\成品\\周报.docx'
 
 // 一轮假活：dsh 那边来问一回权限，等着用户点
-function harness() {
+function harness(asked = { tool: 'write', target: OUTSIDE, outside: true }) {
   const root = mkdtempSync(join(tmpdir(), 'sidemate-perm-'))
   const workspace = join(root, 'task-ws')
   const seen = { answered: [], pets: [], logs: [] }
@@ -42,7 +42,7 @@ function harness() {
         seen.answered.push([id, decision])
         return Promise.resolve({ ok: true, decision })
       }
-      options.onEvent({ type: 'permission', taskId: options.taskId, at: 1, id: 'perm-1', tool: 'write', target: OUTSIDE, outside: true })
+      options.onEvent({ type: 'permission', taskId: options.taskId, at: 1, id: 'perm-1', ...asked })
       return {
         sessionId: 's1',
         cancel() {},
@@ -65,12 +65,15 @@ test('a dsh 来问权限：对话流里出一张卡，一句话说清是什么�
   assert.ok(block, '没有权限卡')
   assert.equal(block.permission.id, 'perm-1')
   assert.equal(block.permission.text, `要写入任务文件夹外的 ${OUTSIDE}`)
-  // 三个按钮的字
+  // 三个按钮的字；「这条对话都允许」会把整条对话切成完全访问，卡上另有一行小字说清
   const labels = toTaskView(s).labels
   assert.equal(labels.permTitle, '要申请权限')
   assert.equal(labels.permOnce, '允许一次')
-  assert.equal(labels.permAlways, '本任务都允许')
+  assert.equal(labels.permAlways, '这条对话都允许')
   assert.equal(labels.permReject, '拒绝')
+  assert.equal(labels.permAlwaysNote, '选「这条对话都允许」：这条对话里以后改文件、跑命令都不再问你')
+  // 写文件的卡上没有命令那一块
+  assert.equal(block.permission.command, '')
 })
 
 test('b 任务文件夹里的文件不用问：卡上那句话不一样', () => {
@@ -121,15 +124,17 @@ test('f 小岛：有任务在等确认时说「等你确认」', async () => {
   assert.equal(pet.message, '等你确认')
 })
 
-test('g 任务窗在前台：不吵小岛', async () => {
+test('g 任务窗在前台：用户正看着这条对话，小岛照常说「等你确认」，但不弹通知', async () => {
   const { runner, seen } = harness()
   runner.feed({ type: 'window', foreground: true })
   runner.act({ type: 'send', text: '做完放到 D:\\成品' })
   await until(() => runner.view().blocks.some((one) => one.kind === 'permission'))
-  assert.equal(seen.pets.some((one) => one.type === 'confirm'), false)
+  const pet = seen.pets.find((one) => one.type === 'confirm')
+  assert.ok(pet, '小岛知道有任务在等确认')
+  assert.equal(pet.notify, false, '不用弹系统通知')
 })
 
-test('h PowerShell 越权：卡上看得到要跑的命令和模型给的理由', () => {
+test('h PowerShell 越权：认不出要做什么就说「要执行命令」，整段命令收在能展开的一块里，写共几行', () => {
   let s = createTask()
   s = feed(s, { type: 'send', text: '整理一下系统目录', runId: 'r1' })
   s = feed(s, {
@@ -137,16 +142,59 @@ test('h PowerShell 越权：卡上看得到要跑的命令和模型给的理由'
     taskId: 'r1',
     id: 'perm-2',
     tool: 'powershell',
-    target: 'Get-ChildItem C:\Windows\System32',
+    target: 'Get-ChildItem C:\\Windows\\System32',
     outside: false,
     justification: '看看系统目录里有哪些文件',
   })
   const perm = permBlock(s).permission
-  assert.equal(perm.text, '要执行命令：Get-ChildItem C:\Windows\System32')
+  assert.equal(perm.text, '要执行命令')
   assert.equal(perm.reason, '模型给的理由：看看系统目录里有哪些文件')
+  assert.equal(perm.command, 'Get-ChildItem C:\\Windows\\System32')
+  assert.equal(perm.more, '查看命令（共 1 行）')
   // 没有理由就不显示第二行
   s = feed(s, { type: 'permission', taskId: 'r1', id: 'perm-3', tool: 'powershell', target: 'whoami' })
   assert.equal(permById(s, 'perm-3').reason, '')
+})
+
+test('j 卡上先写人话：删任务文件夹外的文件写「删除 路径」，运行安装程序写「运行 程序名」，几个文件写「等 N 个」；整段命令都在', () => {
+  const decoy = 'C:\\deskware\\work\\tmp\\deeptest\\flow\\fixtures\\outside\\要删的文件.txt'
+  const command = `$p = '${decoy}'; Remove-Item -LiteralPath $p -Force -ErrorAction Stop; "removed"`
+  let s = createTask()
+  s = feed(s, { type: 'send', text: '把那个文件删掉', runId: 'r1' })
+  s = feed(s, { type: 'permission', taskId: 'r1', id: 'perm-6', tool: 'pwsh', target: command, act: 'delete', files: [decoy] })
+  let perm = permById(s, 'perm-6')
+  // 路径太长从中间省，头和文件名留着；原文在命令那一块里
+  assert.equal(perm.text, '删除 C:\\ … \\要删的文件.txt')
+  assert.equal(perm.command, command)
+  const install = ['$ws = (Get-Location).Path', "Start-Process -FilePath $out -ArgumentList '/quiet' -Wait", '"ok"'].join('\r\n')
+  s = feed(s, { type: 'permission', taskId: 'r1', id: 'perm-7', tool: 'pwsh', target: install, act: 'run', files: ['python-3.13.17-amd64.exe'], justification: '安装 Python 3.13' })
+  perm = permById(s, 'perm-7')
+  assert.equal(perm.text, '运行 python-3.13.17-amd64.exe')
+  assert.equal(perm.reason, '模型给的理由：安装 Python 3.13')
+  assert.equal(perm.more, '查看命令（共 3 行）')
+  assert.equal(perm.command, install)
+  s = feed(s, { type: 'permission', taskId: 'r1', id: 'perm-8', tool: 'pwsh', target: 'Copy-Item a D:\\x\\a.md; Copy-Item b D:\\x\\b.md', act: 'change', files: ['D:\\x\\a.md', 'D:\\x\\b.md'] })
+  assert.equal(permById(s, 'perm-8').text, '改动 D:\\x\\a.md 等 2 个文件')
+  // 形状不对的不认
+  s = feed(s, { type: 'permission', taskId: 'r1', id: 'perm-9', tool: 'pwsh', target: 'x', act: 'format', files: 'C:\\' })
+  assert.equal(permById(s, 'perm-9').text, '要执行命令')
+})
+
+test('k 卡的画法：命令收在 details 里（摘要写共几行），展开后的那块限高、自己滚，长命令撑不爆任务窗；「这条对话都允许」下面一行小字', () => {
+  const card = readFileSync(new URL('../../app/task/permission-card.mjs', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('../../app/task/task.css', import.meta.url), 'utf8')
+  assert.match(card, /createElement\('details'\)/)
+  assert.match(card, /createElement\('summary'\)/)
+  assert.match(card, /summary\.textContent = one\.more/)
+  assert.match(card, /createElement\('pre'\)/)
+  assert.match(card, /pre\.textContent = one\.command/)
+  assert.match(card, /labels\.permAlwaysNote/)
+  const pre = /\.perm pre \{([^}]*)\}/.exec(css)
+  assert.ok(pre, '权限卡里的命令块没有样式')
+  assert.match(pre[1], /max-height:/)
+  assert.match(pre[1], /overflow: auto/)
+  assert.match(pre[1], /white-space: pre-wrap/)
+  assert.match(pre[1], /word-break: break-all/)
 })
 
 test('i 改文件的工具：apply_patch 归到「要修改」，说清在任务文件夹里还是外头', () => {
@@ -156,4 +204,15 @@ test('i 改文件的工具：apply_patch 归到「要修改」，说清在任务
   assert.equal(permById(s, 'perm-4').text, '要修改任务文件夹里的 稿子.md')
   s = feed(s, { type: 'permission', taskId: 'r1', id: 'perm-5', tool: 'str_replace_editor', target: OUTSIDE, outside: true })
   assert.equal(permById(s, 'perm-5').text, `要修改任务文件夹外的 ${OUTSIDE}`)
+})
+
+test('l 主进程那头：dsh 报来的人话（做什么、哪几个文件）一路带到卡上', async () => {
+  const command = "Remove-Item -LiteralPath 'D:\\桌面\\旧报表.xlsx'"
+  const { runner } = harness({ tool: 'pwsh', target: command, outside: false, act: 'delete', files: ['D:\\桌面\\旧报表.xlsx'], justification: '用户让删掉' })
+  runner.act({ type: 'send', text: '把桌面上的旧报表删了' })
+  await until(() => runner.view().blocks.some((one) => one.kind === 'permission'))
+  const perm = runner.view().blocks.find((one) => one.kind === 'permission').permission
+  assert.equal(perm.text, '删除 D:\\桌面\\旧报表.xlsx')
+  assert.equal(perm.command, command)
+  assert.equal(perm.more, '查看命令（共 1 行）')
 })

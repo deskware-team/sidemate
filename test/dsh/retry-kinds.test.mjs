@@ -122,7 +122,7 @@ describe('重试和报错交给 dsh', { concurrency: 1 }, () => {
       const code = codeOf(failure)
       assert.equal(code, 'RATE_LIMIT 429')
       assert.equal(stopText(failure, code), '模型忙，已保存执行进度')
-      assert.match(codeTail(code, failure.raw), /^· RATE_LIMIT 429，/)
+      assert.match(codeTail(code, failure.raw), /^· RATE_LIMIT 429$/)
     } finally {
       await fake.close()
     }
@@ -152,7 +152,7 @@ describe('重试和报错交给 dsh', { concurrency: 1 }, () => {
       const code = codeOf(failure)
       assert.equal(code, 'EMPTY_RESPONSE')
       assert.equal(stopText(failure, code), '模型请求失败，已保存执行进度')
-      assert.match(codeTail(code, failure.raw), /^· EMPTY_RESPONSE，/)
+      assert.match(codeTail(code, failure.raw), /^· EMPTY_RESPONSE$/)
     } finally {
       await fake.close()
     }

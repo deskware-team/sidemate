@@ -24,8 +24,9 @@ const idle = () => new Promise((done) => setImmediate(done))
 function harness(over = {}) {
   const root = mkdtempSync(join(tmpdir(), 'sidemate-run-'))
   const disk = { files: [] } // snapshotWorkspace 假装的工作区现状
-  const ws = join(root, 'task-ws')
-  const history = createHistory({ tasksDir: root, newsDir: join(root, 'low', '新闻') })
+  // 任务文件夹照真的摆：<程序数据>\tasks\ 下一层（从历史接着聊只认这种，见 app/task/session.mjs 的 trusted）
+  const ws = join(root, '桌伴', 'tasks', '20261203010101')
+  const history = createHistory({ tasksDir: join(root, '桌伴', 'tasks'), newsDir: join(root, '桌伴', 'news') })
   const seen = { run: [], prepare: [], finish: [], deliver: [], clear: [], pet: [], recent: [], log: [], views: [], handles: [], copyMore: [], saved: null }
   const write = (path, text) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); return path }
   const doneRun = (options, status) => ({ type: 'end', taskId: options.taskId, at: 9, status })
@@ -176,7 +177,7 @@ test('a 拖两份文件跑一轮：过程那行不上屏，产出卡只写页数
   const card = v.bottom.cards[0]
   assert.equal(card.name, '周报.docx')
   assert.equal(card.path, join(h.ws, '周报.docx'), '成品留在任务文件夹根目录')
-  assert.equal(card.label, copy('output.changed'), '模型没交稿，卡的标题是「文件变动」')
+  assert.equal(card.label, copy('output.made'), '模型没交稿，但这份是这条对话里新写出来的：卡的标题是「文件生成」')
   assert.ok(card.line.includes('3 页'), card.line)
   assert.ok(!card.line.includes('这次约'), card.line)
   assert.equal(card.line, '周报.docx · 3 页', card.line) // 卡上不写出处核上几处
@@ -281,7 +282,7 @@ test('d 只聊天：也建自己的任务文件夹、收下清场', async () => 
   assert.deepEqual(h.seen.clear, [h.ws])
 })
 
-test('e 前台出错不打扰宠；不在前台才喂一次 error', async () => {
+test('e 前台出错也不弹通知；不在前台才喂一次 error', async () => {
   const errorRun = (options, seen, kit) => {
     options.onEvent({ type: 'error', taskId: options.taskId, at: 5, reason: 'network', message: '没干成：连不上模型那边' })
     return { sessionId: undefined, cancel() {}, done: Promise.resolve(kit.doneRun(options, 'error')) }
@@ -296,10 +297,11 @@ test('e 前台出错不打扰宠；不在前台才喂一次 error', async () => 
   fore.runner.feed({ type: 'window', foreground: true })
   fore.runner.act({ type: 'send', text: '干活' })
   await settled(fore.runner, 'error')
-  assert.equal(fore.seen.pet.filter((one) => one.type === 'error').length, 0)
-  // 最后一条不算「几个在跑」那条（那条只管小岛悬停那行的个数）
-  const last = fore.seen.pet.filter((one) => one.type !== 'running').at(-1)
-  assert.deepEqual({ type: last.type, status: last.status }, { type: 'end', status: 'cancelled' })
+  // 前台：用户正看着这条对话，小岛照常变成「没干成」的样子，只是不弹通知
+  const foreErrors = fore.seen.pet.filter((one) => one.type === 'error')
+  assert.equal(foreErrors.length, 1)
+  assert.equal(foreErrors[0].message, copy('stops.broken'))
+  assert.equal(foreErrors[0].notify, false, '不用弹系统通知')
   assert.deepEqual(fore.seen.pet.at(-1), { type: 'running', count: 0 })
 })
 
@@ -708,7 +710,7 @@ test('s69a 模型把周报写进任务文件夹根目录：出一张卡、留在
   assert.equal(v.bottom.cards.length, 1)
   assert.equal(v.bottom.cards[0].name, '本周周报.docx')
   assert.equal(v.bottom.cards[0].path, docx) // 卡上的 to 就是这份文件本身
-  assert.equal(v.bottom.cards[0].label, copy('output.changed'))
+  assert.equal(v.bottom.cards[0].label, copy('output.made'))
   assert.equal(v.flow.some((one) => one.kind === 'progress'), false)
   assert.deepEqual(readdirSync(h.ws).filter((one) => !one.startsWith('.')), ['本周周报.docx']) // 没有第二份副本
 })
@@ -764,8 +766,11 @@ test('s69c 第二轮改写上一轮那份（报了 artifact）：照新的算，
   const v = h.runner.view()
   const docx = join(h.ws, '本周周报.docx')
   assert.equal(v.bottom.cards.length, 2)
-  assert.ok(v.bottom.cards.every((card) => card.path === docx))
-  assert.deepEqual(readdirSync(h.ws).filter((one) => !one.startsWith('.')), ['received', '本周周报.docx']) // 还是只有这一份
+  // 新的那张指着根上那份；旧的那张指着当时拷进 .sidemate\versions\1\ 的第一版（同名覆盖后旧卡还拿得到当时那版）
+  assert.equal(v.bottom.cards[0].path, docx)
+  assert.equal(v.bottom.cards[1].path, join(h.ws, '.sidemate', 'versions', '1', '本周周报.docx'))
+  assert.ok(readFileSync(v.bottom.cards[1].path, 'utf8').includes('第一版'))
+  assert.deepEqual(readdirSync(h.ws).filter((one) => !one.startsWith('.')), ['received', '本周周报.docx']) // 根上还是只有这一份
   assert.ok(readFileSync(docx, 'utf8').includes('第二版'))
 })
 
@@ -880,7 +885,7 @@ test('历史记录：一轮干完，me、it、sessionId 和交付的文件都在
   assert.equal(record.sessionId, 's9')
   assert.deepEqual(record.files, [{ name: '周报.docx', path: join(h.ws, '周报.docx') }])
   assert.equal(record.folder, h.ws, '拖文件的任务记工作区那个文件夹')
-  assert.equal(record.folderName, 'task-ws')
+  assert.equal(record.folderName, '20261203010101')
   // 接着聊要用的东西也记了
   assert.equal(record.resume.workspace, h.ws)
   assert.deepEqual(record.resume.place, { kind: 'files', dir: h.ws })
@@ -988,7 +993,7 @@ test('打开历史：干活中也能开，这一轮在后台照干、不被打�
   h.runner.act({ type: 'send', text: '干活' })
   await until(() => h.seen.handles.length === 1)
   // 历史记录存在任务自己的文件夹里（.sidemate\conversation.json）
-  const old = join(h.root, 'tasks', '20261101000000')
+  const old = join(h.root, '桌伴', 'tasks', '20261101000000')
   mkdirSync(old, { recursive: true })
   const id = h.history.start({ workspace: old, prompt: '以前的一次' })
   assert.deepEqual(h.runner.openHistory(id), { ok: true })
@@ -1002,8 +1007,8 @@ test('打开历史：工作区不在了只读，发一句提醒重开', async ()
   const h = harness() // 假的 prepareTask 没真建目录：工作区不在
   // 这条对话记在它自己的文件夹里（.sidemate\conversation.json），
   // 记着「接着聊要用的工作区」——那个工作区没了（人把文件夹删了）
-  const folder = join(h.root, 'tasks', '20261101000000')
-  const gone = join(h.root, 'tasks', '20261101000001')
+  const folder = join(h.root, '桌伴', 'tasks', '20261101000000')
+  const gone = join(h.root, '桌伴', 'tasks', '20261101000001')
   mkdirSync(folder, { recursive: true })
   const id = h.history.start({ workspace: folder, prompt: '聊聊' })
   h.history.setResume(id, { place: { kind: 'files', dir: gone }, workspace: gone, copied: [] })
@@ -1023,6 +1028,56 @@ test('打开历史：工作区不在了只读，发一句提醒重开', async ()
   assert.equal(h.runner.view().top.historyId, '', '新任务后不再高亮哪一条')
 })
 
+// 对话记录在任务文件夹的 .sidemate\ 里，模型也写得到（被文档注入时）。伪造的记录不能让接着聊在别处拿到写权限、
+// 也不能让去掉小签时删到任务文件夹外面的文件
+test('打开历史：记录里的工作区不是桌伴自己的（伪造成 Documents）：只读，不起 dsh', async () => {
+  const h = harness()
+  const folder = join(h.root, '桌伴', 'tasks', '20261101000000')
+  const docs = join(h.root, 'Documents')
+  mkdirSync(folder, { recursive: true })
+  mkdirSync(docs, { recursive: true })
+  const id = h.history.start({ workspace: folder, prompt: '聊聊' })
+  h.history.setResume(id, { place: { kind: 'files', dir: docs }, workspace: docs, copied: [] })
+  h.runner.feed({ type: 'new' })
+  assert.deepEqual(h.runner.openHistory(id), { ok: true })
+  h.runner.act({ type: 'send', text: '接着说' })
+  await settled(h.runner, 'done')
+  assert.equal(h.seen.run.length, 0, '伪造的工作区不接着聊')
+  assert.ok(h.seen.log.some(([event]) => event === 'history-untrusted'))
+})
+
+test('打开历史：记录里的副本指到任务文件夹外面：接着聊时不认，去掉小签也删不到它', async () => {
+  const h = harness()
+  mkdirSync(join(h.ws, 'received'), { recursive: true })
+  const victim = h.write(join(h.root, 'Documents', '合同.docx'), '别删我')
+  const id = h.history.start({ workspace: h.ws, prompt: '聊聊' })
+  h.history.setResume(id, { place: { kind: 'files', dir: h.ws }, workspace: h.ws, copied: [{ from: join(h.root, '甲.docx'), to: victim }] })
+  h.runner.feed({ type: 'new' })
+  assert.deepEqual(h.runner.openHistory(id), { ok: true })
+  h.runner.act({ type: 'send', text: '接着说' }) // 没挂文件：原来会把记录里「拷过的」都当成去掉的删掉
+  await settled(h.runner, 'done')
+  assert.equal(h.seen.run.length, 1)
+  assert.equal(existsSync(victim), true, '任务文件夹外面的文件没被删')
+  assert.deepEqual(h.history.get(id).resume.copied, [])
+})
+
+test('第二轮拖的材料也记进 resume.copied（预览窗收下以后靠它找回材料）；去掉的小签从里面拿掉', async () => {
+  const h = harness()
+  const one = h.write(join(h.root, '甲.docx'), 'x')
+  keepCopies(h, one)
+  h.runner.drop([one])
+  h.runner.act({ type: 'send', text: '先看甲' })
+  await settled(h.runner, 'done')
+  const id = h.history.list()[0].id
+  const two = extra(h)
+  h.runner.act({ type: 'remove', path: one })
+  h.runner.drop([two])
+  h.runner.act({ type: 'send', text: '换成乙' })
+  await settled(h.runner, 'done')
+  assert.deepEqual(h.history.get(id).resume.copied.map((c) => basename(c.from)), ['乙.md'])
+  assert.equal(existsSync(join(h.ws, 'received', '甲.docx')), false, '去掉的那份副本删了')
+})
+
 // 新闻的文件夹是产出本身，不是临时工作区：点开新闻对话接着问就在内部日期目录里干，
 // 给模型的第一句前面悄悄带一行指路的话（界面和历史里都不出现），产出的文件交到
 // ~/桌伴/新闻/<主题名>/；点「＋ 新任务」时不清那个文件夹，也不打 settle / clear-failed
@@ -1035,7 +1090,7 @@ test('打开新闻对话：接着问带指路那行、产出交到 新闻/<主�
       return { sessionId: 'news-s1', cancel() {}, done: Promise.resolve(kit.doneRun(options, 'done')) }
     },
   })
-  const issue = join(h.root, 'low', '新闻', 't-it', '2026-11-12')
+  const issue = join(h.root, '桌伴', 'news', 't-it', '2026-11-12')
   const paper = h.write(join(issue, '新闻.md'), '# IT 行业 · 2026-11-12 新闻')
   const out = join(h.root, '桌伴', '新闻', 'IT 行业')
   const id = h.history.start({ workspace: issue, prompt: 'IT 行业 · 11-12', folder: issue, folderName: 'IT 行业', kind: 'news' })
@@ -1054,7 +1109,8 @@ test('打开新闻对话：接着问带指路那行、产出交到 新闻/<主�
   assert.equal(h.seen.prepare.length, 0, '不重新拷文件')
   // 指路那行是桌伴自己加的：说清楚这不是用户说的，界面上照旧不显示
   assert.equal(h.seen.run[0].prompt, `${copy('deskHint')}${copy('newsHint', { file: copy('report.file') })}\n转成 Word`, '给模型的话带指路那行')
-  assert.equal(h.seen.run[0].prompt, '（桌伴提示，不是用户说的）这份新闻的全文在工作区的「新闻.md」里。转成 Word 时，来源行里的 [标题](链接) 原样写进同一段，桌伴会把它变成能点的链接\n转成 Word')
+  // 只交代背景、不布置活：用户在新闻对话里问别的事（比如天气），模型不会顺手把新闻转成 Word
+  assert.equal(h.seen.run[0].prompt, '（桌伴提示，不是用户说的）这是用户之前的一份新闻，全文在工作区的「新闻.md」里，用户问到新闻内容时去那里看。下面才是用户这次说的话，只做用户要的事：用户没要求，就不要改这份新闻、也不要把它转成别的文件。用户要转成 Word 时，来源行里的 [标题](链接) 原样写进同一段，桌伴会把它变成能点的链接\n转成 Word')
   const v = h.runner.view()
   assert.equal(v.flow.some((one) => one.kind === 'user' && one.text === '转成 Word'), true)
   assert.equal(v.flow.some((one) => one.text.includes('「新闻.md」里')), false)
@@ -1278,4 +1334,18 @@ test('11-28 e2e：模型看不了图时，任务第一句前面悄悄说一声�
   sighted.runner.act({ type: 'send', text: '写个通知' })
   await settled(sighted.runner, 'done')
   assert.equal(sighted.seen.run[0].prompt, '写个通知')
+})
+
+test('新用户第一次打开：空对话里摆「试试这样说」三个例子；发出第一句就不再摆；以前用过的人打开不摆', async () => {
+  const h = harness()
+  const first = h.runner.view()
+  assert.deepEqual(first.starter, { title: copy('starter.title'), items: [copy('starter.news'), copy('starter.word'), copy('starter.ppt')] })
+  h.runner.act({ type: 'send', text: copy('starter.word') })
+  await settled(h.runner, 'done')
+  assert.equal(h.runner.view().starter, null, '对话里有东西了')
+  h.runner.act({ type: 'new' })
+  assert.equal(h.runner.view().starter, null, '发过第一句，开新任务也不再摆')
+  // 以前用过的人（对话记录里有任务）：起来就不摆
+  const again = createRunner({ root: () => h.root, history: h.history, onView: () => {}, onPet: () => {}, log: () => {} })
+  assert.equal(again.view().starter, null)
 })

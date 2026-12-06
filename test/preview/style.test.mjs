@@ -70,7 +70,9 @@ test('适应宽度开着时是选中的样子：白底、线框、500 字重、�
   assert.match(active, /color:\s*var\(--ink\)/)
 })
 
-test('Excel 的图也按 200 dpi 渲（倍率高的屏幕上不虚）', () => {
-  const toImages = SHELL.split('async function toImages(')[1]?.split('}')[0] || ''
-  assert.match(toImages, /kind:\s*'images',\s*dpi:\s*PAGE_DPI/)
+test('Excel 的图也按 200 dpi 渲（倍率高的屏幕上不虚）：整本渲和按行一段一段渲都是', () => {
+  const toSheets = SHELL.split('async function toSheets(')[1]?.split('\n}')[0] || ''
+  assert.match(toSheets, /kind:\s*'images',\s*dpi:\s*PAGE_DPI/)
+  const sheetImages = SHELL.split('async function sheetImages(')[1]?.split('\n}')[0] || ''
+  assert.match(sheetImages, /kind:\s*'images',\s*sheet,\s*range,\s*dpi:\s*PAGE_DPI/)
 })

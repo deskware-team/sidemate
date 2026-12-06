@@ -10,12 +10,18 @@ function workingRow(state) {
   return row || null
 }
 
-test('翻成「xxx中」：查资料、网页、准备写文件', () => {
+test('翻成人话：查资料、网页、准备生成文档；转图、重算说成在检查排版、核对公式（不懂电脑的人也看得懂）', () => {
   assert.equal(stepLine('search'), '搜索中')
   assert.equal(stepLine('web'), '浏览网页中')
-  assert.equal(stepLine('prepare'), '准备写文件中')
+  assert.equal(stepLine('prepare'), '准备生成文档')
+  assert.equal(stepLine('render'), '检查排版')
+  assert.equal(stepLine('recalc'), '核对公式')
+  assert.equal(stepLine('convert'), '转换文档格式')
+  assert.equal(stepLine('present'), '交付文件中')
   // 认不出在干什么：执行中
   assert.equal(stepLine('work'), '执行中')
+  // 原来那几句技术话不再出现
+  for (const verb of ['prepare', 'render', 'recalc', 'convert']) assert.doesNotMatch(stepLine(verb), /转图|重算|写文件/)
 })
 
 test('读材料念文件名（读《…》中），写文件、处理都不念', () => {
@@ -78,9 +84,9 @@ test('状态行：状态直接写在干什么，不带计时', () => {
   // 刚开跑：等待模型响应
   assert.equal(workingRow(s).text, '等待模型响应')
   assert.equal('since' in workingRow(s), false)
-  // 壳那一步：拷文件
+  // 壳那一步：建任务文件夹、拷文件
   s = reduceTask(s, { type: 'step', step: 'copy', taskId: 'r1', at: 1000 }).state
-  assert.equal(workingRow(s).text, '准备文件中')
+  assert.equal(workingRow(s).text, '准备中')
   // 模型调工具：直接写在干什么
   s = reduceTask(s, { type: 'progress', text: 'read 市场.pdf', taskId: 'r1', at: 6000 }).state
   assert.equal(workingRow(s).text, '读《市场.pdf》中')

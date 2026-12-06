@@ -1,4 +1,4 @@
-// Windows 上验原件动不了：只靠 dsh 的沙箱（ask.patch.yml 的预设只许写工作区）。
+// Windows 上验原件动不了：只靠 dsh 的沙箱（默认只许写工作区）。
 // 不是 Windows 就跳过。本机先 `npm run payload`，再 `node --test test/workspace/escape.test.mjs`。
 // 沙盒矩阵脚本（matrix.mjs）不在这个仓里，剧本按三条写入路子写：
 // write / edit、PowerShell、再用随包 python.exe 写。

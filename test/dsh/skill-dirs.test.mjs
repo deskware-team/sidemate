@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url'
 import test, { after } from 'node:test'
 import { dshLaunch, patchFiles, payloadLayout, runTask } from '../../app/dsh/index.mjs'
 import { agentsGuideText } from '../../app/dsh/agents-guide.mjs'
+import { abilityFiles } from '../../app/abilities/launch.mjs'
+import { listSkills, setEnabled, skillsPatchYaml } from '../../app/abilities/skills.mjs'
 import { startFake } from './fake-messages.mjs'
+import { writeGlobal } from './global.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const KEY = 'sidemate-test-key'
@@ -31,12 +34,16 @@ after(() => {
   for (const dir of roots) { try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) } catch { /* Windows 上进程刚收掉还占着文件：删不掉就留给系统清 */ } }
 })
 
-test('the patch points customSkillDirs at the app skills directory', () => {
-  assert.ok(patchFiles().some(file => file.endsWith('skill-dirs.patch.yml')))
-  const patch = readFileSync(resolve(root, 'app/dsh/skill-dirs.patch.yml'), 'utf8')
-  assert.match(patch, /@deepseek-ai\/dsh-skill-filesystem/)
-  assert.match(patch, /customSkillDirs:/)
-  assert.match(patch, /process\.env\.DSH_SKILL_DIR/)
+// 挂哪些技能目录只由全局配置定（「能力」页按开关写）。原来起 dsh 时另叠一份固定的 skill-dirs.patch.yml：
+// --patch 比全局配置后叠、整块 config 换掉，「能力」页写的目录全被盖掉——推荐的画图技能从没挂上，关掉的技能照样在
+function writeSkills(lowRoot, off = []) {
+  const files = abilityFiles({ repo: root, deskRoot: lowRoot })
+  for (const [source, id] of off) setEnabled(files.stateFile, source, id, false)
+  writeGlobal(lowRoot, [skillsPatchYaml(listSkills(files))])
+}
+
+test('no fixed skill-dirs patch is stacked at launch: the global config owns the skill dirs', () => {
+  assert.equal(patchFiles().some(file => /skill-dirs/.test(file)), false)
   const launch = dshLaunch({
     taskId: 'skill-dirs',
     apiKey: 'test-placeholder',
@@ -44,7 +51,7 @@ test('the patch points customSkillDirs at the app skills directory', () => {
     payloadRoot: resolve(root, 'missing-payload'),
     lowRoot: scratch('sidemate-low-'),
   })
-  assert.equal(launch.env.DSH_SKILL_DIR, resolve(root, 'app/skills'))
+  assert.equal('DSH_SKILL_DIR' in launch.env, false)
 })
 
 test('the installer file glob includes bundled skills without another rule', () => {
@@ -73,26 +80,22 @@ test('the agents home is the deskpet own dir with only the AGENTS.md guide, not 
   assert.equal(statSync(launch.env.DSH_AGENTS_HOME).isDirectory(), true)
   assert.deepEqual(readdirSync(launch.env.DSH_AGENTS_HOME), ['AGENTS.md'])
   assert.equal(readFileSync(join(launch.env.DSH_AGENTS_HOME, 'AGENTS.md'), 'utf8'), `${agentsGuideText()}\n`)
-  // 用户自己的技能目录是程序数据目录下的 skills，跟 patch 里那第二项对得上
-  assert.equal(launch.env.DSH_USER_SKILL_DIR, join(lowRoot, 'skills'))
-  const patch = readFileSync(resolve(root, 'app/dsh/skill-dirs.patch.yml'), 'utf8')
-  assert.match(patch, /agentsHome:\s*!!js "process\.env\.DSH_AGENTS_HOME"/)
-  const block = patch.slice(patch.indexOf('customSkillDirs:'))
-  assert.match(block, /-\s*!!js "process\.env\.DSH_SKILL_DIR"\s*\n\s*-\s*!!js "process\.env\.DSH_USER_SKILL_DIR"/)
 })
 
-test('the dumped config carries both skill dirs and the pinned agents home', { timeout: 60_000 }, (t) => {
+test('the dumped config carries the skill dirs the abilities page wrote, recommended ones included', { timeout: 60_000 }, (t) => {
   ensureNode()
   if (!existsSync(layout.dsh)) {
     t.skip('dsh payload is not linked under ./payload')
     return
   }
+  const lowRoot = scratch('sidemate-low-')
+  writeSkills(lowRoot)
   const launch = dshLaunch({
     taskId: 'dump',
     apiKey: KEY,
     workspace: scratch('sidemate-ws-'),
     payloadRoot: layout.root,
-    lowRoot: scratch('sidemate-low-'),
+    lowRoot,
   })
   const dumped = spawnSync(launch.command, [...launch.args, '--dump-config'], {
     cwd: launch.cwd,
@@ -105,9 +108,38 @@ test('the dumped config carries both skill dirs and the pinned agents home', { t
   const start = text.indexOf('id: skill-filesystem')
   const section = text.slice(start, text.indexOf('# ==', start))
   assert.ok(start >= 0, text.slice(0, 2000))
-  assert.match(section,
-    /config:\s*\r?\n\s+agentsHome: !!js process\.env\.DSH_AGENTS_HOME\s*\r?\n\s+customSkillDirs:\s*\r?\n\s+- !!js process\.env\.DSH_SKILL_DIR\s*\r?\n\s+- !!js process\.env\.DSH_USER_SKILL_DIR/,
-    section)
+  assert.match(section, /agentsHome: !!js process\.env\.DSH_AGENTS_HOME/, section)
+  assert.ok(section.includes(join(root, 'app', 'skills', 'sidemate-writing')), section)
+  assert.ok(section.includes(join(root, 'app', 'skills-recommended', 'sidemate-diagram')), section)
+  assert.equal(section.includes('DSH_SKILL_DIR'), false, section)
+})
+
+test('the model sees the recommended diagram skill, and not a skill switched off on the abilities page', { timeout: 180_000 }, async (t) => {
+  ensureNode()
+  if (!existsSync(layout.dsh)) {
+    t.skip('dsh payload is not linked under ./payload')
+    return
+  }
+  const seen = async (off) => {
+    const lowRoot = scratch('sidemate-low-')
+    writeSkills(lowRoot, off)
+    const fake = await startFake({ expectKey: KEY, respond: () => ({ kind: 'text', text: '好了' }) })
+    try {
+      const end = await runTask({ taskId: 'skill-catalog', apiKey: KEY, prompt: '看一眼技能', workspace: scratch('sidemate-ws-'), lowRoot, baseUrl: fake.url }).done
+      assert.equal(end.status, 'done', 'the round should finish')
+      return fake.calls.map(body => JSON.stringify(body)).join('\n')
+    } finally {
+      await fake.close()
+    }
+  }
+  // 看技能清单里那一条（「- `名字`: 说明」）：全局说明里也提了这些名字，只看名字分不出清单里有没有
+  const listed = (text, id) => text.includes(`\`${id}\`:`)
+  const all = await seen([])
+  assert.ok(listed(all, 'sidemate-diagram'), 'the recommended diagram skill never reached the model')
+  assert.ok(listed(all, 'sidemate-office-check'))
+  const off = await seen([['bundled', 'sidemate-office-check']])
+  assert.equal(listed(off, 'sidemate-office-check'), false, 'a skill switched off still reached the model')
+  assert.ok(listed(off, 'sidemate-writing'))
 })
 
 test('dsh never sees skills or instructions from a fake user ~/.agents', { timeout: 120_000 }, async (t) => {
@@ -138,12 +170,14 @@ test('dsh never sees skills or instructions from a fake user ~/.agents', { timeo
         return { kind: 'text', text: '好了' }
       },
     })
+    const lowRoot = scratch('sidemate-low-')
+    writeSkills(lowRoot)
     const end = await runTask({
       taskId: 'agents-leak',
       apiKey: KEY,
       prompt: '看一眼技能',
       workspace: scratch('sidemate-ws-'),
-      lowRoot: scratch('sidemate-low-'),
+      lowRoot,
       baseUrl: fake.url,
     }).done
     assert.equal(end.status, 'done', 'the round should finish')

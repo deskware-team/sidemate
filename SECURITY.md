@@ -16,7 +16,8 @@
 
 ## 设计上的边界
 
-- 桌伴没有账号和服务器，也不监听任何端口。
+- 桌伴本身不要账号；只有登录桌伴通行证时才连 sidemate 的服务器（见 [PRIVACY.md](PRIVACY.md)）。
+- 识别扫描件、读网页这两个工具在本机起一个小服务：只听 127.0.0.1、端口随机，每轮任务的地址里带一个随机口令，别的电脑连不上，口令不对一律拒绝。
 - `~/桌伴/key.bin` 里的 key 用系统加密存着（Windows 上是 DPAPI），别的用户、别的程序读不到。程序只在起任务时把它放进后台进程的环境变量，不写进日志（见 [PRIVACY.md](PRIVACY.md)）。
 - 能在这台电脑上跑程序的人，本来就能读你的 `~/桌伴/` 和 `%APPDATA%\sidemate\` 目录，所以「本机另一个程序读你的工作区」不算漏洞。
 - 干活时把任务内容发给 DeepSeek 是产品本身的用途，见 [PRIVACY.md](PRIVACY.md) 的「什么时候会联网」一节。
@@ -25,4 +26,4 @@
 
 Please **do not open a public issue** for security problems. Report them by email to **hello@deskware.cn** instead, with the version, the steps to reproduce and the impact you expect. We reply within 7 days and credit you in the release notes unless you prefer to stay anonymous.
 
-Only the latest release is supported. Sidemate has no accounts and no server and listens on no port. The API key in `~/桌伴/key.bin` is encrypted with the system key store (DPAPI on Windows) and is only placed in the background process's environment when a task starts; it is never logged. Anyone who can run programs on this computer can already read your `~/桌伴/` and `%APPDATA%\sidemate\` folders, so "another local program can read the workspace" is not treated as a vulnerability. Sending task content to DeepSeek while working is the product's documented behaviour; see [PRIVACY.md](PRIVACY.md).
+Only the latest release is supported. sidemate itself needs no account; it only talks to sidemate's servers when you sign in with sidepass (see [PRIVACY.md](PRIVACY.md)). The tools for recognizing scanned documents and reading web pages run a small local service that listens only on 127.0.0.1, on a random port, with a random token in each task's address; other computers cannot reach it and requests with the wrong token are refused. The API key in `~/桌伴/key.bin` is encrypted with the system key store (DPAPI on Windows) and is only placed in the background process's environment when a task starts; it is never logged. Anyone who can run programs on this computer can already read your `~/桌伴/` and `%APPDATA%\sidemate\` folders, so "another local program can read the workspace" is not treated as a vulnerability. Sending task content to DeepSeek while working is the product's documented behaviour; see [PRIVACY.md](PRIVACY.md).

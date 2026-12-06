@@ -37,6 +37,6 @@
 
 /* 提醒和权限那张卡：两行设置，中间一条细线，说明跟在第二行下面 */
 #page-news .news-prefs { display: flex; flex-direction: column; padding: 4px 16px 12px; }
-#page-news .news-prefs .pref-row { min-height: 44px; }
+#page-news .news-prefs .pref-row { min-height: 41px; } /* 跟关于页、能力页的设置行一样高 */
 #page-news .news-prefs .pref-row + .pref-row { border-top: 1px solid var(--line-soft); }
 #page-news .news-prefs .news-hint { margin: -4px 0 0; }

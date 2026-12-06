@@ -1,0 +1,5 @@
+# 随包 Python 画图用的默认设置（app/dsh/index.mjs 用 MATPLOTLIBRC 指到这里）：
+# 中文用系统自带的微软雅黑、黑体（matplotlib 自带的字体没有中文，会画成方块），负号不显示成方块，不开窗口
+backend: Agg
+font.sans-serif: Microsoft YaHei, SimHei, DengXian, DejaVu Sans
+axes.unicode_minus: False

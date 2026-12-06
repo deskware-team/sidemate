@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { dayText } from '../../app/settings/day.mjs'
 
 import {
   BUNDLED_DISPLAY,
@@ -23,7 +24,6 @@ import {
   mcpNote,
   mcpRows,
   mineNoteParts,
-  monthSearches,
   readProvenance,
   removeMcpEntry,
   removeUserSkill,
@@ -90,10 +90,15 @@ test('来历小标：自带和我加的是纸底，推荐是红边', () => {
   assert.deepEqual(skillBadge('recommended'), { text: '推荐', kind: 'line' })
 })
 
-test('导入日期写成「导入于 MM-DD」', () => {
-  assert.equal(importedAtText(new Date(2026, 10, 12, 9, 30).getTime()), '导入于 11-12')
-  assert.equal(importedAtText(new Date(2026, 0, 3).getTime()), '导入于 01-03')
+test('导入日期写成「导入于 11 月 12 日」：跟设置窗别处同一种写法（P2-4），不是今年的带年', () => {
+  const now = new Date(2026, 11, 3).getTime()
+  assert.equal(importedAtText(new Date(2026, 10, 12, 9, 30).getTime(), now), '导入于 11 月 12 日')
+  assert.equal(importedAtText(new Date(2026, 0, 3).getTime(), now), '导入于 1 月 3 日')
+  assert.equal(importedAtText(new Date(2025, 11, 30).getTime(), now), '导入于 2025 年 12 月 30 日')
 })
+
+// 来历里的安装时间（2026-11-13T06:00Z）写成界面上的日子：跟 day.mjs 同一种写法（今年的不带年）
+const importedDay = (head, tail) => `${head}${dayText(Date.parse('2026-11-13T06:00:00.000Z'))}${tail}`
 
 // 在技能文件夹里写一份 origin.json
 function writeProvenance(dir, raw) {
@@ -120,11 +125,11 @@ test('AI 装的能力：第二行写「对话中安装于 MM-DD，仓库，许�
     const rows = skillRows([
       { id: 'md2pdf-skill', source: 'mine', name: 'Markdown 转 PDF', description: '把 Markdown 转成 PDF', enabled: true, dir },
     ])
-    assert.equal(rows[0].note, '对话中安装于 11-13，github.com/some-author/md2pdf-skill，许可证 MIT')
+    assert.equal(rows[0].note, importedDay('对话中安装于 ', '，github.com/some-author/md2pdf-skill，许可证 MIT'))
     // 第二行分成几段，仓库那一段带地址；设置里的行不用「· 」隔开
     const parts = rows[0].parts
     assert.equal(parts.length, 3)
-    assert.equal(parts[0].text, '对话中安装于 11-13')
+    assert.equal(parts[0].text, importedDay('对话中安装于 ', ''))
     assert.equal(parts[1].text, 'github.com/some-author/md2pdf-skill')
     assert.equal(parts[1].url, 'https://github.com/some-author/md2pdf-skill')
     // 鼠标停上去写前 7 位提交号
@@ -144,7 +149,7 @@ test('AI 装的能力：没写许可证就写「许可证未注明」', () => {
     const rows = skillRows([
       { id: 'md2pdf-skill', source: 'mine', name: 'Markdown 转 PDF', description: '', enabled: true, dir },
     ])
-    assert.equal(rows[0].note, '对话中安装于 11-13，github.com/some-author/md2pdf-skill，许可证未注明')
+    assert.equal(rows[0].note, importedDay('对话中安装于 ', '，github.com/some-author/md2pdf-skill，许可证未注明'))
   } finally {
     s.done()
   }
@@ -158,7 +163,7 @@ test('自己拖进来的技能：没有 origin.json 就照旧写「导入于 MM-
       { id: 'week-report', source: 'mine', name: '周报写法', description: '照老规矩写周报', enabled: true, dir },
     ])
     assert.equal(rows[0].note, importedAtText(statSync(join(dir, 'SKILL.md')).mtimeMs))
-    assert.match(rows[0].note, /^导入于 \d{2}-\d{2}$/)
+    assert.match(rows[0].note, /^导入于 (\d{4} 年 )?\d{1,2} 月 \d{1,2} 日$/)
     assert.deepEqual(rows[0].parts, [])
   } finally {
     s.done()
@@ -178,8 +183,8 @@ test('同名技能从文件夹、zip 各导一次：第二行写来自哪个文�
     const view = abilitiesView(s, {})
     const mine = view.skills.filter((one) => one.source === 'mine')
     assert.deepEqual(mine.map((one) => one.name), ['周报写法', '周报写法'])
-    assert.match(mine[0].note, /^导入于 \d{2}-\d{2}，来自文件夹「周报写法」$/)
-    assert.match(mine[1].note, /^导入于 \d{2}-\d{2}，来自压缩包「周报写法\.zip」$/)
+    assert.match(mine[0].note, /^导入于 (\d{4} 年 )?\d{1,2} 月 \d{1,2} 日，来自文件夹「周报写法」$/)
+    assert.match(mine[1].note, /^导入于 (\d{4} 年 )?\d{1,2} 月 \d{1,2} 日，来自压缩包「周报写法\.zip」$/)
   } finally {
     s.done()
   }
@@ -217,7 +222,7 @@ test('origin.json 不可信：地址不是 GitHub、字段类型不对，都当�
     const rows = skillRows([
       { id: 'bad-skill', source: 'mine', name: '坏技能', description: '', enabled: true, dir },
     ])
-    assert.match(rows[0].note, /^导入于 \d{2}-\d{2}$/)
+    assert.match(rows[0].note, /^导入于 (\d{4} 年 )?\d{1,2} 月 \d{1,2} 日$/)
     assert.deepEqual(rows[0].parts, [])
     // 字段类型不对的也一样当没有
     writeProvenance(dir, { ...PROVENANCE, license: 123 })
@@ -258,7 +263,7 @@ test('技能行：名字、小标、第二行字、删按钮和开关', () => {
     // 我加的第二行是 SKILL.md 的修改日期
     const mtime = statSync(join(mine, 'SKILL.md')).mtimeMs
     assert.equal(rows[2].note, importedAtText(mtime))
-    assert.match(rows[2].note, /^导入于 \d{2}-\d{2}$/)
+    assert.match(rows[2].note, /^导入于 (\d{4} 年 )?\d{1,2} 月 \d{1,2} 日$/)
   } finally {
     s.done()
   }
@@ -267,19 +272,14 @@ test('技能行：名字、小标、第二行字、删按钮和开关', () => {
 test('推荐技能的显示表：表里的用页面名字，表外的还用 SKILL.md 那两行', () => {
   // 名字和第二行：画流程图
   assert.equal(RECOMMENDED_DISPLAY['sidemate-diagram'].name, '画流程图')
-  assert.equal(RECOMMENDED_DISPLAY['sidemate-diagram'].note, '流程图、分工图、时间线')
-  for (const word of ['terminal', 'git', 'patch', 'MCP', 'token']) {
-    for (const one of Object.values(RECOMMENDED_DISPLAY)) {
-      assert.equal(one.note.includes(word), false, `说明里不该出现 ${word}`)
-    }
-  }
+  assert.equal(RECOMMENDED_DISPLAY['sidemate-diagram'].note, undefined, '只写名字、不写第二行（12-04 简化）')
   const rows = skillRows([
     { id: 'sidemate-diagram', source: 'recommended', name: 'sidemate-diagram', description: '用随包脚本画图。', enabled: false, dir: 'x' },
     { id: 'flow-chart', source: 'recommended', name: '画流程图', description: '画流程图、时间线', enabled: false, dir: 'x' },
   ])
   const diagram = rows.find((row) => row.id === 'sidemate-diagram')
   assert.equal(diagram.name, '画流程图')
-  assert.equal(diagram.note, RECOMMENDED_DISPLAY['sidemate-diagram'].note)
+  assert.equal(diagram.note, '')
   assert.equal(diagram.badge.text, '推荐')
   // 表里没有的推荐技能还用 SKILL.md 的 name / description
   const flow = rows.find((row) => row.id === 'flow-chart')
@@ -298,7 +298,7 @@ test('随包的推荐技能出现在能力页：「画流程图」默认开', ()
     assert.ok(diagram, '能力页里要有 sidemate-diagram')
     assert.equal(diagram.source, 'recommended')
     assert.equal(diagram.name, '画流程图')
-    assert.equal(diagram.note, '流程图、分工图、时间线')
+    assert.equal(diagram.note, '')
     assert.equal(diagram.enabled, true, '「画流程图」默认开着')
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -307,7 +307,7 @@ test('随包的推荐技能出现在能力页：「画流程图」默认开', ()
 
 test('自带技能的显示表：表里的用页面名字，内部用的不列出来', () => {
   assert.equal(BUNDLED_DISPLAY['sidemate-writing'].name, '写材料')
-  assert.equal(BUNDLED_DISPLAY['sidemate-writing'].note, '列提纲、成段写、通读改')
+  assert.equal(BUNDLED_DISPLAY['sidemate-writing'].note, undefined)
   const rows = skillRows([
     { id: 'sidemate-skill-install', source: 'bundled', name: 'sidemate-skill-install', description: '说一句就装技能', enabled: true, dir: 'x' },
     { id: 'sidemate-writing', source: 'bundled', name: 'sidemate-writing', description: '写方案、报告、总结，长长的一句', enabled: true, dir: 'x' },
@@ -316,10 +316,10 @@ test('自带技能的显示表：表里的用页面名字，内部用的不列�
   ])
   // 内部用的那个不列出来
   assert.equal(rows.some((row) => row.id === 'sidemate-skill-install'), false)
-  // 表里的用页面名字和稿上那句
+  // 表里的用页面名字，不写第二行
   const writing = rows.find((row) => row.id === 'sidemate-writing')
   assert.equal(writing.name, '写材料')
-  assert.equal(writing.note, '列提纲、成段写、通读改')
+  assert.equal(writing.note, '')
   // 表里没有的还用 SKILL.md 的 name / description；推荐的不受影响
   assert.equal(rows.find((row) => row.id === 'word-count').name, '数字数')
   assert.equal(rows.find((row) => row.id === 'word-count').note, '数一份文件有多少字')
@@ -385,14 +385,14 @@ test('允许访问本地网络：记下开关，读网页关着时那一行置�
     const back = saveTool(s.stateFile, 'localNet', true)
     assert.equal(back.ok, true)
     assert.equal(loadTools(s.stateFile).localNet, true)
-    const rows = toolRows(loadTools(s.stateFile), { hasKey: true, searches: 0 })
+    const rows = toolRows(loadTools(s.stateFile), { hasKey: true })
     const one = rows.find((row) => row.id === 'localNet')
     assert.equal(one.name, '允许访问本地网络')
     assert.equal(one.note, '打开后，读网页时可以访问本机和局域网里的地址')
     assert.equal(one.enabled, true)
     assert.equal(one.disabled, false)
     // 读网页关着：这一行置灰
-    const off = toolRows({ search: true, fetch: false, localNet: true }, { hasKey: true, searches: 0 })
+    const off = toolRows({ search: true, fetch: false, localNet: true }, { hasKey: true })
     const grey = off.find((row) => row.id === 'localNet')
     assert.equal(grey.disabled, true)
     assert.equal(grey.enabled, false)
@@ -401,33 +401,20 @@ test('允许访问本地网络：记下开关，读网页关着时那一行置�
   }
 })
 
-test('这个月搜了几次：按自然月加起来', () => {
-  const now = new Date(2026, 10, 12, 15, 0).getTime()
-  const records = [
-    { at: new Date(2026, 10, 1).getTime(), searches: 3 },
-    { at: new Date(2026, 10, 12).getTime(), searches: 4 },
-    { at: new Date(2026, 9, 20).getTime(), searches: 100 },
-    { at: new Date(2026, 10, 2).getTime() },
-  ]
-  assert.equal(monthSearches(records, now), 7)
-  assert.equal(monthSearches([], now), 0)
-})
-
-test('联网搜索那一行没有开关，右边写走哪家；读网页照旧有开关、不用钥匙', () => {
-  const none = toolRows({ search: true, fetch: true }, { searchRoute: null, searches: 126 })
+test('联网搜索那一行没有开关，右边写走哪家；读网页照旧有开关；第二行只有「允许访问本地网络」有（12-04 简化）', () => {
+  const none = toolRows({ search: true, fetch: true }, { searchRoute: null })
   assert.equal(none[0].name, '联网搜索')
   assert.deepEqual(none[0].badges.map((one) => one.text), ['内置'])
-  assert.equal(none[0].note, '本月搜索 126 次')
   assert.equal(none[0].toggle, false)
-  assert.equal(none[0].status, '需要配置 DeepSeek API 或登录桌伴通行证')
+  assert.equal(none[0].status, '要先填 DeepSeek 密钥或登录桌伴通行证')
   assert.equal(none[0].statusMuted, true)
   assert.equal(none[1].name, '读取网页')
-  assert.equal(none[1].note, '读取网页文字，无需密钥')
+  assert.deepEqual(none.filter((row) => row.note).map((row) => row.id), ['localNet'])
   assert.equal(none[1].disabled, false)
   assert.equal(none[1].enabled, true)
   // 以前存下的 search: false 不管用：照样写走哪家
-  const ds = toolRows({ search: false, fetch: true }, { searchRoute: 'deepseek', searches: 0 })
-  assert.equal(ds[0].status, '使用 DeepSeek API')
+  const ds = toolRows({ search: false, fetch: true }, { searchRoute: 'deepseek' })
+  assert.equal(ds[0].status, '使用你的 DeepSeek 密钥')
   assert.equal(ds[0].statusMuted, false)
   assert.equal(toolRows({}, { searchRoute: 'sidepass' })[0].status, '使用桌伴通行证')
 })
@@ -616,16 +603,16 @@ test('整页的数据：三张卡的行都拼得出来，空状态那句话写�
     assert.equal(view.skills[1].badge.kind, 'line')
     assert.equal(view.skills[1].enabled, true)
     assert.equal(view.skills[2].note, importedAtText(statSync(join(s.userDir, 'week-report', 'SKILL.md')).mtimeMs))
-    assert.equal(view.tools[0].note, '本月搜索 5 次')
+    assert.equal(view.tools[0].note, undefined, '用了几次看用量页，这里不写')
     assert.equal(view.tools[0].toggle, false)
-    assert.equal(view.tools[0].status, '需要配置 DeepSeek API 或登录桌伴通行证')
+    assert.equal(view.tools[0].status, '要先填 DeepSeek 密钥或登录桌伴通行证')
     assert.equal(view.mcp.length, 1)
     assert.equal(view.mcp[0].note, '已连接 3 个工具')
     assert.equal(view.mcpEmpty, false)
     assert.equal(view.hasKey, false)
     const empty = abilitiesView(s, {})
     assert.equal(empty.mcpEmpty, false)
-    assert.equal(MCP_EMPTY_TEXT, '无 MCP')
+    assert.equal(MCP_EMPTY_TEXT, '还没有添加外部工具')
   } finally {
     s.done()
   }

@@ -1,7 +1,7 @@
 // 任务窗页面：拿到视图就照着画，用户的动作原样发回主进程；自己不算状态、不存东西。
 // 顶上顶着文件夹，下面一条对话流：我说的话 · 模型说的每一段 · 产出卡。
 
-import { markdownEl } from './markdown-view.js'
+import { breakableText, markdownEl } from './markdown-view.js'
 import { getChartTarget, svgToPng } from './chart-export.js'
 import { quietLabel } from './timing.mjs'
 import { countdownText } from './wait.mjs'
@@ -18,6 +18,7 @@ import { splitDropped } from './dropped.mjs'
 import { escapeAction } from './escape.mjs'
 import { installEl as installCardEl } from './install-card.mjs'
 import { permissionEl } from './permission-card.mjs'
+import { isLong, markedReplies } from './flow-marks.mjs'
 import { codeTail } from '../copy/line.mjs'
 import { paint, t } from '../copy/copy.mjs'
 import { previewShown } from '../preview/model.mjs'
@@ -228,13 +229,43 @@ function waitEl(block) {
   return el
 }
 
+// 气泡里的字：太长（5000 字原来撑出 3620px 高）就折起来只露几行，下面一个「展开」；
+// 对话流每次整个重画，展开着的记在 unfolded 里。
+// 字走 breakableText：一长串中文标点（「。。。」「））））」）原来会把排版卡死好几秒
+const unfolded = new Set()
+function bubbleText(tx, block) {
+  if (!isLong(block.text)) {
+    tx.append(breakableText(block.text))
+    return
+  }
+  const id = `${block.kind}:${block.round}:${block.text.length}:${block.text.slice(0, 24)}`
+  const body = document.createElement('div')
+  body.className = 'body'
+  body.append(breakableText(block.text))
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'unfold'
+  const show = () => {
+    const open = unfolded.has(id)
+    body.classList.toggle('fold', !open)
+    btn.textContent = open ? view.labels.fold : view.labels.unfold
+  }
+  btn.addEventListener('click', () => {
+    if (unfolded.has(id)) unfolded.delete(id)
+    else unfolded.add(id)
+    show()
+  })
+  show()
+  tx.append(body, btn)
+}
+
 // 我说的：右边纸色气泡，带了的文件在气泡里摆成小块（图片带缩略图，点一下能打开）
 function userEl(block) {
   const el = document.createElement('div')
   el.className = 'user'
   const tx = document.createElement('div')
   tx.className = 'tx'
-  tx.textContent = block.text
+  bubbleText(tx, block)
   const chips = chipRow.render(block)
   if (chips) tx.append(chips)
   el.append(tx)
@@ -250,7 +281,7 @@ function steerEl(block) {
   bubble.className = 'user'
   const tx = document.createElement('div')
   tx.className = 'tx'
-  tx.textContent = block.text
+  bubbleText(tx, block)
   const chips = chipRow.render(block)
   if (chips) tx.append(chips)
   bubble.append(tx)
@@ -321,7 +352,8 @@ function cardEl(block) {
   })
   // 按住这张卡拖，文件跟着鼠标走（主进程起系统拖拽）；按下那一下先让主进程问好这种文件的图标
   el.draggable = true
-  el.addEventListener('pointerdown', () => {
+  el.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return // 只有左键按住才会拖
     if (bridge && typeof bridge.dragPrep === 'function') bridge.dragPrep(card.path)
   })
   el.addEventListener('dragstart', (event) => {
@@ -368,19 +400,20 @@ function renderFlow() {
   const sig = JSON.stringify(view.blocks)
   el.textContent = ''
   let group = null
-  let kinds = []
-  // 一组说完了（有回答、没有「干活中」「等一会」那行）：最后加一行 AI 生成的标识
+  let marked = false
+  // AI 生成的标识：一轮做完了，只加在这一轮最后一段回答那一组的最后（插话切出来的前几组不加，./flow-marks.mjs）
+  const marks = markedReplies(view.blocks, view.phase)
   const close = () => {
-    if (group && kinds.includes('reply') && !kinds.includes('working') && !kinds.includes('wait')) {
+    if (group && marked) {
       const mark = document.createElement('div')
       mark.className = 'ailabel'
       mark.textContent = view.labels.aiLabel
       group.lastChild.append(mark)
     }
     group = null
-    kinds = []
+    marked = false
   }
-  for (const block of view.blocks) {
+  for (const [index, block] of view.blocks.entries()) {
     if (block.kind === 'user' || block.kind === 'steer') {
       close()
       el.append(blockEl(block))
@@ -396,10 +429,11 @@ function renderFlow() {
       group.append(ava, body)
       el.append(group)
     }
-    kinds.push(block.kind)
+    if (marks.has(index)) marked = true
     group.lastChild.append(blockEl(block))
   }
   close()
+  if (view.starter) el.append(starterEl(view.starter))
   if (decision === 'bottom') {
     el.scrollTop = el.scrollHeight
     stick = true
@@ -410,6 +444,30 @@ function renderFlow() {
   lastBlocks = sig
   forceBottom = false
   updateLatest()
+}
+
+// 新用户第一次打开、对话还空着：「试试这样说」几个例子，点了把那句话填进输入框（光标放最后，不替用户发）
+function starterEl(starter) {
+  const box = document.createElement('div')
+  box.className = 'starter'
+  const title = document.createElement('div')
+  title.className = 'stitle'
+  title.textContent = starter.title
+  box.append(title)
+  for (const text of starter.items) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'sitem'
+    btn.textContent = text
+    btn.addEventListener('click', () => {
+      els.input.value = text
+      setInputOpen(true, true)
+      els.input.setSelectionRange(text.length, text.length)
+      els.input.dispatchEvent(new Event('input'))
+    })
+    box.append(btn)
+  }
+  return box
 }
 
 // 右下角那个小按钮「回到最新」：往上翻着看的时候露出来
@@ -505,8 +563,6 @@ function render(next) {
   // 干活中：发送钮一直是发，停下另有一个钮；停在这儿（模型一直忙）时发送钮变成「接着干」
   els.sendtext.textContent = view.input.button === 'stop' ? view.labels.stop : view.input.button === 'continue' ? view.labels.continue : view.labels.send
   els.send.classList.toggle('stop', view.input.button === 'stop')
-  // 现在的模型看不了图、这几份还没发出去：发送钮灰着（回车也发不出去，trySend 认 input.canSend）
-  els.send.disabled = view.input.canSend === false && view.input.button === 'send'
   syncSendStop()
   // 要回话的、带了文件的画面自动展开；没内容也不在打字的收回去
   if (view.input.focus && (!wasFocus || first)) setInputOpen(true, true)
@@ -518,16 +574,21 @@ function render(next) {
 
 // 停止和发送合成一个钮：干活中输入框空着是「停止」，打了字是「发送」（插话）；不干活只有「发送」。
 // 打了字又想停：先把字删掉，钮就变回停止（Esc 留给收起任务窗）
+// 发送钮灰着：现在的模型看不了图、这几份还没发出去（回车也发不出去，trySend 认 input.canSend）；
+// 或者没打字、也没挂文件（原来点了没反应，钮也不灰）
 function syncSendStop() {
   const stopping = Boolean(view) && view.phase === 'working' && !els.input.value.trim()
   els.stop.hidden = !stopping
   els.send.hidden = stopping
+  if (!view) return
+  els.send.disabled = view.input.button === 'send' && (view.input.canSend === false || (!els.input.value.trim() && !view.tags.length))
 }
 
 function trySend() {
   if (!view || !view.input.canSend) return
-  const text = els.input.value
-  if (!text.trim()) return
+  // 只挂了文件、没打字：替用户说一句「看看这些文件」发出去
+  const text = els.input.value.trim() ? els.input.value : view.phase === 'working' ? '' : view.tags.length ? view.labels.filesOnly : ''
+  if (!text) return
   // 干活中发出去的是插进去的那一句，不干活时是新的一轮
   forceBottom = true // 发完滚到底，别跳顶
   act({ type: view.phase === 'working' ? 'steer' : 'send', text })
@@ -559,9 +620,21 @@ function bind() {
     if (!inputOpen && els.input.value) setInputOpen(true, false)
     syncSendStop()
   })
+  // 胶囊里文字框以外的地方（放小签那一排、边上的空白）：按下鼠标别把焦点从文字框拿走，
+  // 不然文字框一失焦，空着的胶囊就收回去了（在输入区右键想粘贴时最常见）。
+  // 右键哪里都这样（小签自己的右键菜单照常弹）；左键只管点不了的空白处，按钮照常拿焦点
+  els.inputwrap.addEventListener('mousedown', (event) => {
+    if (!inputOpen || event.target === els.input) return
+    if (event.button === 2 || !event.target.closest('button, a, input, textarea, select')) event.preventDefault()
+  })
+  // 失焦且没内容才收回；切到别的程序（整个窗口失焦）不算「点了外面」
   els.input.addEventListener('blur', () => {
+    if (!document.hasFocus()) return
     if (inputOpen && !els.input.value.trim()) setInputOpen(false)
   })
+  // 输入法组字的时候告诉主进程，别把任务窗往最前面提（会盖住候选框）。挂在整页上：历史里那两个搜索框打中文也算
+  document.addEventListener('compositionstart', () => bridge?.composing?.(true))
+  document.addEventListener('compositionend', () => bridge?.composing?.(false))
   addEventListener('pointerdown', (event) => {
     // 点胶囊自己不算「点外面」：下拉的开关交给胶囊的点击处理
     if (!els.wherebtn.contains(event.target)) historyView.outside(event.target)

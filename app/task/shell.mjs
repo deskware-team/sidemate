@@ -8,9 +8,11 @@ import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } 
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { abilitiesForTask, abilityFiles, withAbilities } from '../abilities/launch.mjs'
+import { toolsRunTask } from '../abilities/deepseek-tools.mjs'
+import { deviceIdentity, passHeaders } from '../models/sidepass-account.mjs'
 import { openSettings } from '../settings/shell.mjs'
 import { openPreview as openPreviewWindow, openPreviewFolder as openPreviewFolderWindow } from '../preview/shell.mjs'
-import { listFolder } from '../preview/list.mjs'
+import { listFolder, reachable } from '../preview/list.mjs'
 import { hasFiles } from '../preview/model.mjs'
 import { runTask } from '../dsh/index.mjs'
 import { loadCatalog, usable } from '../models/catalog.mjs'
@@ -21,6 +23,7 @@ import { iconPath } from '../assets/icon.mjs'
 import { MATERIAL_EXTENSIONS, clearWorkspace, copyMaterials, prepareTask } from '../workspace/index.mjs'
 import { appPaths, appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
 import { createRunner } from './run.mjs'
+import { passOut, usedPassIn } from './pass-out.mjs'
 import { cardMenuTemplate } from './card-menu.mjs'
 import { chartFileName, chartMenuTemplate } from './chart-menu.mjs'
 import { keyQueue } from './queue.mjs'
@@ -30,7 +33,7 @@ import { openablePath } from './chips.mjs'
 import { imagePath, imageTarget } from './image-path.mjs'
 import { imageAction } from './image-menu.mjs'
 import { createDragIcons } from './drag-icon.mjs'
-import { menuOpen } from '../main/menu-state.mjs'
+import { menuOpen, trackMenu } from '../main/menu-state.mjs'
 import { applyOnTop } from '../pet/on-top.mjs'
 import { stack } from '../main/stack.mjs'
 import { RECALL_TOP_MS } from '../pet/recall.mjs'
@@ -254,10 +257,12 @@ function createWindow() {
   // 别的置顶窗一被激活就会抢走层级：窗口自己动的时候再说一遍。
   // 定期抢（keepAbove）：有焦点的时候放慢（多半已经在最前面，白抢白搭合成），失焦了再抢快些
   win.on('focus', () => { applyOnTop(win, raiseTop || onTop); raiseAbove(); startKeepAbove() })
-  win.on('blur', () => startKeepAbove())
+  // 失焦、最小化时组字也算断了：页面不一定发 compositionend，不复位的话往前提就一直停着
+  win.on('blur', () => { composing = false; startKeepAbove() })
+  win.on('minimize', () => { composing = false })
   win.on('show', () => { applyOnTop(win, raiseTop || onTop); raiseAbove(); startKeepAbove() })
   // 任务窗收起：设置 / 预览这些前窗退回普通窗（app/main/stack.mjs）
-  win.on('hide', () => { stopKeepAbove(); stack.liftFronts() })
+  win.on('hide', () => { composing = false; stopKeepAbove(); stack.liftFronts() })
   win.on('closed', () => stopKeepAbove())
   for (const name of ['focus', 'blur', 'minimize', 'restore', 'show', 'hide', 'closed']) win.on(name, foreground)
   // 失焦不收：从资源管理器往里拖文件、切去别的程序看一眼，窗口都留着；只有再点一下小岛才收
@@ -310,10 +315,13 @@ function raiseAbove() {
 const KEEP_ABOVE_MS = 500
 const KEEP_ABOVE_FOCUS_MS = 2000
 let keepAboveTimer = null
+// 输入框里正在用输入法组字（页面发 task:composing）：搜狗这类输入法的候选框也是置顶窗，
+// 这时候往最前面提会把候选框盖住，用户就选不了字
+let composing = false
 function keepAbove() {
   if (!win || win.isDestroyed() || !win.isVisible()) return
-  // 右键菜单开着（小岛的、编辑菜单）：菜单在最前面，这会儿别抢
-  if (menuOpen()) return
+  // 右键菜单开着（小岛的、编辑菜单）、正在组字：菜单、候选框在最前面，这会儿别抢
+  if (menuOpen() || composing) return
   try {
     stack.raiseTask(win)
   } catch {
@@ -440,6 +448,7 @@ function bind() {
   ipcMain.on('task:drop', (event, payload) => { if (mine(event)) runner.drop(payload?.paths, { dragged: true }) })
   // 页面里按 Esc：弹层、下拉、菜单都没开的时候收任务窗（跟点小岛收起一样）
   ipcMain.on('task:hide', (event) => { if (mine(event)) hideWindow() })
+  ipcMain.on('task:composing', (event, on) => { if (mine(event)) composing = on === true })
   // 成品卡上点右键：弹系统原生菜单（四项：预览 / 打开 / 在文件夹里显示 / 另存为）
   ipcMain.on('task:card-menu', (event, payload) => {
     if (!mine(event) || !win || win.isDestroyed()) return
@@ -447,7 +456,7 @@ function bind() {
     if (!path) return
     const labels = { preview: t('output.preview'), open: t('output.open'), reveal: t('output.reveal'), saveAs: t('output.saveAsMenu') }
     const template = cardMenuTemplate(labels).map((one) => ({ label: one.label, click: () => runner.act({ type: one.type, path }) }))
-    Menu.buildFromTemplate(template).popup({ window: win })
+    trackMenu(Menu.buildFromTemplate(template)).popup({ window: win })
   })
   // 图上点右键：弹系统原生菜单（另存为图片 / 复制图片）。图片是页面导好了给过来的
   ipcMain.on('task:chart-menu', (event, payload) => {
@@ -461,7 +470,7 @@ function bind() {
         if (win && !win.isDestroyed()) win.webContents.send('task:chart-export', { action: one.type === 'copy' ? 'copy' : 'save' })
       },
     }))
-    Menu.buildFromTemplate(template).popup({ window: win })
+    trackMenu(Menu.buildFromTemplate(template)).popup({ window: win })
   })
   // 页面把图导好了：另存为（系统另存为对话框）或复制（进剪贴板）。存好不弹提示
   ipcMain.handle('task:chart-image', async (event, payload) => {
@@ -514,7 +523,7 @@ function bind() {
       label: one.label,
       click: () => { void imageAction(target, one.type === 'copy' ? 'copy' : 'save', win, log) },
     }))
-    Menu.buildFromTemplate(template).popup({ window: win })
+    trackMenu(Menu.buildFromTemplate(template)).popup({ window: win })
   })
   // 贴进来的图片 / 长文字：主进程存成文件、加小签；取回文字也走主进程（只认贴出来的那几个文件）
   ipcMain.on('task:paste', (event, payload) => {
@@ -530,18 +539,31 @@ function bind() {
     if (!mine(event)) return ''
     return thumbOf(String(payload?.path ?? ''))
   })
-  // 点气泡里的小块：在预览窗里看这次任务工作区里的那份拷贝（不开原件）。
+  // 点气泡里的小块：在预览窗里看这次任务工作区里的那份拷贝。
   // 只放工作区里的文件：解析成绝对路径后必须在工作区内，符号链接按真身再核一遍。
-  ipcMain.handle('task:open-chip', (event, payload) => {
+  // 拷贝清掉了（历史里打开的旧对话）、原件还在：看原件（预览窗认对话记录里记着的原件）
+  ipcMain.handle('task:open-chip', async (event, payload) => {
     if (!mine(event)) return { ok: false, reason: 'denied' }
     const workspace = runner?.workspace?.() || ''
-    const hit = openablePath(workspace, String(payload?.path ?? ''))
+    const path = String(payload?.path ?? '')
+    const hit = openablePath(workspace, path)
     if (!hit.ok) {
+      const from = hit.reason === 'missing' ? runner.originOf(path) : ''
+      if (from && await reachable(from)) {
+        openPreviewWindow(from, workspace)
+        return { ok: true, path: from }
+      }
       log('chip-denied', { reason: hit.reason })
       return hit
     }
     openPreview(hit.path)
     return { ok: true, path: hit.path }
+  })
+  // 气泡里灰着的那块：原件还在不在（异步查：原件可能在掉线的网络盘上，同步查要卡主进程 40 秒）
+  ipcMain.handle('task:chip-origin', async (event, payload) => {
+    if (!mine(event)) return { there: false }
+    const from = runner.originOf(String(payload?.path ?? ''))
+    return { there: from ? await reachable(from) : false }
   })
   // 从产出卡里把文件拖出去：系统拖拽（主进程起拖，页面只发路径）
   ipcMain.on('task:drag-out', (event, payload) => {
@@ -692,16 +714,25 @@ export function startTask(options = {}) {
   history = createHistory({ tasksDir: paths.tasks, newsDir: paths.news })
   anchorOf = typeof options.anchor === 'function' ? options.anchor : null
   runner = createRunner({
-    runTask, prepareTask, clearWorkspace,
+    // 识别扫描件、读打不开的网页这两个工具：跟外部工具服务一起随会话参数交给 dsh（mcpServers），
+    // 走哪条线跟着模型页的默认模型（app/abilities/deepseek-tools.mjs），工作区用这一轮自己的
+    runTask: toolsRunTask(runTask, {
+      catalog: () => loadCatalog(modelFiles().catalog),
+      keyring: openKeyring,
+      passHeaders: () => passHeaders({ device: deviceIdentity(dataPaths().device), version: app.getVersion() }),
+      log,
+    }),
+    prepareTask, clearWorkspace,
     // 每把密钥的排队器：同一把钥匙同时只能跑几个请求
     keyQueue,
     root: appRoot,
     // 开工前先算清楚用哪个模型。算好以后再并上能力
     //（技能开关、外部工具服务）：能力的补丁排在模型补丁后面，钥匙进子进程环境变量。
-    // repo 和桌伴根跟 app/dsh/index.mjs 里 DSH_SKILL_DIR / DSH_USER_SKILL_DIR 同一套算法。
+    // 通行证退出了、默认被换回没填密钥的 DeepSeek：横幅改说通行证退出了（./pass-out.mjs）
     model: (choice) => {
       const keyring = openKeyring()
-      const picked = resolveModel({ choice: choice ?? null, files: modelFiles(), keyring })
+      const files = modelFiles()
+      const picked = passOut(resolveModel({ choice: choice ?? null, files, keyring }), { choice, catalog: () => loadCatalog(files.catalog), usedPass: () => usedPassIn(dataPaths().dir) })
       return withAbilities(picked, abilitiesForTask({
         files: abilityFiles({ repo: resolve(dir, '..', '..'), deskRoot: appRoot() }),
         keyring,
@@ -744,6 +775,7 @@ export function startTask(options = {}) {
     open,
     recent: () => runner.recent(),
     isOpen: () => cycle.isOpen(),
+    bounds: () => (win && !win.isDestroyed() && win.isVisible() ? win.getBounds() : null), // 新手引导的卡别盖住任务窗
     // detail：打开时交给任务窗（小岛点开时带着它说的那一轮的 taskId）
     toggle: (detail) => toggler.toggle(detail),
     // 打开一条对话（早报入口用）：跟任务窗历史下拉同一个口子，干活中也能开，那条在后台接着跑

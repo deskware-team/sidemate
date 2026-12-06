@@ -109,6 +109,34 @@ test('服务器说本周用完了、到期了，通行证那一行换成那一�
   assert.equal(passNote({ usedPercent: 37 }, { withUntil: false }), '本周已用 37%')
 })
 
+test('权益到期日 passUntil：码还没开始用时服务器的 until 是「最晚哪天开始用」，不当到期日（P0-1）', async () => {
+  const { passDoneText, passNote, passUntil } = await import('../../app/models/sidepass.mjs')
+  // 2026-12-10 00:00 北京时间
+  const dec10 = Date.UTC(2026, 11, 9, 16) / 1000
+  assert.equal(passUntil({ usedPercent: 2, until: dec10, activated: true, current: { kind: 'code', until: dec10, activated: true } }), dec10)
+  // 没开始用：服务器给的是 60 天后的「最晚开始日」，不写
+  assert.equal(passUntil({ usedPercent: 0, until: dec10 + 53 * 86400, activated: false, current: { kind: 'code', activated: false } }), 0)
+  // 微信账号：顶层 activated 写死 true，在用那份码还没开始用也不写
+  assert.equal(passUntil({ usedPercent: 0, until: dec10, activated: true, current: { kind: 'code', activated: false } }), 0)
+  assert.equal(passUntil({ usedPercent: 0, until: -1 }), 0)
+  assert.equal(passUntil(null), 0)
+  // 那一句里的日期跟通行证页、首次运行同一种写法；今年的不带年
+  const now = new Date(2026, 11, 3).getTime()
+  const realNow = Date.now
+  Date.now = () => now
+  try {
+    assert.equal(passNote({ usedPercent: 2, until: dec10, state: 'ok' }), '本周已用 2% · 有效期到 12 月 10 日')
+    assert.equal(passNote({ usedPercent: 2, until: dec10, state: 'ok', activated: false }), '本周已用 2%')
+    // 首次运行登好了那一句：跟通行证页同一个日子；没开始用不写「2 月 1 日」那种最晚开始日；问不到不写日期
+    assert.equal(passDoneText({ usedPercent: 0, until: dec10, activated: true, current: { kind: 'code', activated: true } }), '桌伴通行证已登录，有效期到 12 月 10 日')
+    assert.equal(passDoneText({ usedPercent: 0, until: Date.UTC(2027, 0, 31, 16) / 1000, activated: false, current: { kind: 'code', activated: false } }), '桌伴通行证已登录，有效期从第一次用起算')
+    assert.equal(passDoneText(null), '桌伴通行证已登录')
+    assert.equal(passDoneText({ usedPercent: 0, until: null, activated: true }), '桌伴通行证已登录')
+  } finally {
+    Date.now = realNow
+  }
+})
+
 test('按月的体验码：服务器回 period=month，说「本月」，用完了说下个月 1 号恢复', async () => {
   const { passNote } = await import('../../app/models/sidepass.mjs')
   assert.equal(passNote({ usedPercent: 40, until: 0, state: 'ok', period: 'month' }), '本月已用 40%')

@@ -29,6 +29,20 @@ async function toIntro(message) {
   show('intro')
 }
 
+// 结果行下面能展开的「详情」：服务商回的原话（英文、request_id）收在里面，第一眼只看人话那句
+function showDetail(result, detail) {
+  const old = result.nextElementSibling?.classList.contains('detail') ? result.nextElementSibling : null
+  if (!detail) { old?.remove(); return }
+  const box = old || document.createElement('details')
+  box.className = 'detail'
+  const head = document.createElement('summary')
+  head.textContent = t('probe.detail')
+  const text = document.createElement('p')
+  text.textContent = detail
+  box.replaceChildren(head, text)
+  if (!old) result.after(box)
+}
+
 // 「测一下」「用它开始」一类按钮：能不能点照上面的 canSubmit 算，忙时不许再点；
 // 不带钥匙框的按钮（如「配好了」）只看忙闲，传个非空的常量进去
 function bindSubmit(button, input, result, run) {
@@ -41,7 +55,7 @@ function bindSubmit(button, input, result, run) {
     if (!canSubmit(current(), button.dataset.busy === '1')) return
     button.dataset.busy = '1'
     refresh()
-    if (result) result.textContent = t('firstRun.testing')
+    if (result) { result.textContent = t('firstRun.testing'); showDetail(result, '') }
     try {
       await run()
     } finally {
@@ -97,6 +111,7 @@ function initModel() {
     const back = await window.byok.saveDeepseek(input.value)
     if (!back.ok) {
       result.textContent = back.message
+      showDetail(result, back.detail)
       return
     }
     input.value = ''
@@ -266,10 +281,12 @@ function initCustom() {
     const back = await window.byok.probeCustom(sent)
     last = { mark: JSON.stringify(sent), ok: back?.ok === true }
     result.textContent = (back && back.message) || t('probe.failFirst')
+    showDetail(result, back?.ok === true ? '' : back?.detail)
   })
   // 保存不测，结果行上不写「测试中…」
   bindSubmit(document.querySelector('#custom-save'), null, null, async () => {
     result.textContent = ''
+    showDetail(result, '')
     const sent = input()
     const tested = last && last.mark === JSON.stringify(sent) ? (last.ok ? 'ok' : 'failed') : ''
     const back = await window.byok.saveCustom(sent, tested)
@@ -282,8 +299,9 @@ function initCustom() {
   })
 }
 
-// 「开始用」：放小岛开场（滑下来冒「把文件拖给我试试」），关窗
+// 「开始用」：放小岛开场（滑下来冒「你好，我是桌伴」），关窗
 function initIntro() {
+  document.querySelector('#login-note').hidden = boot.loginOn !== true
   const done = document.querySelector('#done')
   done.addEventListener('click', async () => {
     done.disabled = true

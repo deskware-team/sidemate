@@ -21,7 +21,7 @@ test('一行一种状态：等待模型响应 → 思考中 → 读《…》中 
   let s = working()
   assert.equal(label(s), '等待模型响应')
   s = feed(s, { type: 'step', step: 'copy', at: 1_000 })
-  assert.equal(label(s), '准备文件中')
+  assert.equal(label(s), '准备中')
   // 请求发出去了，还没回一个字：上一步不留
   s = feed(s, { type: 'pulse', phase: 'wait', quietSince: 0 })
   assert.equal(label(s), '等待模型响应')
