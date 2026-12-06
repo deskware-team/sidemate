@@ -55,6 +55,15 @@ test('技能说明里写了脚本怎么用', () => {
   assert.ok(text.includes('pptx') && text.includes('docx'))
 })
 
+// 模型会照着技能说明的用词跟用户说话：上一轮它学了「相对工作区」，回话里说「成品落在了中间目录」
+test('技能说明里不写会被学去跟用户说的内部词，输出位置写的是当前文件夹', () => {
+  const text = skillText()
+  for (const word of ['工作区', '中间目录', '任务文件夹', '根目录']) {
+    assert.ok(!text.includes(word), `SKILL.md 里不该出现「${word}」`)
+  }
+  assert.ok(text.includes('按当前文件夹算'), '要写明相对路径按当前文件夹算')
+})
+
 test('推荐技能默认是开的（「画流程图」随包就带着）', () => {
   const list = listSkills({ bundledDir: join(ROOT, 'app', 'skills'), recommendedDir: RECOMMENDED_DIR, userDir: join(ROOT, 'no-such-user-dir') })
   const found = list.find((skill) => skill.id === 'sidemate-diagram')

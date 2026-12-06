@@ -6,13 +6,13 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { t } from '../copy/copy.mjs'
 import { errorLineText } from '../copy/line.mjs'
+import { dayText } from './day.mjs'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { addMcp, fullServer, loadMcp, readSecrets, removeMcp, setMcpEnabled as toggleMcp, updateMcp } from '../abilities/mcp.mjs'
 import { probeLocalMcp, probeMcp } from '../abilities/mcp-probe.mjs'
 import { PROVENANCE_FILE_NAME, importSkill, listSkills, removeSkill, setEnabled as recordSkillEnabled } from '../abilities/skills.mjs'
-import { monthKey } from '../usage/index.mjs'
 import { appPaths, appRoot } from '../paths.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -61,19 +61,20 @@ function writeWhole(file, raw) {
 
 // —————————————————————————————— 技能 ——————————————————————————————
 
-// 自带技能在页面上叫什么、第二行写什么：照 0.3 稿。表里没有的自带技能还用 SKILL.md 的那两行。
+// 自带技能在页面上叫什么：照 0.3 稿。只写名字、不写第二行（名字已经说清楚了，12-04 简化）。
+// 表里没有的自带技能还用 SKILL.md 的那两行。
 export const BUNDLED_DISPLAY = {
-  'sidemate-writing': { name: t('abilities.skillWriting'), note: t('abilities.skillWritingNote') },
+  'sidemate-writing': { name: t('abilities.skillWriting') },
   // 交付前自查（列表里不露内部名字和一大段说明）
-  'sidemate-office-check': { name: t('abilities.skillCheck'), note: t('abilities.skillCheckNote') },
+  'sidemate-office-check': { name: t('abilities.skillCheck') },
 }
 // 内部用的自带技能不列进列表：装技能那个是「说一句就装技能」专用的
 const BUNDLED_HIDDEN = ['sidemate-skill-install']
 
-// 推荐技能在页面上叫什么、第二行写什么：跟 BUNDLED_DISPLAY 同一做法。
+// 推荐技能在页面上叫什么：跟 BUNDLED_DISPLAY 同一做法。
 // 入选结论和出处看 docs/能力入选标准.md。表里没有的推荐技能还用 SKILL.md 的那两行。
 export const RECOMMENDED_DISPLAY = {
-  'sidemate-diagram': { name: t('abilities.skillDiagram'), note: t('abilities.skillDiagramNote') },
+  'sidemate-diagram': { name: t('abilities.skillDiagram') },
 }
 
 // 来历小标：自带 / 我加的 是纸底字次色，推荐 是白底红边红字（样子在 page.css 的 .tag）
@@ -84,17 +85,14 @@ export function skillBadge(source) {
   return { text, kind: source === 'recommended' ? 'line' : 'bg' }
 }
 
-const two = (n) => String(n).padStart(2, '0')
-
-// 我加的技能第二行：SKILL.md 的修改日期写成「导入于 MM-DD」
+// 我加的技能第二行：SKILL.md 的修改日期写成「导入于 12 月 3 日」（day.mjs，跟设置窗别处一样）
 export function importedAtText(at, now = Date.now()) {
-  return t('abilities.imported', { date: dayText(at, now) })
+  return t('abilities.imported', { date: skillDay(at, now) })
 }
 
-// 日子：MM-DD
-function dayText(at, now = Date.now()) {
-  const date = new Date(Number.isFinite(at) ? at : now)
-  return `${two(date.getMonth() + 1)}-${two(date.getDate())}`
+// 日子：读不到修改时间就按今天
+function skillDay(at, now = Date.now()) {
+  return dayText(Number.isFinite(at) ? at : now, { now })
 }
 
 // AI 装的能力和技能放在一起的那份来历说明
@@ -146,8 +144,8 @@ export function readProvenance(dir) {
 // 装的那一天：来历里写了安装时间就用它，没写就照 SKILL.md 的修改日期
 function installedDay(prov, skill) {
   const at = parseTime(prov.installedAt)
-  if (at) return `${two(at.getMonth() + 1)}-${two(at.getDate())}`
-  return dayText(mtimeOf(join(String(skill.dir ?? ''), 'SKILL.md')))
+  if (at) return dayText(at.getTime())
+  return skillDay(mtimeOf(join(String(skill.dir ?? ''), 'SKILL.md')))
 }
 
 // 认时间：认 ISO 那种写法
@@ -193,8 +191,8 @@ export function skillNote(skill) {
     if (!from) return at
     return `${at}，${t(from.kind === 'zip' ? 'abilities.fromZip' : 'abilities.fromFolder', { name: from.name })}`
   }
-  if (one.source === 'bundled' && BUNDLED_DISPLAY[one.id]) return BUNDLED_DISPLAY[one.id].note
-  if (one.source === 'recommended' && RECOMMENDED_DISPLAY[one.id]) return RECOMMENDED_DISPLAY[one.id].note
+  if (one.source === 'bundled' && BUNDLED_DISPLAY[one.id]) return ''
+  if (one.source === 'recommended' && RECOMMENDED_DISPLAY[one.id]) return ''
   return String(one.description ?? '')
 }
 
@@ -267,27 +265,19 @@ export function saveTool(file, name, on) {
   return { ok: true, message: '', tools: loadTools(file) }
 }
 
-// 这个月搜了几次：用量记录里的 searches 按自然月加起来
-export function monthSearches(records, now = Date.now()) {
-  const month = monthKey(now)
-  return (Array.isArray(records) ? records : [])
-    .filter((row) => row && typeof row === 'object' && monthKey(row.at) === month)
-    .reduce((sum, row) => sum + (typeof row.searches === 'number' && Number.isFinite(row.searches) ? row.searches : 0), 0)
-}
-
 // 联网搜索和读网页两行。联网搜索 0.4.1 起没有开关：右边写现在走哪家
-// （options.searchRoute：'deepseek' / 'sidepass' / 没有），没有就写要先配好哪个
+// （options.searchRoute：'deepseek' / 'sidepass' / 没有），没有就写要先配好哪个。
+// 只有「允许访问本地网络」留第二行（打开以后会怎样）；别的名字已经说清楚了，不写（12-04 简化）。
+// 用了几次看用量页「用到的工具」，这里不写
 const SEARCH_STATUS = { deepseek: 'abilities.searchByDeepseek', sidepass: 'abilities.searchByPass' }
 export function toolRows(tools, options = {}) {
   const safe = tools && typeof tools === 'object' ? tools : {}
-  const count = Number.isFinite(options.searches) ? Math.max(0, Math.round(options.searches)) : 0
   const route = SEARCH_STATUS[options.searchRoute] ? options.searchRoute : null
   return [
     {
       id: 'search',
       name: t('abilities.search'),
       badges: [{ text: t('abilities.tagBuiltin'), kind: 'bg' }],
-      note: t('abilities.searchStat', { count }),
       toggle: false,
       status: t(route ? SEARCH_STATUS[route] : 'abilities.searchNeedSetup'),
       statusMuted: !route,
@@ -296,7 +286,6 @@ export function toolRows(tools, options = {}) {
       id: 'fetch',
       name: t('abilities.fetch'),
       badges: [{ text: t('abilities.tagBuiltin'), kind: 'bg' }],
-      note: t('abilities.fetchNote'),
       enabled: safe.fetch !== false,
       disabled: false,
     },
@@ -309,8 +298,20 @@ export function toolRows(tools, options = {}) {
       enabled: safe.fetch !== false && safe.localNet === true,
       disabled: safe.fetch === false,
     },
+    // 识别扫描件和图片、读打不开的网页：模型自己决定什么时候用（app/abilities/deepseek-tools.mjs）。
+    // 没有开关；默认模型不是通行证或 DeepSeek 时用不了，灰着写怎样才能用。
+    // 能用时右边不写（由谁提供跟联网搜索那行一样，写一次就够）
+    ...['ocr', 'blocked'].map((id) => ({
+      id,
+      name: t(`abilities.${id}`),
+      badges: [{ text: t('abilities.tagBuiltin'), kind: 'bg' }],
+      toggle: false,
+      status: TOOLS_STATUS[options.toolsRoute] ? '' : t('abilities.toolsNeedSetup'),
+      statusMuted: !TOOLS_STATUS[options.toolsRoute],
+    })),
   ]
 }
+const TOOLS_STATUS = { deepseek: 'abilities.searchByDeepseek', sidepass: 'abilities.searchByPass' }
 
 // —————————————————————————————— 外部工具服务 ——————————————————————————————
 
@@ -527,7 +528,7 @@ export function abilitiesView(paths, options = {}) {
     skills: skillRows(skills),
     tools: toolRows(loadTools(stateFile), {
       searchRoute: options.searchRoute ?? null,
-      searches: monthSearches(options.records, options.now),
+      toolsRoute: options.toolsRoute ?? null,
     }),
     hasKey: options.hasKey === true,
     mcp: mcpRows(entries, loadMcpStatus(mcpFile)),

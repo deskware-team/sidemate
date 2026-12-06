@@ -1,7 +1,7 @@
 /* 通行证页下面的问题反馈、我的反馈、「诊断信息详情」弹窗。
    颜色、字号、圆角都用 page.css 里那几个变量；page.css 满 800 行了，单放这个文件 */
 /* 问题反馈：写字框带右下角字数、截图一排缩略图、附带诊断信息、提交；下面「我的反馈」一条一段 */
-#user-feedback { display: flex; flex-direction: column; gap: 12px; }
+#user-feedback { display: flex; flex-direction: column; gap: 14px; }
 #user-feedback[hidden] { display: none; }
 /* 两张卡默认收着（<details>）：标题一行点了展开，右边一个箭头；收着时「我的反馈」标题旁边写几条、几条待处理 */
 .fb-fold > summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; }

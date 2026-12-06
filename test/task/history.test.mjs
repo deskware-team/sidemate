@@ -2,7 +2,7 @@
 // 历史列表是扫 tasks\ 和 news\ 扫出来的。开对话、记消息、搜、按天分组、删。
 
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test from 'node:test'
@@ -429,6 +429,35 @@ test('存下来的文件是 JSON，字段齐全', () => {
     assert.equal(raw.sessionId, null)
     assert.deepEqual(raw.files, [])
     assert.equal(Array.isArray(raw.messages), true)
+  } finally {
+    cleanup(dir)
+  }
+})
+
+test('改名碰上文件被别的程序短暂占着（EPERM / EBUSY / EACCES）：隔一下再试，标题照样写进去', () => {
+  const dir = tempDir()
+  try {
+    const tasksDir = join(dir, 'tasks')
+    let fails = 0
+    const rename = (from, to) => {
+      if (fails < 2) { fails += 1; throw Object.assign(new Error('operation not permitted'), { code: fails === 1 ? 'EPERM' : 'EBUSY' }) }
+      renameSync(from, to)
+    }
+    const history = createHistory({ tasksDir, newsDir: join(dir, 'news'), rename })
+    const workspace = taskDir(tasksDir, '20261203024221')
+    const id = history.start({ workspace, prompt: '把 C:\\deskware\\work 里的表汇总' })
+    assert.equal(fails, 2)
+    fails = 0
+    history.setTitle(id, '汇总表格')
+    assert.equal(history.get(id).title, '汇总表格')
+    // 别的错不重试，照旧抛出去
+    const broken = createHistory({ tasksDir, newsDir: join(dir, 'news'), rename: () => { throw Object.assign(new Error('nope'), { code: 'ENOSPC' }) } })
+    assert.throws(() => broken.setTitle(id, '别的名字'), /nope/)
+    // 一直占着：试几次就放弃，报原来的错
+    let tries = 0
+    const stuck = createHistory({ tasksDir, newsDir: join(dir, 'news'), rename: () => { tries += 1; throw Object.assign(new Error('busy'), { code: 'EBUSY' }) } })
+    assert.throws(() => stuck.setTitle(id, '又一个名字'), /busy/)
+    assert.ok(tries > 1 && tries <= 6, `试了 ${tries} 次`)
   } finally {
     cleanup(dir)
   }

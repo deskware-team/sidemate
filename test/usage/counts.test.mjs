@@ -69,6 +69,7 @@ test('出错归类、输出文件归类', () => {
 })
 
 test('出错归类：先看 HTTP 状态码，再看 reason；只出那六类', () => {
+  assert.equal(errorKind('pass'), 'key', '通行证退出了（app/task/pass-out.mjs）跟密钥一类')
   assert.equal(errorKind('network', 401), 'key')
   assert.equal(errorKind('network', 403), 'key')
   assert.equal(errorKind('busy', 429), 'rate')

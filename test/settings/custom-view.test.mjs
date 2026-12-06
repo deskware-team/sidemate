@@ -202,8 +202,9 @@ test('自定义模型弹窗：高级那几样收着，里面有输入类型、�
   try {
     openCustomDialog(PAYLOAD)
     const overlay = doc.body.children[0]
-    const advanced = findByTag(overlay, 'DETAILS')
-    assert.ok(advanced, '高级那一段是个 details')
+    // 测试结果下面还有一块「详情」（也是 details），高级那一段按 class 找
+    const advanced = findByClass(overlay, 'advanced')
+    assert.equal(advanced?.tagName, 'DETAILS', '高级那一段是个 details')
     assert.equal(advanced.hasAttribute('open'), false, '高级默认收着')
     assert.ok(findByText(advanced, '输入类型'), '有输入类型')
     assert.ok(findByText(advanced, '推理等级'), '有推理等级')

@@ -39,7 +39,7 @@ export function globalPatchTexts({ files, keyring, abilityTexts = [], search = n
     if (typeof text === 'string' && text.trim() !== '') texts.push(text.trim())
   }
   // 搜索地址：环境变量里配了就照它；没配、用户又只登了桌伴通行证，就走 sidemate 服务器
-  const picked = search ?? sidepassSearch({ catalog, hasKey: hasKeyOf(keyring) })
+  const picked = search ?? sidepassSearch({ catalog, hasKey: hasKeyOf(keyring), device: passHeaders?.['X-Sidemate-Device'] })
   const baseUrl = typeof picked?.baseUrl === 'string' ? picked.baseUrl.trim() : ''
   if (baseUrl !== '') texts.push(searchPatchYaml(baseUrl, picked?.apiKeyEnv))
   return texts

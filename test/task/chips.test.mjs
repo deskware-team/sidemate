@@ -238,9 +238,16 @@ test('5 放不下收成「+N」，点开摆全部', () => {
   assert.equal(el.children.length, 5)
 })
 
-test('6 拷贝不在了：灰着，鼠标是箭头，不另写提示', () => {
+test('6 拷贝不在了：灰着，鼠标停上去说为什么；原件也不在了点不开', async () => {
   const opened = []
-  const row = createChipRow({ doc: fakeDoc, bridge: { openChip: (path) => { opened.push(path); return Promise.resolve({ ok: true }) } } })
+  const asked = []
+  const row = createChipRow({
+    doc: fakeDoc,
+    bridge: {
+      openChip: (path) => { opened.push(path); return Promise.resolve({ ok: true }) },
+      chipOrigin: (path) => { asked.push(path); return Promise.resolve({ there: false }) },
+    },
+  })
   const block = {
     kind: 'user',
     round: 1,
@@ -250,8 +257,10 @@ test('6 拷贝不在了：灰着，鼠标是箭头，不另写提示', () => {
   const el = row.render(block)
   const chip = chipOf(el, 0)
   assert.equal(chip.classList.contains('gone'), true)
-  assert.equal(chip.disabled, true)
-  assert.equal(chip.title || '', '')
+  assert.equal(chip.getAttribute('aria-disabled'), 'true')
+  await delay(1)
+  assert.deepEqual(asked, ['C:/ws/报销单扫描件.pdf'])
+  assert.equal(chip.title, '文件已移动或删除')
   // 灰着的不点：发不出打开请求
   chip.click()
   assert.deepEqual(opened, [])
@@ -269,6 +278,82 @@ test('6 拷贝不在了：灰着，鼠标是箭头，不另写提示', () => {
     assert.equal(chip2.classList.contains('gone'), true)
     assert.equal(chip2.title, '')
   })
+})
+
+test('6b 历史里打开的旧对话：拷贝清掉了、原件还在：写「发下一句时会重新带上」，点了在预览窗里看原件；没收下的写原因、不去问', async () => {
+  const opened = []
+  const asked = []
+  const row = createChipRow({
+    doc: fakeDoc,
+    bridge: {
+      openChip: (path) => { opened.push(path); return Promise.resolve({ ok: true }) },
+      chipOrigin: (path) => { asked.push(path); return Promise.resolve({ there: true }) },
+    },
+  })
+  const el = row.render({
+    kind: 'user',
+    round: 1,
+    text: '季度销售扫描件转 Excel',
+    files: [
+      { name: '季度销售扫描件.pdf', label: '季度销售扫描件.pdf', path: 'C:/ws/received/季度销售扫描件.pdf', kind: '', thumb: false, missing: true },
+      { name: '资料包.zip', label: '资料包.zip', path: '', kind: '', thumb: false, missing: true, note: '这种文件读不了，没收下' },
+    ],
+  })
+  const back = chipOf(el, 0)
+  // 问之前先灰着、点不动
+  back.click()
+  assert.deepEqual(opened, [])
+  await delay(1)
+  assert.equal(back.title, '原件还在，发下一句时会重新带上')
+  assert.equal(back.classList.contains('back'), true)
+  assert.equal(back.getAttribute('aria-disabled'), null)
+  back.click()
+  assert.deepEqual(opened, ['C:/ws/received/季度销售扫描件.pdf'])
+  const skipped = chipOf(el, 1)
+  assert.equal(skipped.title, '这种文件读不了，没收下')
+  assert.deepEqual(asked, ['C:/ws/received/季度销售扫描件.pdf'])
+  skipped.click()
+  assert.equal(opened.length, 1)
+})
+
+test('6c 主进程那头：问原件只认当前气泡里的小块，原件查在不在用异步的 reachable（掉线的网络盘不卡主进程），点开时退到原件', async () => {
+  const shell = readFileSync(join(here, '../../app/task/shell.mjs'), 'utf8')
+  const preload = readFileSync(join(here, '../../app/task/preload.cjs'), 'utf8')
+  assert.match(preload, /chipOrigin: \(path\) => ipcRenderer\.invoke\('task:chip-origin', \{ path \}\)/)
+  assert.match(shell, /ipcMain\.handle\('task:chip-origin', async/)
+  assert.match(shell, /await reachable\(from\)/)
+  assert.match(shell, /import \{ listFolder, reachable \} from '\.\.\/preview\/list\.mjs'/)
+  assert.match(shell, /openPreviewWindow\(from, workspace\)/)
+  // 原件不用同步的 existsSync 查
+  const origin = shell.slice(shell.indexOf("'task:chip-origin'"), shell.indexOf("'task:chip-origin'") + 400)
+  assert.equal(/existsSync/.test(origin), false)
+  // runner：只认当前视图里气泡上的小块
+  const root = tempDir('chips-origin')
+  const ws = join(root, 'ws')
+  mkdirSync(join(ws, 'received'), { recursive: true })
+  const original = join(root, '原件', '季度销售扫描件.pdf')
+  mkdirSync(dirname(original), { recursive: true })
+  writeFileSync(original, 'pdf')
+  const copy = join(ws, 'received', '季度销售扫描件.pdf')
+  let finish = null
+  const runner = createRunner({
+    root: () => join(root, '桌伴'),
+    model: () => ({ ok: true, apiKey: 'k', env: {}, patchTexts: [], model: { value: 'm', effort: null }, vendor: 'v' }),
+    extensions: ['.pdf'],
+    log: () => {},
+    onPet: () => {},
+    prepareTask: () => ({ kind: 'files', workspace: ws, copied: [{ from: original, to: copy }], skipped: [], snapshot: [] }),
+    clearWorkspace: () => {},
+    runTask: (options) => ({ sessionId: 's1', cancel() {}, done: new Promise((done) => { finish = () => done({ type: 'end', taskId: options.taskId, at: 9, status: 'done' }) }) }),
+  })
+  runner.drop([original])
+  runner.act({ type: 'send', text: '转成 Excel' })
+  for (let i = 0; i < 200 && !finish; i += 1) await delay(5)
+  assert.equal(runner.originOf(copy), original)
+  assert.equal(runner.originOf(join(ws, 'received', '别的.pdf')), '')
+  assert.equal(runner.originOf(''), '')
+  finish()
+  await delay(20)
 })
 
 test('7 工作区里没有那份拷贝：视图里那块灰着', () => {

@@ -95,7 +95,8 @@ ul.card {
   font-size: var(--fs-row); font-weight: 400; line-height: 17px; text-align: center; cursor: pointer;
   min-height: 32px;  /* 目录项点击区至少 32 高：字的位置不动，多出来的 1px 落在下边 */
 }
-#menu .item span { display: inline-block; width: 3em; text-align: justify; text-align-last: justify; }
+/* 名字撑满 3 个字宽、两端对齐（「用量」排成「用　量」）；四个字的「新闻订阅」自己长出去一个字，别的不动 */
+#menu .item span { display: inline-block; min-width: 3em; text-align: justify; text-align-last: justify; }
 #menu .item:hover { color: var(--ink); }
 #menu .item.active { background: var(--face); color: var(--ink); font-weight: 500; }
 /* 「关于」和「通行证」之间那道横线 */
@@ -175,8 +176,14 @@ ul.card {
 #models-list .keyform input { flex: 1 1 16em; min-width: 14em; max-width: 22em; margin: 0; padding: 5px 10px; font-size: var(--fs-small); }
 #models-list .keyform .result { font-size: var(--fs-small); line-height: 19px; color: var(--sub); min-height: 1.2em; }
 
-/* 同时请求数：自己占一行，跟名字那一列对齐（单选圈 16 + 间距 12）；小字标签 + 一个小数字框，跟白底小按钮一样高 */
-#models-list .conc { flex-basis: 100%; display: flex; align-items: center; gap: 8px; padding-left: 28px; }
+/* 同时请求数：收在每行的「高级」里（点开才露），跟名字那一列对齐（单选圈 16 + 间距 12）；小字标签 + 一个小数字框 */
+#models-list .conc-fold { flex-basis: 100%; padding-left: 28px; font-size: var(--fs-small); line-height: 19px; color: var(--sub); }
+#models-list .conc-fold summary { width: max-content; min-height: 24px; display: flex; align-items: center; gap: 4px; cursor: pointer; }
+#models-list .conc { display: flex; align-items: center; gap: 8px; }
+/* 测试没通时那块能展开的「详情」：服务商回的原话（模型页 DeepSeek 那行、自定义模型弹窗） */
+details.detail { flex-basis: 100%; font-size: var(--fs-small); line-height: 19px; color: var(--sub); }
+details.detail summary { width: max-content; min-height: 24px; display: flex; align-items: center; cursor: pointer; }
+details.detail p { word-break: break-all; user-select: text; }
 #models-list .conc-label, #models-list .conc-hint { font-size: var(--fs-small); line-height: 19px; color: var(--sub); }
 #models-list .conc-hint { color: var(--ink-faint); }
 #models-list .conc-input {
@@ -198,11 +205,11 @@ ul.card {
 #usage-total { font-size: 40px; font-weight: 700; line-height: 1.2; margin: 0 0 4px; }
 #usage-recent { list-style: none; margin: 0; padding: 0; }
 #usage-recent li {
-  display: grid; grid-template-columns: 1fr 3.4em 4.6em; gap: 8px; align-items: baseline;
+  display: grid; grid-template-columns: 1fr auto 7.2em; gap: 8px; align-items: baseline;
   padding: 7px 0; border-bottom: 1px solid var(--line);
 }
 #usage-recent .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#usage-recent .date { color: var(--sub); font-size: 15px; }
+#usage-recent .date { color: var(--sub); font-size: var(--fs-small); }
 #usage-recent .count { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* 关于页：头（小岛加名字和版本）、一句话、两摞卡片 */
@@ -259,8 +266,6 @@ ul.card {
   display: block; margin: 0;
   font-size: var(--fs-row); font-weight: 500; line-height: 21px; color: var(--ink);
 }
-/* 键盘 Tab 到开关上时，轨条上留一圈看得见的焦点 */
-#login-item-card .switch input:focus-visible + .track { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 /* 内嵌页：‹ 关于 返回、标题、右上角的同意状态、能滚的全文 */
 #doc-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -269,9 +274,9 @@ ul.card {
   color: var(--sub); font-size: var(--fs-small); line-height: 14px; cursor: pointer;
   position: relative;
 }
-/* 「‹ 关于」字小，套一层透明的 ::after 把能点的地方撑到 32 高，位置不动 */
+/* 「‹ 关于」字小，套一层透明的 ::after 把能点的地方撑到 32 高、左右各多 8，位置不动 */
 #doc-back::after {
-  content: ""; position: absolute; left: 0; right: 0; top: -9px; bottom: -9px;
+  content: ""; position: absolute; left: -8px; right: -8px; top: -9px; bottom: -9px;
 }
 #doc-back:hover { color: var(--ink); }
 #doc-view .head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -314,7 +319,7 @@ ul.card {
   color: var(--ink); letter-spacing: 0;
 }
 #page-caps li {
-  display: flex; align-items: center; gap: 12px;
+  display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: 42px; /* 跟关于页的行一样高：内容 41 + 下边线 1 */
   padding: 10px 0; border-bottom: 1px solid var(--line);
 }
 #page-caps li:last-child { border-bottom: 0; }
@@ -602,7 +607,7 @@ button.btn.off { opacity: 0.5; cursor: default; }
 .dialog .ghost:hover { border-color: var(--sub); }
 .dialog .ghost:disabled { opacity: 0.5; cursor: default; }
 .dialog .primary {
-  height: 28px; padding: 6px 16px; border: 0; border-radius: var(--r-card);
+  height: 30px; padding: 6px 16px; border: 0; border-radius: var(--r-card); /* 跟旁边「取消」一样 30 高 */
   background: var(--ink); color: var(--bg); font-weight: 500;
 }
 .dialog .primary:disabled { opacity: 0.5; cursor: default; }
@@ -750,7 +755,7 @@ button.btn::after, .seg .seg-btn::after, .dialog .segbtn::after,
 .dialog .gear::after { left: calc(-1 * var(--hit, 0px)); right: calc(-1 * var(--hit, 0px)); }
 button.btn { --hit: 4px; --bw: 1px; }        /* 24 高 → 32 */
 .seg .seg-btn { --hit: 2px; --bw: 1px; }    /* 28 高 → 32 */
-.dialog .primary { --hit: 2px; }             /* 28 高 → 32 */
+.dialog .primary { --hit: 1px; }             /* 30 高 → 32 */
 .dialog .ghost { --hit: 1px; --bw: 1px; }   /* 30 高 → 32 */
 .dialog .segbtn { --hit: 5px; }              /* 22 高 → 32 */
 .dialog .mini { --hit: 5px; --bw: 1px; }    /* 22 高 → 32 */
@@ -760,7 +765,7 @@ button.btn { --hit: 4px; --bw: 1px; }        /* 24 高 → 32 */
 /* ───── 用户页：桌伴通行证 ───── */
 #page-user, #page-usage { display: flex; flex-direction: column; gap: 14px; }
 #page-user .ab-h, #page-usage .ab-h { margin: 8px 0 0; font-size: var(--fs-row); font-weight: 500; line-height: 17px; color: var(--ink); }
-#user-pass { display: flex; flex-direction: column; gap: 12px; }
+#user-pass { display: flex; flex-direction: column; gap: 14px; } /* 卡片之间都是 14，跟外面一样 */
 /* 白卡片（div / label 版，ul.card 那条只管列表） */
 #page-user .card, #page-usage .card { margin: 0; padding: 14px 16px; background: var(--face); border: 1px solid var(--line); border-radius: var(--r-card); }
 /* 墨色主钮：「微信扫码登录」「同意，继续」这一类 */

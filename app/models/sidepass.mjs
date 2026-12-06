@@ -9,6 +9,7 @@
 import { envName } from './keys.mjs'
 import { sidepassModels } from './sidepass-model.mjs'
 import { t } from '../copy/copy.mjs'
+import { dayText } from '../settings/day.mjs'
 
 export const SIDEPASS_ENTRY_ID = 'sidepass'
 export const SIDEPASS_BASE_URL = 'https://api.deskware.cn'
@@ -35,6 +36,24 @@ export function isSidepass(entry) {
   return Boolean(entry && entry.id === SIDEPASS_ENTRY_ID && entry.pass === true)
 }
 
+// 权益到期日（秒），首次运行和通行证页都用这一个。码第一次用以前，服务器给的 until 是「最晚哪天开始用」
+// （sidemate-server 的 scripts/codes.mjs：开始用了才改成「从那天起 N 周」），不是到期日：回 0，宁可不写。
+// 微信账号那份顶层的 activated 写死 true，要看在用那一份的
+export function passUntil(quota) {
+  if (!quota || quota.activated === false || quota.current?.activated === false) return 0
+  const until = Number(quota.until)
+  return Number.isFinite(until) && until > 0 ? until : 0
+}
+
+// 首次运行登好了那一句：quota 是登好以后马上问的额度（问不到给 null）。
+// 有到期日写到期日；码还没开始用说「从第一次用起算」；别的（问不到、不过期）不写日期
+export function passDoneText(quota) {
+  const until = passUntil(quota)
+  if (until > 0) return t('firstRun.passDone', { date: dayText(until * 1000, { bj: true }) })
+  if (quota && (quota.activated === false || quota.current?.activated === false)) return t('firstRun.passDoneLater')
+  return t('firstRun.passDoneBare')
+}
+
 // 通行证额度的一句话：本周已用 X% · 有效期到 X 月 X 日（0.4.2 起模型页不写额度，只在「通行证」页）。
 // quota 是上一次问到的（app/models/sidepass-account.mjs 的 lastQuota），还没问到就空着
 // 服务器说本周用完了、到期了（quota.state）：换成那一句；任务窗里（withUntil 是 false）用短的
@@ -46,10 +65,7 @@ export function passNote(quota, { withUntil = true } = {}) {
   if (quota.state === 'exhausted' && withUntil) return t(month ? 'userPage.exhaustedMonth' : 'userPage.exhausted')
   if (quota.state === 'exhausted') return t(month ? 'userPage.exhaustedShortMonth' : 'userPage.exhaustedShort')
   const parts = [t(month ? 'userPage.usedShortMonth' : 'userPage.usedShort', { percent: Math.round(quota.usedPercent) })]
-  if (withUntil && Number(quota.until) > 0) {
-    const d = new Date(quota.until * 1000 + 8 * 3600 * 1000)
-    parts.push(t('userPage.until', { month: d.getUTCMonth() + 1, day: d.getUTCDate() }))
-  }
+  if (withUntil && passUntil(quota) > 0) parts.push(t('userPage.until', { date: dayText(passUntil(quota) * 1000, { bj: true }) }))
   return parts.join(' · ')
 }
 
@@ -68,9 +84,12 @@ export function searchRoute({ catalog, hasKey }) {
 }
 
 // 走通行证时要写进全局配置的那一行：地址和用哪把钥匙；走 DeepSeek 或没有搜索就不写
-export function sidepassSearch({ catalog, hasKey }) {
+// device：这台电脑的设备号。搜索是 dsh 的搜索插件发的，配置里加不了请求头，设备号就写进地址
+// （…/v1/tools/d/<设备号>，插件在后面接 /search），服务器才知道是哪台电脑搜的；格式不对就不写
+export function sidepassSearch({ catalog, hasKey, device = '' }) {
   if (searchRoute({ catalog, hasKey }) !== 'sidepass') return null
-  return { baseUrl: SIDEPASS_SEARCH_BASE_URL, apiKeyEnv: envName(SIDEPASS_ENTRY_ID) }
+  const tag = /^[A-Za-z0-9-]{8,64}$/.test(String(device)) ? `/d/${device}` : ''
+  return { baseUrl: `${SIDEPASS_SEARCH_BASE_URL}${tag}`, apiKeyEnv: envName(SIDEPASS_ENTRY_ID) }
 }
 
 // 码长什么样：16 位大写字母加数字，印出来四个一组、空格隔开（ABCD EFGH JKMN PQRS），桌伴里是四个格子。

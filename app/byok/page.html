@@ -2,6 +2,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
 <title data-t="firstRun.titlebar"></title>
+<link rel="stylesheet" href="../assets/press.css">
 <link rel="stylesheet" href="page.css">
 <link rel="stylesheet" href="../settings/code-boxes.css">
 <div id="winbar"></div>
@@ -25,7 +26,6 @@
 
     <section id="model" hidden>
       <h1 data-t="firstRun.modelTitle"></h1>
-      <p class="fine" data-t="firstRun.modelIntro"></p>
       <div id="recommend">
         <div class="rec-head">
           <h2 data-t="firstRun.deepseekTitle"></h2>
@@ -127,7 +127,6 @@
           <div class="sample-code">ABCD EFGH JKMN PQRS</div>
           <div class="sample-lines"><span></span><span></span></div>
         </div>
-        <figcaption data-t="firstRun.sampleNote"></figcaption>
       </figure>
     </section>
 
@@ -146,8 +145,9 @@
         <label class="field wide"><span data-t="custom.labelUrl"></span><input id="c-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://"></label>
         <label class="field wide"><span data-t="custom.labelKey"></span><input id="c-key" type="password" autocomplete="off" spellcheck="false" data-t-placeholder="custom.keyPlaceholder"></label>
         <label class="field"><span data-t="custom.labelModelId"></span><input id="c-model" type="text" autocomplete="off" spellcheck="false" data-t-placeholder="custom.hintModelId"></label>
-        <label class="field half"><span data-t="custom.labelContext"></span><input id="c-context" type="number" min="1" value="128000"></label>
-        <label class="field half"><span data-t="firstRun.customMaxOut"></span><input id="c-max" type="number" min="1" value="8192"></label>
+        <!-- 上下文、最大输出长度跟设置窗「添加自定义模型」一样不预填（各家的数不一样，猜错了会出错），灰字说去哪查 -->
+        <label class="field half"><span data-t="custom.labelContext"></span><input id="c-context" type="number" min="1" data-t-placeholder="custom.hintWhere"></label>
+        <label class="field half"><span data-t="firstRun.customMaxOut"></span><input id="c-max" type="number" min="1" data-t-placeholder="custom.hintWhere"></label>
       </div>
       <span id="custom-result" class="result"></span>
       <div class="actionrow">
@@ -167,6 +167,8 @@
         <li><b data-t="firstRun.how4Title"></b><span data-t="firstRun.how4"></span></li>
       </ul>
       <p id="hint" class="fine"></p>
+      <!-- 开机自动启动默认开着：说一句在哪关（关着的不显示） -->
+      <p id="login-note" class="fine" data-t="firstRun.loginNote" hidden></p>
       <button id="done" class="primary" type="button" data-t="firstRun.begin"></button>
     </section>
   </div>

@@ -1,0 +1,38 @@
+/* 新手引导的卡：照 Figma「0.4.3 · 首次使用引导」。窗口透明，外圈留 8 给阴影，箭头 14×8 */
+:root {
+  --ink: #22201c;
+  --ink-soft: #5f5a52;
+  --ink-faint: #9a9284;
+  --paper: #f5f1e8;
+  --card: #ffffff;
+  --line: #e3ded3;
+  --arrow-at: 136px;
+  font-family: "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+}
+html, body { margin: 0; background: transparent; overflow: hidden; user-select: none; }
+#wrap { position: relative; box-sizing: border-box; width: 272px; padding: 8px; }
+#card {
+  box-sizing: border-box; padding: 12px 16px 10px; display: flex; flex-direction: column; gap: 4px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, .14);
+}
+#title { font-size: 14px; line-height: 22px; font-weight: 500; color: var(--ink); }
+#body { font-size: 12px; line-height: 18px; color: var(--ink-soft); }
+#foot { display: flex; align-items: center; justify-content: flex-end; padding-top: 2px; }
+#acts { display: flex; align-items: center; gap: 12px; }
+button { font: inherit; font-size: 12px; line-height: 20px; border: 0; cursor: pointer; }
+#skip { padding: 0; background: none; color: var(--ink-faint); }
+#skip:hover { color: var(--ink); }
+#next { padding: 4px 12px; border-radius: 6px; background: var(--ink); color: var(--paper); font-weight: 500; }
+button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* 箭头：白色小三角，朝着小岛（或托盘图标）。卡在箭头那一侧让出 8 */
+#arrow { position: absolute; width: 0; height: 0; border: 7px solid transparent; }
+body[data-arrow="up"] #card { margin-top: 8px; }
+body[data-arrow="up"] #arrow { top: 2px; left: calc(var(--arrow-at) - 7px); border-top: 0; border-bottom: 8px solid var(--card); }
+body[data-arrow="down"] #card { margin-bottom: 8px; }
+body[data-arrow="down"] #arrow { bottom: 2px; left: calc(var(--arrow-at) - 7px); border-bottom: 0; border-top: 8px solid var(--card); }
+body[data-arrow="left"] #card { margin-left: 8px; }
+body[data-arrow="left"] #arrow { left: 2px; top: calc(var(--arrow-at) - 7px); border-left: 0; border-right: 8px solid var(--card); }
+body[data-arrow="right"] #card { margin-right: 8px; }
+body[data-arrow="right"] #arrow { right: 2px; top: calc(var(--arrow-at) - 7px); border-right: 0; border-left: 8px solid var(--card); }
+body[data-arrow="none"] #arrow { display: none; }

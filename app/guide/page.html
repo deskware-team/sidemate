@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- 新手引导的卡：只跑自己目录下的脚本和样式，字都是主进程推来的 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<link rel="stylesheet" href="../assets/press.css">
+<link rel="stylesheet" href="page.css">
+<div id="wrap">
+  <div id="card" role="dialog" aria-labelledby="title" aria-describedby="body">
+    <div id="title"></div>
+    <div id="body"></div>
+    <div id="foot">
+      <span id="acts"><button id="skip" type="button"></button><button id="next" type="button"></button></span>
+    </div>
+  </div>
+  <i id="arrow" aria-hidden="true"></i>
+</div>
+<script src="page.js"></script>

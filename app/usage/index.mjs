@@ -1,11 +1,14 @@
 // 用量记录：每个任务每一轮结束，把这一轮的用量记进 userData 下的 usage.json，
 // 设置页看最近 6 个月每月用了多少、每月怎么组成（缓存命中 / 没命中 / 输出）、哪个模型用了多少，
-// 和「最近 10 个任务各用了多少」。只攒数，不乘单价、不算钱（各条线路单价不一样，通行证也不收用户的钱）。
+// 和「最近 10 个任务各用了多少」。记录只攒数；用量页上数都带单位（词元，界面上不写 token）。
+// 不算钱（12-04）：估不准（峰谷价、起任务名和搜索背后的模型调用 dsh 不报），钱以各家后台为准。
+// 每轮还记各工具调了几次（tools），用量页列「用到的工具」。
 // 纯 Node、不碰 electron：node --test 直接测；壳（app/byok/shell.mjs）起进程时把 userData 交进来。
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { t } from '../copy/copy.mjs'
+import { dayText } from '../settings/day.mjs'
 
 export const USAGE_FILE = 'usage.json'
 const NAME_MAX = 20
@@ -44,16 +47,22 @@ export function formatCount(value) {
   return `${wan % 1 === 0 ? String(wan) : wan.toFixed(1)} ${t('usage.wan')}`
 }
 
+// 用量带上单位：「124.6 万词元」「3000 词元」
+export function amountText(value) {
+  const count = formatCount(value)
+  return count.endsWith(t('usage.wan')) ? `${count}${t('usage.unit')}` : `${count} ${t('usage.unit')}`
+}
+
+// 任务名存的时候截到 20 个字：满 20 个的显示时补「…」，看得出后面还有
+function shownName(name) {
+  return Array.from(name).length >= NAME_MAX ? `${name}…` : name
+}
+
 const two = (n) => String(n).padStart(2, '0')
 
 export function monthKey(at) {
   const date = new Date(at)
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}`
-}
-
-export function dayLabel(at) {
-  const date = new Date(at)
-  return `${two(date.getMonth() + 1)}-${two(date.getDate())}`
 }
 
 function validRow(row) {
@@ -98,6 +107,16 @@ function taskId(value) {
   return value.replace(/[\\/]+$/, '').split(/[\\/]/).pop().slice(0, 40)
 }
 
+// 这一轮各工具调了几次（dsh 报的工具名 → 次数）：名字截 80 字、最多 50 个、次数是正整数
+function toolCounts(value) {
+  if (!value || typeof value !== 'object') return null
+  const out = {}
+  for (const [name, n] of Object.entries(value).slice(0, 50)) {
+    if (name && Number.isFinite(n) && n > 0) out[name.slice(0, 80)] = Math.round(n)
+  }
+  return Object.keys(out).length ? out : null
+}
+
 // 一份记录文件：add 一轮，read 全部。读写任一处失败都不抛，只回 false / 空表
 export function createUsageStore({ file, now = () => Date.now() }) {
   return {
@@ -126,6 +145,8 @@ export function createUsageStore({ file, now = () => Date.now() }) {
           ...(typeof row.model === 'string' && row.model ? { model: row.model.slice(0, 48) } : {}),
           // 本机的任务编号（0.4.2 起）：同一个任务的几轮记同一个，统计里任务数、轮数才分得开。只在本机，不发
           ...(taskId(row.task) ? { task: taskId(row.task) } : {}),
+          // 各工具调了几次（0.4.3 起；老记录只有 searches）
+          ...(toolCounts(row.tools) ? { tools: toolCounts(row.tools) } : {}),
         })
         writeAll(file, { records: rows, rounds: readRounds(file) })
         return true
@@ -172,7 +193,7 @@ export function bindUsageStore(dir) {
   return store
 }
 
-// app/task/session.mjs 每轮收尾调用这一处：用户那句话当任务名 + 这一轮的用量（含 searches，界面先不显示）
+// app/task/session.mjs 每轮收尾调用这一处：用户那句话当任务名 + 这一轮的用量（含 searches、tools）
 export function noteUsage(utterance, usage) {
   if (!store) return false
   return store.add(usage, utterance)
@@ -190,17 +211,45 @@ export const MONTHS_SHOWN = 6
 // 线路的名字（0.4.1 以前的记录没有线路，归「没记」）
 const ROUTE_KEYS = { sidepass: 'usage.routeSidepass', deepseek: 'usage.routeDeepseek', custom: 'usage.routeCustom' }
 
-// 一个月的明细（不只一个总数）：合计、组成（缓存命中 / 没命中的输入 / 输出）、联网次数、按模型分。
-// 跟「分享统计数据」发给服务器的同一份记录（app/models/sidepass-account.mjs dailyStats），口径一样
-function monthDetail(rows) {
+// 「用到的工具」只列用户看得懂、可能要钱或有次数限制的（读写文件、跑命令这些不列）。
+// 桌伴自己的两件工具在 sidemate-tools 这个服务里；别的 mcp__<服务名>__ 是用户配的外部工具，按服务算
+const OWN_TOOLS = 'mcp__sidemate-tools__'
+function toolGroup(name, serverNames) {
+  if (name === 'web_search') return { key: 'search', label: t('usage.toolSearch') }
+  if (name === 'web_fetch' || name === `${OWN_TOOLS}fetch_blocked_page`) return { key: 'fetch', label: t('usage.toolFetch') }
+  if (name === `${OWN_TOOLS}read_scanned_file`) return { key: 'ocr', label: t('usage.toolOcr') }
+  const server = /^mcp__(.+?)__/.exec(name)?.[1]
+  if (!server || server === 'sidemate-tools') return null
+  return { key: `mcp:${server}`, label: serverNames[server] || server, external: true }
+}
+
+// 老记录（0.4.3 以前）没有 tools，只有 searches：当联网搜索算
+function rowTools(row) {
+  if (row.tools && typeof row.tools === 'object') return row.tools
+  return count(row.searches) ? { web_search: count(row.searches) } : {}
+}
+
+// 一个月的明细（不只一个总数）：合计、组成（缓存命中 / 没命中的输入 / 输出）、用到的工具、按模型分。
+// 跟「分享统计数据」发给服务器的同一份记录（app/models/sidepass-account.mjs dailyStats），口径一样。
+// nameOf(route, model)：模型的显示名（设置那边照模型清单给，自定义的写用户起的名字），给不出就写模型 ID；
+// serverNames：外部工具的服务名 → 用户起的名字（删掉了的写服务名）
+function monthDetail(rows, nameOf, serverNames) {
   const parts = { hit: 0, miss: 0, output: 0 }
   let searches = 0
   const byModel = new Map()
+  const byTool = new Map()
   for (const row of rows) {
     parts.hit += count(row.cacheReadTokens)
     parts.miss += count(row.inputTokens) + count(row.cacheWriteTokens)
     parts.output += count(row.outputTokens)
     searches += count(row.searches)
+    for (const [name, n] of Object.entries(rowTools(row))) {
+      const group = toolGroup(name, serverNames)
+      if (!group || !count(n)) continue
+      const one = byTool.get(group.key) || { ...group, n: 0 }
+      one.n += count(n)
+      byTool.set(group.key, one)
+    }
     const route = ROUTE_KEYS[row.route] ? row.route : ''
     // 通行证那条线路只认「桌伴通行证」，不写里面是哪个模型
     const model = route === 'sidepass' ? '' : typeof row.model === 'string' ? row.model : ''
@@ -212,20 +261,32 @@ function monthDetail(rows) {
   }
   const total = parts.hit + parts.miss + parts.output
   const pct = (n) => (total > 0 ? Math.round((n / total) * 1000) / 10 : 0)
-  const models = [...byModel.values()].sort((a, b) => b.total - a.total).map((one) => ({
-    name: one.route === 'sidepass' ? t('usage.routeSidepass') : one.model || t('usage.modelUnknown'),
-    route: one.route && one.route !== 'sidepass' ? t(ROUTE_KEYS[one.route]) : '',
-    total: formatCount(one.total),
-    share: pct(one.total),
-    rounds: one.rounds,
+  // 用量是 0 的（失败的轮次）不列
+  const models = [...byModel.values()].filter((one) => one.total > 0).sort((a, b) => b.total - a.total).map((one) => {
+    const name = one.route === 'sidepass' ? t('usage.routeSidepass') : (one.model && nameOf(one.route, one.model)) || one.model || t('usage.modelUnknown')
+    const route = one.route && one.route !== 'sidepass' ? t(ROUTE_KEYS[one.route]) : ''
+    return {
+      name,
+      // 线路小标跟名字一样（DeepSeek · DeepSeek）就不摆
+      route: route === name ? '' : route,
+      total: amountText(one.total),
+      share: pct(one.total),
+      rounds: one.rounds,
+    }
+  })
+  const tools = [...byTool.values()].sort((a, b) => b.n - a.n).map((one) => ({
+    name: one.label,
+    tag: one.external ? t('usage.toolExternal') : '',
+    times: t('usage.toolTimes', { n: one.n }),
   }))
   return {
-    total: formatCount(total),
+    total: amountText(total),
     raw: total,
+    tools,
     parts: [
-      { id: 'hit', label: t('usage.partHit'), value: formatCount(parts.hit), share: pct(parts.hit) },
-      { id: 'miss', label: t('usage.partMiss'), value: formatCount(parts.miss), share: pct(parts.miss) },
-      { id: 'output', label: t('usage.partOutput'), value: formatCount(parts.output), share: pct(parts.output) },
+      { id: 'hit', label: t('usage.partHit'), value: amountText(parts.hit), share: pct(parts.hit) },
+      { id: 'miss', label: t('usage.partMiss'), value: amountText(parts.miss), share: pct(parts.miss) },
+      { id: 'output', label: t('usage.partOutput'), value: amountText(parts.output), share: pct(parts.output) },
     ],
     searches,
     rounds: rows.length,
@@ -234,8 +295,8 @@ function monthDetail(rows) {
 }
 
 // 设置页那份视图：最近 6 个月每月一根柱子，每个月的明细（组成、按模型分），最近 10 条任务。
-// heading / total 还是这个月的（老页面、测试照旧读）
-export function usageView(records, now = Date.now()) {
+// heading / total 还是这个月的（老页面、测试照旧读）。nameOf 见 monthDetail
+export function usageView(records, now = Date.now(), { nameOf = () => '', serverNames = {} } = {}) {
   const rows = (Array.isArray(records) ? records : []).filter(validRow).slice()
   rows.sort((a, b) => b.at - a.at)
   const month = monthKey(now)
@@ -244,7 +305,7 @@ export function usageView(records, now = Date.now()) {
   for (let i = MONTHS_SHOWN - 1; i >= 0; i--) {
     const d = new Date(base.getFullYear(), base.getMonth() - i, 1)
     const key = monthKey(d.getTime())
-    months.push({ key, label: t('usage.monthLabel', { month: d.getMonth() + 1 }), current: key === month, ...monthDetail(rows.filter((row) => monthKey(row.at) === key)) })
+    months.push({ key, label: t('usage.monthLabel', { month: d.getMonth() + 1 }), current: key === month, ...monthDetail(rows.filter((row) => monthKey(row.at) === key), nameOf, serverNames) })
   }
   const peak = Math.max(0, ...months.map((m) => m.raw))
   for (const m of months) m.height = peak > 0 ? Math.round((m.raw / peak) * 100) : 0
@@ -253,9 +314,9 @@ export function usageView(records, now = Date.now()) {
     total: months.at(-1).total,
     months,
     recent: rows.slice(0, RECENT_MAX).map((row) => ({
-      name: typeof row.name === 'string' && row.name ? row.name : t('usage.taskFallback'),
-      date: dayLabel(row.at),
-      usage: formatCount(usageTotal(row)),
+      name: typeof row.name === 'string' && row.name ? shownName(row.name) : t('usage.taskFallback'),
+      date: dayText(row.at, { now }),
+      usage: amountText(usageTotal(row)),
     })),
   }
 }

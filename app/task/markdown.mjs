@@ -17,9 +17,6 @@ const FENCE_LANG = /^\s*```([A-Za-z0-9_+-]*)\s*$/
 const RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 // 单独一行的 ---、***、___：分隔线，不露字符
 const HR = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/
-// [文字](网址) 优先，其次光秃秃的 http(s) 网址；网址里不带空格、尖括号和括号
-// 开头的 ! 是图片：![说明](地址)
-const LINK = /(!?)\[([^\]\n]*)\]\(([^()\s]+)\)|(https?:\/\/[^\s<>()]+)/gi
 // 网址尾巴上的句读不算网址的一部分；右括号要配上对才留下
 const TAIL = /[.,;:!?、。，；：！？"”'’』」》]/
 
@@ -37,18 +34,100 @@ export function httpUrl(candidate) {
   return parsed.href
 }
 
-// 光秃秃的网址尾巴：句读去掉，没配上的右括号也去掉
-function trimTail(url) {
-  let end = url.length
+// 光秃秃的网址尾巴：句读去掉，没配上的右括号也去掉。
+// 左右括号先整串数一遍，往回去一个字就把它从数里减掉（原来每去一个字都把剩下的整串重数一遍，
+// 网址后面跟 6 万个「.」要 1.9 秒、跟 3 万对「）。」要 27 秒）
+export function trimTail(url) {
+  const text = String(url ?? '')
+  let opens = 0
+  let closes = 0
+  for (let at = 0; at < text.length; at += 1) {
+    const ch = text[at]
+    if (ch === '(' || ch === '（') opens += 1
+    else if (ch === ')' || ch === '）') closes += 1
+  }
+  let end = text.length
   while (end > 0) {
-    const ch = url[end - 1]
-    const head = url.slice(0, end)
-    const opens = (head.match(/[(（]/g) || []).length
-    const closes = (head.match(/[)）]/g) || []).length
-    if (!TAIL.test(ch) && !((ch === ')' || ch === '）') && closes > opens)) break
+    const ch = text[end - 1]
+    const closer = ch === ')' || ch === '）'
+    if (!TAIL.test(ch) && !(closer && closes > opens)) break
+    if (closer) closes -= 1
+    else if (ch === '(' || ch === '（') opens -= 1
     end -= 1
   }
-  return url.slice(0, end)
+  return text.slice(0, end)
+}
+
+// 从 at 起第一个 ok(i) 成立的下标，没有就 -1。记着上一次问到的答案：
+// 上次从 base 起找到 found，说明 [base, found) 里一个都没有；这次的起点落在这一段里，答案还是 found，不用再扫。
+// 起点一个比一个靠后地问（linkHits 就是这样），整段只扫一遍（同 ./inline.mjs 的 nextWhere）
+function nextWhere(length, ok) {
+  let base = -1
+  let found = -1
+  return (at) => {
+    if (base !== -1 && at >= base && (found === -1 || found >= at)) return found
+    let i = Math.max(0, at)
+    while (i < length && !ok(i)) i += 1
+    base = Math.max(0, at)
+    found = i < length ? i : -1
+    return found
+  }
+}
+
+// 这个下标上是不是 h、t、p、s 这些（大小写都认，只认 ASCII）
+function letterAt(src, at, lower) {
+  const code = src.charCodeAt(at)
+  return code === lower.charCodeAt(0) || code === lower.charCodeAt(0) - 32
+}
+
+// 一段字里的链接和图片在哪：[文字](网址) 优先，其次光秃秃的 http(s) 网址；网址里不带空白、尖括号和括号；
+// 开头的 ! 是图片：![说明](地址)。结果跟正则
+//   /(!?)\[([^\]\n]*)\]\(([^()\s]+)\)|(https?:\/\/[^\s<>()]+)/gi
+// 的 matchAll 一模一样（每条是 [整段, '!' 或 '', 文字, 地址, 光秃秃的网址] 加 index，没用上的组是 undefined），
+// 只是「下一个 ] 或换行在哪」「下一个括号或空白在哪」记着，整段只扫一遍。
+// 原来用正则：每个没配上 ] 的 [ 都往后扫到行尾，6 万字一行、2 万个「[a 」0.7 秒，3 万个 [ 共用一个没闭合的 ]( 要 2 秒
+export function linkHits(text) {
+  const src = String(text ?? '')
+  const length = src.length
+  // [文字] 的文字到哪为止：下一个 ] 或换行
+  const closeAt = nextWhere(length, (i) => src[i] === ']' || src[i] === '\n')
+  // (地址) 的地址到哪为止：下一个括号或空白
+  const addressEnd = nextWhere(length, (i) => src[i] === '(' || src[i] === ')' || /\s/.test(src[i]))
+  const hit = (index, end, groups) => Object.assign([src.slice(index, end), ...groups], { index })
+  // [文字](地址) 或 ![说明](地址)：从 at 起配得上就给一条
+  const bracketAt = (at) => {
+    const bang = src[at] === '!' && src[at + 1] === '['
+    if (!bang && src[at] !== '[') return null
+    const open = bang ? at + 1 : at
+    const close = closeAt(open + 1)
+    if (close === -1 || src[close] !== ']' || src[close + 1] !== '(') return null
+    const end = addressEnd(close + 2)
+    if (end === -1 || end === close + 2 || src[end] !== ')') return null
+    return hit(at, end + 1, [bang ? '!' : '', src.slice(open + 1, close), src.slice(close + 2, end), undefined])
+  }
+  // 光秃秃的 http:// 或 https://（大小写都认），后面至少一个不是空白、尖括号、括号的字
+  const bareAt = (at) => {
+    if (!letterAt(src, at, 'h') || !letterAt(src, at + 1, 't') || !letterAt(src, at + 2, 't') || !letterAt(src, at + 3, 'p')) return null
+    let from = at + 4
+    if (letterAt(src, from, 's')) from += 1
+    if (src[from] !== ':' || src[from + 1] !== '/' || src[from + 2] !== '/') return null
+    let end = from + 3
+    while (end < length && !/[\s<>()]/.test(src[end])) end += 1
+    if (end === from + 3) return null
+    return hit(at, end, [undefined, undefined, undefined, src.slice(at, end)])
+  }
+  const out = []
+  let at = 0
+  while (at < length) {
+    const one = bracketAt(at) || bareAt(at)
+    if (one) {
+      out.push(one)
+      at = one.index + one[0].length
+    } else {
+      at += 1
+    }
+  }
+  return out
 }
 
 // 图片地址分三类：'local' 工作区里的本地文件（相对或绝对路径）、'https' 网址、'other' 别的写法。
@@ -65,10 +144,10 @@ export function imageKind(url) {
 }
 
 // 一段字拆成普通片段和链接片段：{ text } 或 { text, link }；不认的协议整串留在普通片段里
-function splitLinks(text) {
+export function splitLinks(text) {
   const out = []
   let last = 0
-  for (const hit of text.matchAll(LINK)) {
+  for (const hit of linkHits(text)) {
     const image = hit[1] === '!'
     const bare = hit[4] !== undefined
     const url = bare ? trimTail(hit[4]) : httpUrl(hit[3])
@@ -177,7 +256,8 @@ function displayMath(text) {
 // h 标题 · p 段落 · ul / ol 列表 · table 表格 · quote 引用 · code 代码块 · chart 统计图 ·
 // mermaid 流程图 · math 公式 · hr 分隔线
 export function markdownBlocks(text) {
-  const lines = String(text ?? '').split('\n')
+  // Windows 上写的 md 多是 CRLF：\r 留在行尾，标题、列表、引用的正则全认不出来；开头的 BOM 也去掉
+  const lines = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')
   const blocks = []
   let i = 0
   while (i < lines.length) {

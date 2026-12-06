@@ -67,6 +67,8 @@ test('1 空任务的视图逐个对', () => {
     installYes: copy('install.yes'), installNo: copy('install.no'),
     permTitle: copy('perm.title'), permOnce: copy('perm.once'),
     permAlways: copy('perm.always'), permReject: copy('perm.reject'),
+    permAlwaysNote: copy('perm.alwaysNote', { always: copy('perm.always') }),
+    filesOnly: copy('input.filesOnly'), unfold: copy('flow.unfold'), fold: copy('flow.fold'),
   })
   const v2 = toTaskView(s, { root: 'C:/Users/slow/桌伴', recent: ['C:/Users/slow/Desktop/本周材料', 'C:/别的'] })
   // 没有「随手」了：点小图标打开 ~/桌伴/任务
@@ -446,9 +448,10 @@ test('5 等你回话：问句收尾进 asking', () => {
   step = askOnce('?', false)
   assert.equal(step.state.phase, 'asking')
   step = askOnce('？', true)
-  assert.equal(step.pet, 'idle')
-  assert.equal(step.notify, '')
-  assert.equal(step.state.look, false)
+  assert.equal(step.pet, 'look')
+  assert.equal(step.notify, '', '正看着这条对话：不用弹通知')
+  assert.equal(step.quiet, true)
+  assert.equal(step.state.look, true, '小岛照常睁着眼')
   // 这一轮有卡就是 done
   let d = working('写', 'q2')
   d = reduceTask(d, { type: 'output', taskId: 'q2', name: '一.docx', to: 'C:/o/一.docx' }).state
@@ -519,11 +522,12 @@ test('7 出错的话：每种 reason 的字和按钮', () => {
   }
   const keyStep = reduceTask(working('写', 'e2'), { type: 'error', taskId: 'e2', reason: 'key' })
   assert.deepEqual(keyStep.state.flow.at(-1).buttons, [{ action: 'settings', label: '去设置' }, { action: 'retry', label: '重试' }])
-  // 前台不打扰
+  // 前台不打扰：用户正看着这条对话，只是不弹通知
   const fg = reduceTask(reduceTask(createTask(), { type: 'window', foreground: true }).state, { type: 'send', text: '写', runId: 'e3' })
   const fgErr = reduceTask(fg.state, { type: 'error', taskId: 'e3', reason: 'network' })
-  assert.equal(fgErr.pet, 'idle')
+  assert.equal(fgErr.pet, 'fail')
   assert.equal(fgErr.notify, '')
+  assert.equal(fgErr.quiet, true)
   // end error 前面没来 error → 兜底那句
   const endErr = reduceTask(working('写', 'e4'), { type: 'end', taskId: 'e4', status: 'error' })
   assert.equal(endErr.state.phase, 'error')
@@ -549,11 +553,12 @@ test('7b 模型一直忙：停在这儿，给「接着干」和「换个模型�
   assert.equal(v.input.button, 'continue')
   assert.equal(v.input.canSend, true)
   walk(v)
-  // 前台不打扰
+  // 前台不打扰：用户正看着这条对话，只是不弹通知
   const fg = reduceTask(reduceTask(createTask(), { type: 'window', foreground: true }).state, { type: 'send', text: '写', runId: 'b2' })
   const fgBusy = reduceTask(fg.state, { type: 'error', taskId: 'b2', reason: 'busy' })
-  assert.equal(fgBusy.pet, 'idle')
+  assert.equal(fgBusy.pet, 'look')
   assert.equal(fgBusy.notify, '')
+  assert.equal(fgBusy.quiet, true)
 })
 
 test('7c 模型忙着重试：出一行等待，秒数自己倒数；模型一说话那行就没了', () => {
@@ -1173,10 +1178,12 @@ test('25 小岛的五种：做完了是笑眼（done），没干成是平线（f
   assert.equal(ask.pet, 'look')
   assert.equal(ask.petText, '要不要再短一点？')
   assert.equal(ask.notify, '要不要再短一点？')
-  // 任务窗开着、在前台：小岛就待命，用户已经看着了
+  // 任务窗开着、在前台：用户正看着这条对话，小岛照常换个样子，只是不弹通知
   const fore = reduceTask(reduceTask(createTask(), { type: 'window', foreground: true }).state, { type: 'send', text: '写', runId: 'p4' })
   const foreDone = reduceTask(fore.state, { type: 'end', taskId: 'p4', status: 'done' })
-  assert.equal(foreDone.pet, 'idle')
+  assert.equal(foreDone.pet, 'done')
+  assert.equal(foreDone.notify, '')
+  assert.equal(foreDone.quiet, true)
   // 干活中：过程那一行没了，小岛只看「正在工作 · x 秒」
   // 进度只把小岛留在干活中，对话流里不添东西
   const progress = reduceTask(working('写', 'p5'), { type: 'progress', taskId: 'p5', text: 'read 周报.docx' })

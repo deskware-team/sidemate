@@ -137,7 +137,7 @@ test('标准三项必填：缺哪一项说哪一句', () => {
   const noContext = ownForm({ model: { ...ownForm().model, contextWindow: null } })
   assert.equal(missingText(noContext), '请填写上下文窗口')
   const noMax = ownForm({ model: { ...ownForm().model, maxTokens: null } })
-  assert.equal(missingText(noMax), '请填写最大输出')
+  assert.equal(missingText(noMax), '请填写最大输出长度', '跟表单那一格「最大输出长度」同一个叫法')
   // 预设带来的表单不用用户填那几项
   assert.deepEqual(missingFields(zhipuForm()), [])
 })

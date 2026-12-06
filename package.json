@@ -1,6 +1,6 @@
 {
   "name": "sidemate",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "type": "module",
   "main": "app/main/main.mjs",
@@ -8,7 +8,7 @@
     "start": "electron .",
     "payload": "node build/payload.mjs",
     "lines": "node build/lines.mjs",
-    "test": "node --test",
+    "test": "node --test --test-concurrency=8",
     "dist": "node build/installer-assets.mjs && electron-builder --config build/builder.config.cjs"
   },
   "devDependencies": {

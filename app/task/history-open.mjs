@@ -65,6 +65,7 @@ function filesOf(one) {
       name: f.name,
       path: typeof f.path === 'string' ? f.path : '',
       kind: f.kind === 'image' || f.kind === 'text' ? f.kind : '',
+      ...(typeof f.skip === 'string' && f.skip ? { skip: f.skip } : {}),
     }))
 }
 

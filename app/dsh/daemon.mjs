@@ -552,11 +552,13 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
     } catch {
       // 关不上就硬收
     }
-    killChild(child)
+    // 设置变了重起（模型页加删、设默认）：异步收，不然 taskkill 要把主进程卡 0.6 秒；
+    // 新的等旧的真收掉再起（同一个 dsh 家，别抢文件）。别的情况（退出、测试收临时目录）照旧同步收
+    const gone = killChild(child, { wait: reason !== 'settings' })
     child = null
     dead = true
-    // 常驻的：马上补一个新的（不等下一个任务来）
-    if (options.respawn !== false) respawnResident(key)
+    // 常驻的：补一个新的（不等下一个任务来）
+    if (options.respawn !== false) void gone.then(() => respawnResident(key))
   }
 
   return {
@@ -612,17 +614,29 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
   }
 }
 
-function killChild(child) {
+// 收进程，回一个收完了的 promise。wait：同步收（收完文件锁就松了，调用方——退出、测试收临时目录——不用等）
+function killChild(child, { wait = true } = {}) {
   const pid = child?.pid
-  if (!pid) return
+  if (!pid) return Promise.resolve()
   if (process.platform === 'win32') {
+    const args = ['/PID', String(pid), '/T', '/F']
+    if (!wait) {
+      return new Promise((done) => {
+        try {
+          const one = spawn('taskkill', args, { stdio: 'ignore', windowsHide: true })
+          one.once('exit', () => done())
+          one.once('error', () => done())
+        } catch {
+          done()
+        }
+      })
+    }
     try {
-      // 同步收：收完文件锁就松了，调用方（测试收临时目录）不用等
-      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+      spawnSync('taskkill', args, { stdio: 'ignore', windowsHide: true })
     } catch {
       // 收不掉就算了
     }
-    return
+    return Promise.resolve()
   }
   try {
     process.kill(-pid, 'SIGKILL')
@@ -633,6 +647,7 @@ function killChild(child) {
       // 已经没了
     }
   }
+  return Promise.resolve()
 }
 
 // 按 dsh 家取常驻进程：没有就起一个。

@@ -59,6 +59,16 @@ function numberInput({ current }) {
   }
 }
 
+// 「详情」那一块（<details>）：没测通时服务商回的原话（英文、request_id）放进去，第一眼不摆；
+// text 空就整块收起来。模型页 DeepSeek 那行也用它
+export function showDetail(box, text) {
+  box.hidden = !text
+  if (!text) return
+  const head = el('summary', { text: t('probe.detail') })
+  box.replaceChildren(head, el('p', { text }))
+  box.open = false
+}
+
 // 一个数字框加一行小字：标准三项旁边那句「去哪里查」
 function fieldWithHint(label, input, hintText) {
   return el(
@@ -218,9 +228,11 @@ export function openCustomDialog(payload, { onSaved } = {}) {
   })
 
   const result = el('span', { class: 'result', role: 'status' })
-  function say(text, ok = false) {
+  const detail = el('details', { class: 'detail', hidden: true })
+  function say(text, ok = false, raw = '') {
     result.textContent = text
     result.classList.toggle('ok', ok === true)
+    showDetail(detail, ok ? '' : raw)
   }
 
   // 随时把输入框里的值收成一份表单
@@ -259,7 +271,7 @@ export function openCustomDialog(payload, { onSaved } = {}) {
     try {
       const back = await window.settings.probe(state.form)
       lastTest = { mark, ok: back?.ok === true }
-      say(back?.message || (back?.ok ? t('common.probeOk') : ''), back?.ok === true)
+      say(back?.message || (back?.ok ? t('common.probeOk') : ''), back?.ok === true, back?.raw)
     } finally {
       state.busy = false
       testButton.disabled = false
@@ -329,6 +341,7 @@ export function openCustomDialog(payload, { onSaved } = {}) {
     fieldWithHint(t('custom.labelContext'), ctxInput.el, t('custom.hintWhere')),
     fieldWithHint(t('custom.labelMaxTokens'), maxInput.el, t('custom.hintWhere')),
     el('div', { class: 'testrow' }, testButton, result),
+    detail,
     advanced,
   )
   const dialog = el(

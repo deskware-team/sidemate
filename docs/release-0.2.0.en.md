@@ -1,15 +1,15 @@
-# Sidemate 0.2.0
+# sidemate 0.2.0
 
-Sidemate sits at the top of your screen and shows nothing but a pair of eyes. Drop a template and some source material on it, tell it what to write, and it produces a new document that follows your template. Your originals are never modified.
+sidemate sits at the top of your screen and shows nothing but a pair of eyes. Drop a template and some source material on it, tell it what to write, and it produces a new document that follows your template. Your originals are never modified.
 
-This is the first version of Sidemate published here. It runs on Windows only and needs your own DeepSeek API key.
+This is the first version of sidemate published here. It runs on Windows only and needs your own DeepSeek API key.
 
 ## What it does
 
 - **Writes new documents from a template**: give it an old weekly report, summary, or report as a template plus a few source files, and it writes a new Word document that keeps the template's fonts, heading levels, and paragraph spacing.
 - **Cites every source**: text taken from your material is marked in Word comments with the file and page it came from. When you ask it to expand or polish a single draft, no comments are added and the original formatting is kept.
 - **Writes well**: it ships with two skills, "writing" and "writing Word". It decides the document type, lays out an outline, writes section by section, and finally re-reads the draft from the reader's point of view. Claims that are not in your material (people, deadlines, targets, confidentiality, and the like) are not quietly written into the document; they are listed separately in its reply for you to confirm.
-- **Leaves originals alone**: it copies your files into its own workspace before working. Finished files are placed in the "Sidemate Output" folder.
+- **Leaves originals alone**: it copies your files into its own workspace before working. Finished files are placed in the "sidemate Output" folder.
 
 ## How to use it
 
@@ -31,4 +31,4 @@ This is the first version of Sidemate published here. It runs on Windows only an
 
 ## Privacy
 
-Sidemate needs no account and has no server of ours. Your key is stored encrypted on this computer, and task content is sent by the program directly to DeepSeek. See [PRIVACY.md](../PRIVACY.md) for details.
+sidemate needs no account and has no server of ours. Your key is stored encrypted on this computer, and task content is sent by the program directly to DeepSeek. See [PRIVACY.md](../PRIVACY.md) for details.

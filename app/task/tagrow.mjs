@@ -65,7 +65,8 @@ export function createTagRow({ row, list, menu, act, bridge, view, onRestore }) 
   function tagEl(tag) {
     const el = document.createElement('button')
     el.type = 'button'
-    el.className = `tag${tag.kind ? ` ${tag.kind}` : ''}`
+    // off：收不下的那份（类型不认、太大）灰着，第二行写原因
+    el.className = `tag${tag.kind ? ` ${tag.kind}` : ''}${tag.off ? ' off' : ''}`
     el.dataset.path = tag.path
     if (tag.thumb) {
       // 缩略图先摆一块底色占位，主进程给回 data: 再填上
@@ -80,7 +81,7 @@ export function createTagRow({ row, list, menu, act, bridge, view, onRestore }) 
     const nm = document.createElement('span')
     nm.className = 'nm'
     nm.textContent = tag.label
-    nm.title = tag.name
+    nm.title = tag.off ? `${tag.name}\n${tag.sub}` : tag.name
     if (tag.sub) {
       const word = document.createElement('span')
       word.className = 'tword'

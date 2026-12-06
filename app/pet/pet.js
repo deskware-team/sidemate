@@ -4,7 +4,7 @@
 // 排帧、眨眼、东张西望的定时都归 animator.mjs。
 // 界面纯 JavaScript，不用框架、不用打包器。
 
-import { theme, applyFont } from './theme.mjs'
+import { theme, applyFont, bubbleBoxWidth } from './theme.mjs'
 import { bootPlan } from './intro.mjs'
 import { endGesture, moveGesture, startGesture } from './gesture.mjs'
 import { DRAG, NEAR, SLEEPY } from './eyes.mjs'
@@ -71,7 +71,7 @@ let breathing = false // 引擎说睡着了吗（body 上挂 data-breathing，�
 const still = () => forcedStill || media.matches
 
 // 字号变了，小岛的高度、眼睛、表情区宽度、文字区边距都跟着变
-function applyLayout(size = theme.font) {
+function applyLayout(size = theme.font, payload = {}) {
   // 主题里那套尺寸也跟着换（页面里算文字区宽窄用的就是它，别留上一档的数）
   applyFont(size)
   const box = layoutFor(size)
@@ -93,9 +93,12 @@ function applyLayout(size = theme.font) {
   style.setProperty('--eye-u', `${eyeU}`)
   // 展开时往左挪多少 px：整条宽的一半 − 表情区宽的一半（标准档是 28）
   style.setProperty('--eye-shift', `${box.island / 2 - box.eyeZone / 2}`)
-  // 跟壳里改窗口大小同一个时长
+  // 长宽 / 收窄的时长（眼睛挪过去和条变宽同这几条）
   style.setProperty('--expand-ms', `${theme.expandMs}ms`)
   style.setProperty('--collapse-ms', `${theme.collapseMs}ms`)
+  style.setProperty('--scene-ms', `${theme.sceneMs}ms`)
+  // 换了档整套尺寸一次落位：条不过渡（窗口那边也是一次摆到位，见壳里的 resize.mjs）
+  setStripWidth({ w: payload?.w, snap: true })
   return box
 }
 applyLayout()
@@ -228,7 +231,7 @@ function applyPause() {
   if (hiddenPause || scene === 'line') breath.stop()
 }
 
-function applyScene(next) {
+function applyScene(next, payload = {}) {
   // 平时那几句：每次张开换下一句
   if (next === 'expanded' && scene !== 'expanded' && tips) {
     tipAt = (tipAt + 1) % tips.length
@@ -237,6 +240,8 @@ function applyScene(next) {
   scene = next
   body.dataset.scene = next
   if (next !== 'tray') strip.classList.remove('hot')
+  // 壳把这次要长到的宽带过来了（接文件的托只有壳算得出）：条照它长宽 / 收窄
+  setStripWidth(payload)
   applyPause()
   // 犯困也重算一遍（调试台把钟拨过去后靠事件重算），重算里会刷新神情
   checkSleepy()
@@ -372,6 +377,8 @@ function measure() {
   }
   lineWidth = width
   pet.measure(Math.ceil(width))
+  // 张开着：窗口一次摆到新宽，条也一落到位（跟原来一样不等、不一边拉宽一边裁字）
+  if (scene === 'expanded') setStripWidth({ w: bubbleBoxWidth(Math.ceil(width)), snap: true })
   layoutLine()
 }
 
@@ -381,11 +388,37 @@ function measure() {
 function layoutLine() {
   if (scene !== 'expanded' || !lineWidth) { body.dataset.bubble = 'hidden'; return }
   const box = layoutFor(theme.font)
-  // 文字区有多宽：字在区里居中，两边各留 8
-  const room = body.clientWidth - box.eyeZone - box.zoneGap - box.padRight - box.textPad * 2
+  // 文字区有多宽：字在区里居中，两边各留 8。量条自己的宽（窗口一次开到位后比条宽，
+  // 那多出来的透明部分不算）
+  const room = strip.clientWidth - box.eyeZone - box.zoneGap - box.padRight - box.textPad * 2
   if (room >= lineWidth - 0.5) { body.dataset.bubble = 'fit'; return }
-  if (body.clientWidth >= box.bubbleHardMax - 0.5) { body.dataset.bubble = 'tight'; return }
+  if (strip.clientWidth >= box.bubbleHardMax - 0.5) { body.dataset.bubble = 'tight'; return }
   body.dataset.bubble = 'hidden'
+}
+
+// —— 看得见的岛长宽 / 收窄 ——
+// 窗口只在开合那一瞬改一次大小（壳里 resize.mjs），条自己在窗里用 CSS 过渡变宽变窄：
+// 居中对齐，时长和曲线跟眼睛挪过去那几条一样。宽是壳在场景消息里带来的；
+// 壳没带（旧消息、测试直发）就按场景自己算。
+function stripWidthNow() {
+  if (scene === 'line') return theme.lineWidth
+  if (scene === 'expanded') return bubbleBoxWidth(Math.ceil(lineWidth))
+  if (scene === 'tray') return window.innerWidth // 托就是整窗那么宽
+  return theme.island
+}
+
+// snap：贴着屏幕边长开会跳位、拖着走、换小岛大小那档——那几下一落到位，不过渡
+function setStripWidth(payload = {}) {
+  const raw = Number(payload?.w)
+  const width = Math.max(0, Math.round(Number.isFinite(raw) ? raw : stripWidthNow()))
+  if (!width) return
+  strip.style.setProperty('--strip-w', `${width}px`)
+  if (payload?.snap === true) {
+    // 压掉 transition 让这次宽度直接生效，随后就把类摘了（宽度没再变，不会自己动起来）
+    strip.classList.add('snap')
+    void strip.offsetWidth
+    strip.classList.remove('snap')
+  }
 }
 
 // —— 指针和接文件 ——
@@ -508,7 +541,7 @@ pet.onNews((payload) => {
   else delete body.dataset.news
   if (payload?.blink === true) animator.blink()
 })
-pet.onScene((payload) => { lastScene = payload.scene || 'strip'; applyScene(lastScene) })
+pet.onScene((payload) => { lastScene = payload?.scene || 'strip'; applyScene(lastScene, payload) })
 // 看你：壳里轮询鼠标，算好偏移发来（只在待命）。
 // 刚进来那一下眨一下（「看到你了」）；离开就不跟了
 pet.onNear((payload) => {
@@ -549,13 +582,17 @@ pet.onIntro((payload) => {
 })
 pet.onPress((payload) => playPress(payload))
 // 小岛大小那档变了：整套尺寸重算，眼睛、冒的那行字、红点都跟着
-pet.onLayout((payload) => { if (payload?.font) applyLayout(payload.font) })
+pet.onLayout((payload) => { if (payload?.font) applyLayout(payload.font, payload) })
 // 电脑忙 / 不忙：收装饰小动作，有意义的神情照常
 pet.onBusy((payload) => applyBusy(payload?.busy === true))
 
 bindPointer()
 bindDrop()
 addEventListener('resize', layoutLine)
+// 条长宽 / 收窄是 CSS 过渡，窗不动了：演完那一下字放不放得下再排一次
+strip.addEventListener('transitionend', (event) => {
+  if (event.target === strip && event.propertyName === 'width') layoutLine()
+})
 // 窗口藏起来 / 又露脸：停帧和续帧
 document.addEventListener('visibilitychange', () => {
   hiddenPause = document.hidden

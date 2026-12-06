@@ -219,7 +219,7 @@ test('task window scenes', { skip: process.env.SIDEMATE_TASKWIN ? false : 'set S
     assert.deepEqual(measured.design.noticeActs, [{ type: 'dismiss' }])
     // 干活中：对话流最下面一行浅字，只说在干什么，不带计时（这一幕是壳在读文件）
     const work = measured.design.work
-    assert.equal(work.working, '准备文件中', JSON.stringify(work)) // 起叫「准备文件中」
+    assert.equal(work.working, '准备中', JSON.stringify(work)) // 起叫「准备中」（原来「准备文件中」，什么都没发也这么说）
     // 装不装确认卡照稿量：内边距 12/14、圆角 8、三行标签宽 56（只摆拿主意要看的）、行间距 10、按钮尺寸 52×24 / 50×26
     const offer = measured.install.ask
     assert.ok(offer, '没量到确认卡')
@@ -282,7 +282,7 @@ test('task window scenes', { skip: process.env.SIDEMATE_TASKWIN ? false : 'set S
     assert.equal(record.checks.steerNote, '已发送，正在等待模型响应', JSON.stringify(record.checks))
     assert.equal(record.checks.steerSize, '11px', JSON.stringify(record.checks))
     assert.equal(record.checks.steerColor, 'rgb(95, 90, 82)', JSON.stringify(record.checks))
-    assert.equal(record.checks.steerPlaceholder, '拖动文件到聊天框，或随便说点什么', JSON.stringify(record.checks))
+    assert.equal(record.checks.steerPlaceholder, '拖动文件到任务窗，或随便说点什么', JSON.stringify(record.checks))
     assert.equal(record.checks.steerLocked, false, JSON.stringify(record.checks))
     assert.equal(record.checks.steerStopHidden, false, JSON.stringify(record.checks))
     // 贴图片和长文字：剪贴板放一张 PNG、一段 3000 字，在输入框上贴——两个小签、图片小签 28×28 缩略图、

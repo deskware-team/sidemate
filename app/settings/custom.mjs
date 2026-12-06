@@ -6,6 +6,7 @@ import { EFFORTS, EFFORT_LABELS, PRESETS, THINKING_FORMATS, addCustom, loadCatal
 import { modelRows } from './models.mjs'
 import { t } from '../copy/copy.mjs'
 import { errorLine, errorLineText } from '../copy/line.mjs'
+import { keyLooksWrong } from '../models/probe.mjs'
 
 // 没填模型 ID 时保存按钮的说明，也是 saveForm 的回话
 export const NO_MODEL_TEXT = t('custom.needId')
@@ -316,6 +317,8 @@ export async function saveForm(files, keyring, form, { guard, tested = '', note 
   const newKey = String(base.key ?? '').trim()
   const key = newKey || storedKey(keyring, base.id)
   if (!key) return fail(NO_KEY_TEXT)
+  // 有中文、全角、空格的密钥一定用不了：测没测通都存那条规矩不管它
+  if (keyLooksWrong(newKey)) return fail(t('probe.keyFormat'))
   if (!note && tested === 'failed') note = t('common.savedUnverified')
 
   const catalog = loadCatalog(files.catalog)

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { bubbleOf, elapsedText } from '../../app/pet/bubble.mjs'
 import { clearHeld, createState, reduce } from '../../app/pet/state.mjs'
@@ -71,7 +72,7 @@ test('做完了的「打开」只认这一轮自己交出去的：这一轮没�
 })
 
 test('要你看一眼、做完了、没干成：定稿的几句，能点的照旧', () => {
-  assert.equal(bubbleOf({ mode: 'look', message: '第三节要不要再短一点？' }).text, '需要关注！')
+  assert.equal(bubbleOf({ mode: 'look', message: '第三节要不要再短一点？' }).text, '在等你回一句')
   const done = bubbleOf({ mode: 'done', artifact: '综述.docx' })
   assert.equal(done.text, '做完了！')
   assert.deepEqual(done.actions, [{ id: 'open', label: '打开文件夹' }])
@@ -82,13 +83,37 @@ test('要你看一眼、做完了、没干成：定稿的几句，能点的照�
   assert.deepEqual(fail.actions, [{ id: 'settings', label: '去设置' }])
 })
 
+test('通行证退出了：小岛说的跟任务窗横幅一样，按钮去通行证页（原来是「出错了！ 去设置」）', () => {
+  const pass = bubbleOf({ mode: 'fail', go: 'pass', message: '桌伴通行证已退出，重新登录或换个模型' })
+  assert.equal(pass.text, '桌伴通行证已退出，重新登录或换个模型')
+  assert.deepEqual(pass.actions, [{ id: 'pass', label: '重新登录' }])
+  // 状态里：报错事件带着 go: 'pass' 才这么说；别的错照旧
+  const held = reduce(createState(), { type: 'error', taskId: 't1', message: '桌伴通行证已退出，重新登录或换个模型', go: 'pass' }).state
+  assert.equal(held.mode, 'fail')
+  assert.equal(held.go, 'pass')
+  assert.deepEqual(bubbleOf(held).actions, [{ id: 'pass', label: '重新登录' }])
+  const other = reduce(createState(), { type: 'error', taskId: 't2', message: '模型连接中断' }).state
+  assert.equal(other.go, undefined)
+  assert.deepEqual(bubbleOf(other), { text: '出错了！', actions: [{ id: 'settings', label: '去设置' }] })
+  // 壳那头：「重新登录」开设置的通行证页
+  const shell = readFileSync(new URL('../../app/pet/shell.mjs', import.meta.url), 'utf8')
+  assert.match(shell, /openSettings\(id === 'pass' \? 'user' : undefined\)/)
+})
+
+test('冒的那一行上的按钮点了真有反应：页面发的是按钮的 id（一个字符串），壳照这个认（原来读 payload.id，三个按钮都没反应）', () => {
+  const page = readFileSync(new URL('../../app/pet/pet.js', import.meta.url), 'utf8')
+  const shell = readFileSync(new URL('../../app/pet/shell.mjs', import.meta.url), 'utf8')
+  assert.match(page, /pet\.action\(action\.id\)/)
+  assert.match(shell, /const id = typeof payload === 'string' \? payload : payload\?\.id/)
+})
+
 test('有任务在等确认：小岛冒的那一行是「等你确认」', () => {
   assert.equal(bubbleOf({ mode: 'confirm', message: '等你确认' }).text, '等你确认')
   assert.equal(bubbleOf({ mode: 'confirm' }).text, '等你确认')
 })
 
 test('在等用户做事的两句不能被新闻盖掉：要你看一眼、等确认排在新闻前面', () => {
-  assert.equal(bubbleOf({ mode: 'look', news: true }).text, '需要关注！')
+  assert.equal(bubbleOf({ mode: 'look', news: true }).text, '在等你回一句')
   assert.equal(bubbleOf({ mode: 'confirm', news: true, message: 'x' }).text, 'x')
   assert.equal(bubbleOf({ mode: 'confirm', news: true }).text, '等你确认')
 })

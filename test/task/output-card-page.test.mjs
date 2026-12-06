@@ -30,7 +30,7 @@ test('右键卡上：页面发路径，主进程弹系统原生菜单', () => {
   assert.match(preload, /cardMenu: \(path\) => ipcRenderer\.send\('task:card-menu', \{ path \}\)/)
   assert.match(shell, /ipcMain\.on\('task:card-menu'/)
   assert.match(shell, /function openPreview\(path\)/)
-  assert.match(shell, /Menu\.buildFromTemplate\(template\)\.popup\(\{ window: win \}\)/)
+  assert.match(shell, /trackMenu\(Menu\.buildFromTemplate\(template\)\)\.popup\(\{ window: win \}\)/)
 })
 
 test('卡能拖出去：按住拖就把路径发给主进程', () => {

@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { findSevenZip } from './licenses.mjs'
+import { signUnsigned } from './sign.cjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const payload = join(dirname(here), 'payload')
@@ -57,6 +58,9 @@ export function prepare() {
   mkdirSync(cache, { recursive: true })
   rmSync(join(cache, 'payload.7z'), { force: true })
   const dropped = [pruneInspector(payload), ...prune(join(payload, 'dsh', 'node_modules'))]
+  // 发版时（给了证书指纹）先签 payload 里没签名的 exe / dll / pyd / node，再压：装好以后它们是解出来直接跑的
+  const signed = signUnsigned([payload])
+  if (signed) console.log(`signed ${signed.length} files in payload`)
   run(sevenza, ['a', '-t7z', '-mx=7', join(cache, 'payload.7z'), '.'], payload)
   copyFileSync(sevenza, join(cache, '7za.exe'))
   copyFileSync(join(dirname(sevenza), '..', 'LICENSE.txt'), join(cache, '7za-LICENSE.txt'))

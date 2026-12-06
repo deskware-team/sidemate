@@ -78,7 +78,7 @@ describe('dsh 0.2.2-rc.3 的配置', { concurrency: 1 }, () => {
     assert.ok(text.includes('@deepseek-ai/dsh-tool-office'), 'Office 工具挂上了')
     assert.ok(text.includes('@deepseek-ai/dsh-skill-office'), 'Office 技能挂上了')
     assert.ok(row(text, 'fs-observation-policy').includes('disabled: false'), '先读后写开着')
-    for (const id of ['agent-team', 'tool-agent-team', 'tool-subagent', 'tool-subagent-fork']) {
+    for (const id of ['agent-team', 'tool-agent-team', 'tool-subagent', 'tool-subagent-fork', 'tool-subagent-control', 'tool-workflow', 'tool-goal', 'command-goal']) {
       assert.ok(row(text, id).includes('disabled: true'), `${id} 关掉了`)
     }
     assert.ok(row(text, 'session-log-deepseek').includes('enabled: false'), '会话日志不上传')
@@ -112,6 +112,10 @@ describe('dsh 0.2.2-rc.3 的配置', { concurrency: 1 }, () => {
       const names = toolNames(fake.calls[fake.calls.length - 1])
       for (const tool of ['office_convert', 'office_render', 'office_recalculate']) {
         assert.equal(names.includes(tool), true, `${tool} 在工具列表里`)
+      }
+      // 子智能体、workflow、goal 关干净了：模型看不到这几件工具
+      for (const tool of ['workflow', 'list_agents', 'send_message', 'wait_agent', 'create_goal', 'get_goal', 'update_goal']) {
+        assert.equal(names.includes(tool), false, `${tool} 不该在工具列表里`)
       }
     } finally {
       await fake.close()

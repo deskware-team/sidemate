@@ -137,16 +137,13 @@ test('progress text stays a sentence', () => {
 test('patches keep the R3 files; PowerShell 用 dsh 自己的默认查找顺序', () => {
   const files = patchFiles()
   assert.equal(files.some(file => file.endsWith('office.patch.yml')), true)
-  // 审批用 dsh 原生的 ask：桌伴把申请转到任务窗
-  assert.equal(files.some(file => file.endsWith('ask.patch.yml')), true)
+  // 审批、沙箱用 dsh 自己的默认（工作区可写、越权要问）：不再另叠一份 ask.patch.yml
+  assert.equal(files.some(file => file.endsWith('ask.patch.yml')), false)
   // 不再强制指向系统自带的 PowerShell 5.1
   assert.equal(files.some(file => file.endsWith('ps51.patch.yml')), false)
   const office = readFileSync(new URL('../../app/dsh/office.patch.yml', import.meta.url), 'utf8')
-  const ask = readFileSync(new URL('../../app/dsh/ask.patch.yml', import.meta.url), 'utf8')
   assert.match(office, /load_workspace_dependencies|dsh-tool-workspace-dependencies/)
   assert.match(office, /DSH_PRIMARY_RUNTIME/)
-  assert.match(ask, /policy: ask/)
-  assert.match(ask, /sandbox: workspace-write/)
 })
 
 test('a missing runtime reports an error and stays up', async () => {
@@ -182,7 +179,8 @@ describe('fake messages', { concurrency: 1 }, () => {
     assert.equal(dumped.status, 0, text)
     assert.match(text, /workspace-dependencies/)
     assert.match(text, /skill-office/)
-    assert.match(text, /policy: ask/)
+    // 审批用 dsh 自己的默认：工作区可写时是 ask
+    assert.match(text, /id: approval[\s\S]*?'workspace-write'\) ===[\s\S]*?'ask'/)
     // 起会话名那次调用打开了：任务名先用第一句话占位，dsh 起好再换上
     assert.match(text, /session-title-llm[\s\S]{0,200}disabled: false/)
     assert.equal(text.includes(KEY), false)
@@ -736,6 +734,8 @@ process.stdin.on('data', (chunk) => {
     })
     assert.equal(end.status, 'done', JSON.stringify(events))
     assert.equal(events.find(event => event.type === 'usage')?.searches, 2)
+    // 每个工具调了几次也带上（用量页「用到的工具」）
+    assert.equal(events.find(event => event.type === 'usage')?.tools?.web_search, 2)
     assert.equal(events.filter(event => event.type === 'progress' && event.text === 'search').length, 2)
   })
 

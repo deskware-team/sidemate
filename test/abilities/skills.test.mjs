@@ -551,6 +551,28 @@ test('已经有同名就拒', () => {
   }
 })
 
+test('同名技能只留一个：第二个直接拒，已经记下的来源也不改', () => {
+  const dir = scratch()
+  try {
+    const source = makeSkill(join(dir, 'src'), 'weekly-report')
+    const user = join(dir, 'user')
+    const stateFile = join(dir, 'state.json')
+    const first = importSkill(source, user, { stateFile })
+    assert.equal(first.ok, true)
+    // 同名再来一次（比如压缩包来的那个也叫这个）：直接拒
+    const again = importSkill(source, user, { stateFile })
+    assert.equal(again.ok, false)
+    assert.deepEqual(again.problems, ['技能已存在'])
+    assert.equal(again.detail, 'exists: weekly-report')
+    // 拒掉的这次不改已经记下的来源：界面上还是「来自文件夹」
+    const list = listSkills({ bundledDir: '', recommendedDir: '', userDir: user, stateFile })
+    assert.equal(list.length, 1, '还是一个技能')
+    assert.deepEqual(list[0].from, { kind: 'folder', name: 'weekly-report' })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('只能删我加的技能', () => {
   const dir = scratch()
   try {

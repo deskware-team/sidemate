@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('settings', {
   feedbackSubmit: (form) => ipcRenderer.invoke('settings:feedback-submit', form),
   feedbackList: () => ipcRenderer.invoke('settings:feedback-list'),
   diagExport: () => ipcRenderer.invoke('settings:diag-export'),
+  // 关于页「再看一遍新手引导」：小岛从第 1 步重新带一遍（主进程 app/guide/shell.mjs 接）
+  tourReplay: () => ipcRenderer.send('guide:replay'),
   about: () => ipcRenderer.invoke('settings:about'),
   update: () => ipcRenderer.invoke('settings:update'),
   updateCheck: () => ipcRenderer.invoke('settings:update-check'),
@@ -71,5 +73,5 @@ contextBridge.exposeInMainWorld('settings', {
   zoomSet: (kind, value) => ipcRenderer.invoke('settings:zoom-set', kind, value),
   // 切到哪一页告诉主进程（下次右键「设置」开这一页）；主进程点名要切页时推过来
   pageSeen: (page) => ipcRenderer.send('settings:page-seen', page),
-  onGo: (fn) => ipcRenderer.on('settings:go', (_event, page) => fn(page)),
+  onGo: (fn) => ipcRenderer.on('settings:go', (_event, page, doc) => fn(page, doc)),
 })

@@ -1,5 +1,5 @@
 /* 预览窗的皮：左边文件栏，右边标题条 + 画布 + 底条。
-   颜色跟设置窗、任务窗同一套（#f5f1e8 底、#e3ded3 线、#22201c 墨、#5f5a52 次、#9a9284 淡）。 */
+   颜色跟设置窗、任务窗同一套（#f5f1e8 底、#e3ded3 线、#22201c 墨、#5f5a52 次、#9a9284 淡、#c53a22 红）。 */
 
 :root {
   --ink: #22201c;
@@ -7,6 +7,7 @@
   --faint: #9a9284;
   --line: #e3ded3;
   --face: #ffffff;
+  --red: #c53a22;
   --bg: #f5f1e8;
   --side: #f0ebe1;
   --canvas: #e7e1d5;
@@ -49,11 +50,18 @@ main { display: flex; height: calc(100vh - 32px); }
   width: 176px; flex: none; overflow-y: auto;
   padding: 12px 10px; border-right: 1px solid var(--line); background: var(--side);
 }
-/* 分组标题：名字 + 这一组有几个 */
+/* 分组标题：名字 + 这一组有几个；点一下折起来 / 打开（前面一个小三角） */
 #files h2 {
   display: flex; align-items: baseline; gap: 6px;
   margin: 0 0 4px 8px; font-size: 11px; font-weight: 500; color: var(--sub);
 }
+#files .group-toggle { display: flex; align-items: baseline; gap: 6px; font-weight: 500; color: var(--sub); }
+#files .group-toggle::before {
+  content: ""; align-self: center; width: 0; height: 0; margin-right: -1px;
+  border-left: 3.5px solid transparent; border-right: 3.5px solid transparent; border-top: 4.5px solid var(--faint);
+}
+#files .group.folded .group-toggle::before { transform: rotate(-90deg); }
+#files .group.folded ul { display: none; }
 #files .group-count { font-size: 11px; font-weight: 400; color: #a39b8c; }
 /* 两组之间那条线：只有一组时不画 */
 #files .divider { height: 0; margin: 10px 8px; border-top: 1px solid #e0d9cc; }
@@ -63,6 +71,8 @@ main { display: flex; height: calc(100vh - 32px); }
   padding: 6px 8px; border-radius: 6px; cursor: pointer;
 }
 #files li:hover { background: rgba(34, 32, 28, 0.04); }
+#files li:focus { outline: none; }
+#files li:focus-visible { outline: 2px solid var(--sub); outline-offset: -2px; }
 #files li.active {
   background: var(--face);
   box-shadow: inset 0 0 0 1px var(--line), 0 1px 3px rgba(34, 32, 28, 0.08);
@@ -81,10 +91,17 @@ main { display: flex; height: calc(100vh - 32px); }
 .badge[data-kind="text"] { background: #e9e3d6; color: #5f5a52; }
 .badge[data-kind="zip"] { background: #e9e3d6; color: #5f5a52; }
 .badge[data-kind="file"] { background: #e9e3d6; color: #5f5a52; }
+.badge[data-kind="csv"] { background: #e3ede6; color: #3d6b50; }
+.badge[data-kind="heic"] { background: #eae4f1; color: #67508c; }
+/* 能运行的程序和脚本：偏红，一眼看得出不是文档 */
+.badge[data-kind="program"] { background: #f4dcd6; color: #a3341f; }
 /* 材料那一组的类型块没有底色，只描一圈边，字色还是类型自己的颜色 */
 #files #material-list .badge { background: transparent; border: 1px solid #d6cfc1; line-height: 20px; }
 .row-text { min-width: 0; flex: 1; }
-.row-name { font-size: 12px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 名字太长截中间：前一截省略成「…」，后一截（结尾几个字和扩展名，或者「（终稿）」这种）一直显示 */
+.row-name { display: flex; min-width: 0; font-size: 12px; color: var(--ink); white-space: nowrap; }
+.row-name .head { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row-name .tail { flex: none; }
 /* 材料的文件名暗一档（用户自己给的） */
 #material-list .row-name { color: var(--sub); }
 #files li.active .row-name { font-weight: 500; }
@@ -111,7 +128,8 @@ main { display: flex; height: calc(100vh - 32px); }
   padding: 10px 16px 10px 14px; border-bottom: 1px solid var(--line); background: var(--bg);
 }
 #head-text { flex: 1; min-width: 0; }
-#head-name { margin: 0; font-size: 13px; font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 标题条的文件名换行显示全名（公文名常常三四十个字，区分版本的字在最后） */
+#head-name { margin: 0; font-size: 13px; font-weight: 500; color: var(--ink); line-height: 18px; overflow-wrap: anywhere; }
 #head-note { margin: 2px 0 0; font-size: 10px; color: var(--faint); }
 #head-actions { flex: none; display: flex; gap: 8px; flex-wrap: nowrap; }
 button.btn {
@@ -119,7 +137,9 @@ button.btn {
   background: var(--face); color: var(--ink); font-size: 11px; line-height: 16px; cursor: pointer;
   white-space: nowrap;
 }
-button.btn:hover { border-color: var(--sub); }
+button.btn:hover:not(:disabled) { border-color: var(--sub); }
+/* 文件已移动或删除：三个钮灰掉（跟底条缩放钮到头时一个颜色） */
+button.btn:disabled { color: #c6bfb3; cursor: default; }
 
 /* 画布：占满上条和底条之间的全部高度，内容少也铺满 */
 #canvas {
@@ -133,13 +153,86 @@ button.btn:hover { border-color: var(--sub); }
 }
 #content img.pic { width: 100%; height: auto; display: block; }
 #content iframe.pdf { width: 100%; flex: 1; min-height: 0; border: 0; background: var(--face); }
+/* 网页：顶上一行说明（网上内容和本地图片不加载）加两个钮，下面是网页 */
+#content .webwrap { width: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+#content .webbar { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--sub); }
+#content .webnote { flex: 1; min-width: 0; }
 #content iframe.web { width: 100%; flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--face); }
+/* CSV：排成表，第一行是表头；比画布宽就在卡片里横着滚 */
+#content .csv-wrap { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+#content .csv-card { width: 100%; overflow-x: auto; background: var(--face); border: 1px solid var(--line); border-radius: 8px; }
+table.csv { border-collapse: collapse; font-size: 12px; line-height: 18px; color: var(--ink); }
+table.csv th, table.csv td {
+  border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  padding: 4px 8px; text-align: left; vertical-align: top; white-space: pre-wrap; max-width: 360px;
+}
+table.csv th { background: var(--bg); font-weight: 500; }
+table.csv tr > :last-child { border-right: 0; }
+table.csv tbody tr:last-child > * { border-bottom: 0; }
 #content pre.text {
   flex: 1; width: 100%; margin: 0; padding: 12px; box-sizing: border-box;
   background: var(--face); border: 1px solid var(--line); border-radius: 8px;
   font-family: var(--font); font-size: 12px; line-height: 20px; color: var(--ink);
   white-space: pre-wrap; word-break: break-word;
 }
+/* md：照任务窗回话的样子排（规则抄自 app/task/task.css 的 .md、.mm、.ch 那几段，颜色换成这里的变量）。
+   外面跟上面的文本一样是一张白卡片，正文也是 12 / 20；标题按级往下小一号。
+   长 md 一段一段往下画：每一段是卡片里的一个 .md */
+#content .mddoc {
+  flex: 1; width: 100%; margin: 0; padding: 12px 16px; box-sizing: border-box;
+  background: var(--face); border: 1px solid var(--line); border-radius: 8px;
+  font-size: 12px; line-height: 20px; color: var(--ink); word-break: break-word;
+}
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md h3 { margin: 12px 0 6px; font-size: 15px; line-height: 22px; font-weight: 700; }
+.md h4 { margin: 10px 0 4px; font-size: 14px; line-height: 22px; font-weight: 700; }
+.md h5, .md h6 { margin: 8px 0 4px; font-size: 13px; line-height: 20px; font-weight: 700; }
+.md p { margin: 4px 0; }
+.md p.src { font-size: 11px; line-height: 18px; color: var(--sub); }
+.md ul, .md ol { margin: 4px 0; padding-left: 20px; }
+.md li { margin: 2px 0; }
+.md code { font-family: "Noto Sans SC", "Microsoft YaHei UI", Consolas, monospace; font-size: 12px; background: var(--bg); border-radius: 4px; padding: 0 3px; }
+.md pre { margin: 6px 0; padding: 8px; background: var(--bg); border-radius: 4px; overflow-x: auto; font-size: 12px; }
+.md blockquote { margin: 4px 0; padding-left: 8px; border-left: 2px solid var(--line); color: var(--sub); }
+.md a { color: var(--red); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
+.md hr { margin: 12px 0; border: 0; border-top: 1px solid var(--line); }
+.md table { border-collapse: collapse; margin: 6px 0; font-size: 12px; width: 100%; }
+.md th, .md td { border: 1px solid var(--line); padding: 4px 6px; text-align: left; }
+.md th { background: var(--bg); }
+/* md 里的图：最多占满卡片宽；显示不出来（不在任务文件夹里、网上的图）是一行灰字「[说明]」 */
+.md .mdimg { display: inline-block; max-width: 100%; vertical-align: bottom; }
+.md .mdimg .mdpic { display: block; max-width: 100%; height: auto; border-radius: 6px; }
+.md .mdimg.mdfail { color: var(--faint); font-size: 11px; }
+/* 公式、流程图：单独一段的公式居中；比卡片宽就在块里横向滚动 */
+.md .math-block { display: block; text-align: center; margin: 6px 0; overflow-x: auto; }
+.md .math-inline { display: inline; }
+.md .math-block .katex-display { margin: 0; }
+.mm { margin: 8px 0; overflow-x: auto; }
+.mm svg { display: block; max-width: none !important; }
+.md pre, .md .math-block, .mm { scrollbar-width: thin; scrollbar-color: rgba(34, 32, 28, 0.2) transparent; }
+/* 统计图（chart 代码块）：四套颜色是红、墨、次墨、淡墨 */
+.ch { margin: 8px 0; }
+.ch-title { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--ink); margin-bottom: 2px; }
+.ch-svg { display: block; width: 100%; height: auto; }
+.ch-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: 11px; line-height: 16px; color: var(--sub); }
+.ch-item { display: inline-flex; align-items: center; gap: 5px; }
+.ch-key { flex: none; width: 10px; height: 10px; border-radius: 2px; }
+.ch-source { margin-top: 4px; font-size: 11px; line-height: 16px; color: var(--faint); }
+.c0 { fill: var(--red); } .c1 { fill: var(--ink); } .c2 { fill: var(--sub); } .c3 { fill: var(--faint); }
+.ch-key.c0 { background: var(--red); } .ch-key.c1 { background: var(--ink); }
+.ch-key.c2 { background: var(--sub); } .ch-key.c3 { background: var(--faint); }
+.s0 { stroke: var(--red); } .s1 { stroke: var(--ink); } .s2 { stroke: var(--sub); } .s3 { stroke: var(--faint); }
+.ch-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ch-dot.s0 { fill: var(--red); stroke: var(--bg); } .ch-dot.s1 { fill: var(--ink); stroke: var(--bg); }
+.ch-dot.s2 { fill: var(--sub); stroke: var(--bg); } .ch-dot.s3 { fill: var(--faint); stroke: var(--bg); }
+.ch-grid { stroke: var(--line); stroke-width: 1; }
+.ch-axis { stroke: var(--faint); stroke-width: 1; }
+.ch-tick, .ch-unit, .ch-cat, .ch-val, .ch-pct { font-family: var(--font); }
+.ch-tick, .ch-unit, .ch-pct { fill: var(--sub); font-size: 11px; }
+.ch-cat { fill: var(--ink); font-size: 11px; }
+.ch-val { fill: var(--sub); font-size: 10px; }
+
 /* 一页一张图：白底、一点阴影，页与页之间 16（#content 的 gap） */
 .page-card {
   background: var(--face); border-radius: 4px; overflow: hidden;
@@ -156,7 +249,7 @@ button.btn:hover { border-color: var(--sub); }
 
 /* 看不了的那一块 */
 .cannot {
-  width: 300px; margin: 40px auto; padding: 24px 20px; text-align: center;
+  width: 340px; max-width: 100%; margin: 40px auto; padding: 24px 20px; text-align: center;
   background: var(--face); border: 1px solid var(--line); border-radius: 8px;
 }
 .cannot .badge { width: 40px; height: 40px; line-height: 40px; font-size: 11px; margin: 0 auto 12px; }
@@ -189,3 +282,25 @@ button.btn:hover { border-color: var(--sub); }
 #zoom .zbtn.active { background: var(--face); border-color: var(--line); font-weight: 500; color: var(--ink); }
 #zoom .zbtn:disabled { color: #c6bfb3; cursor: default; }
 #zoom-value { min-width: 38px; text-align: center; font-size: 11px; color: var(--sub); }
+
+/* Ctrl+F 查找条：标题条下面一行，回车找下一个、Shift+回车找上一个、Esc 收起 */
+#findbar {
+  display: flex; align-items: center; gap: 6px; padding: 6px 16px 6px 14px;
+  border-bottom: 1px solid var(--line); background: var(--bg); font-size: 11px; color: var(--sub);
+}
+#find-input {
+  flex: 1; min-width: 0; max-width: 280px; padding: 3px 8px; font: inherit; font-size: 12px; color: var(--ink);
+  background: var(--face); border: 1px solid var(--line); border-radius: 6px; outline: none;
+}
+#find-input:focus { border-color: var(--sub); }
+#find-count { min-width: 40px; }
+#findbar .zbtn { padding: 2px 8px; border-radius: 4px; color: var(--sub); font-size: 12px; line-height: 16px; }
+#findbar .zbtn:hover { background: rgba(34, 32, 28, 0.05); }
+
+/* 画布底下冒的一句（没打开、文件没了），几秒后自己收 */
+#right { position: relative; }
+#toast {
+  position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); margin: 0;
+  max-width: calc(100% - 32px); padding: 6px 12px; border-radius: 6px;
+  background: rgba(34, 32, 28, 0.86); color: #fff; font-size: 11px; line-height: 16px; pointer-events: none;
+}

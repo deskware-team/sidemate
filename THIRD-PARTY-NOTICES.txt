@@ -1,7 +1,7 @@
-                    桌伴 Sidemate — 第三方组件声明
+                    桌伴 sidemate — 第三方组件声明
                     Third-Party Notices
 
-本文件列出桌伴（Sidemate）Windows 安装包里随包分发的第三方组件及其许可协议。
+本文件列出桌伴（sidemate）Windows 安装包里随包分发的第三方组件及其许可协议。
 各组件的著作权归其各自权利人所有，并依照其各自的许可协议分发；本文件对任何
 第三方组件不作额外授权，也不改变其原有许可条款。桌伴自身源代码的许可协议见
 LICENSE（MIT License），该许可仅适用于桌伴自身的源代码，不适用于本文件所列的
@@ -84,7 +84,8 @@ MIT License 组件
     Apache-2.0 AND LGPL-3.0-or-later 1 个、Apache-2.0 AND LGPL-3.0-or-later AND MIT 1 个
     （sharp 的两个平台包，见下）。
     各包自己的 LICENSE 留在原处。
-  - python-docx 1.2.0、python-pptx 1.0.2、openpyxl 3.1.5、et-xmlfile 2.0.0（随包 Python 的库）
+  - python-docx 1.2.0、python-pptx 1.0.2、openpyxl 3.1.5、et-xmlfile 2.0.0、six 1.17.0、
+    fonttools 4.69.1、pyparsing 3.3.3（随包 Python 的库）
   - koffi 3.1.1（桌伴自己带的库：全屏检测直接问 Windows 的窗口信息用，
     https://github.com/Koromix/koffi；它自带的 @koromix/koffi-win32-x64 是 Windows 版预编译二进制）
 
@@ -95,8 +96,11 @@ MIT License 通知：上述组件按 MIT 条款分发，版权与许可声明保
 
 Apache License 2.0 / BSD / ISC 组件
 
-  - Apache-2.0：dsh 依赖 53 个（含 @aws-sdk/*、@smithy/* 等）
-  - BSD-3-Clause：lxml 6.1.3、pypdf 6.1.1，及 dsh 依赖 15 个（protobufjs、rrule 等）
+  - Apache-2.0：tzdata 2025.2，及 dsh 依赖 53 个（含 @aws-sdk/*、@smithy/* 等）
+  - Apache-2.0 OR BSD-2-Clause：packaging 26.4
+  - BSD-3-Clause AND Apache-2.0：python-dateutil 2.9.0.post0
+  - BSD-3-Clause：numpy 2.3.5、pandas 3.0.1、contourpy 1.4.0、cycler 0.12.1、kiwisolver 1.5.1、
+    lxml 6.1.3、pypdf 6.1.1，及 dsh 依赖 15 个（protobufjs、rrule 等）
   - BSD-2-Clause：XlsxWriter 3.2.9，及 dsh 依赖 2 个（@mixmark-io/domino 等）
   - MIT-CMU：Pillow 12.3.0
   - ISC：dsh 依赖 11 个（semver、yaml、which 等）
@@ -135,6 +139,7 @@ Python Software Foundation License
   - Python 3.12.14（python-build-standalone 20260901 版，https://python.org；
     PSF License，全文见 https://docs.python.org/3/license.html）
   - typing_extensions 4.16.0（PSF-2.0）
+  - matplotlib 3.11.2（matplotlib License，基于 PSF 许可，https://matplotlib.org/stable/project/license.html）
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -680,7 +685,9 @@ KaTeX（任务窗里写公式用的库）
 - compressible 2.0.18 — MIT
 - compression 1.8.2 — MIT
 - content-type 2.1.0 — MIT
+- contourpy 1.4.0 — BSD-3-Clause
 - cross-spawn 7.0.6 — MIT
+- cycler 0.12.1 — BSD-3-Clause
 - data-uri-to-buffer 4.0.1 — MIT
 - debug 2.6.9 — MIT
 - debug 4.4.3 — MIT
@@ -712,6 +719,7 @@ KaTeX（任务窗里写公式用的库）
 - fflate 0.8.3 — MIT
 - figures 6.1.0 — MIT
 - fontkit 2.0.4 — MIT
+- fonttools 4.69.1 — MIT
 - form-data-encoder 4.1.0 — MIT
 - formdata-polyfill 4.0.10 — MIT
 - fresh 2.0.0 — MIT
@@ -748,15 +756,15 @@ KaTeX（任务窗里写公式用的库）
 - json-schema-traverse 1.0.0 — MIT
 - jwa 2.0.1 — MIT
 - jws 4.0.1 — MIT
-- katex 0.16.47 — MIT
 - keyv 5.6.0 — MIT
+- kiwisolver 1.5.1 — BSD-3-Clause
 - koffi 3.1.1 — MIT
 - koffi 3.1.1 — MIT
 - long 5.3.2 — Apache-2.0
 - lowercase-keys 3.0.0 — MIT
 - lru-cache 11.5.3 — BlueOak-1.0.0
 - lxml 6.1.3 — BSD-3-Clause
-- mermaid 11.17.2 — MIT
+- matplotlib 3.11.2 — PSF-2.0
 - mime-db 1.54.0 — MIT
 - mime-types 3.0.2 — MIT
 - mimic-response 4.0.0 — MIT
@@ -775,6 +783,7 @@ KaTeX（任务窗里写公式用的库）
 - Node.js v24.22.3 — MIT
 - normalize-url 8.1.1 — MIT
 - npm-run-path 6.0.0 — MIT
+- numpy 2.3.5 — BSD-3-Clause
 - on-finished 2.4.2 — MIT
 - on-headers 1.1.0 — MIT
 - open 11.0.4 — MIT
@@ -783,7 +792,9 @@ KaTeX（任务窗里写公式用的库）
 - p-cancelable 4.0.1 — MIT
 - p-limit 7.3.3 — MIT
 - p-retry 4.6.2 — MIT
+- packaging 26.4 — Apache-2.0 OR BSD-2-Clause
 - pako 0.2.9 — MIT
+- pandas 3.0.1 — BSD-3-Clause
 - parse-ms 4.0.0 — MIT
 - parseurl 1.3.3 — MIT
 - partial-json 0.1.7 — MIT
@@ -797,8 +808,10 @@ KaTeX（任务窗里写公式用的库）
 - pretty-ms 9.3.1 — MIT
 - protobufjs 7.6.6 — BSD-3-Clause
 - proxy-agent-negotiate 1.1.0 — MIT
+- pyparsing 3.3.3 — MIT
 - pypdf 6.1.1 — BSD-3-Clause
 - Python 3.12.14 — PSF-2.0
+- python-dateutil 2.9.0.post0 — BSD-3-Clause AND Apache-2.0
 - python-docx 1.2.0 — MIT
 - python-pptx 1.0.2 — MIT
 - quick-lru 5.1.1 — MIT
@@ -825,6 +838,7 @@ KaTeX（任务窗里写公式用的库）
 - sherpa-onnx-node 1.13.8 — Apache-2.0
 - sherpa-onnx-win-x64 1.13.8 — Apache-2.0
 - signal-exit 4.1.0 — ISC
+- six 1.17.0 — MIT
 - standardwebhooks 1.1.1 — MIT
 - statuses 2.0.2 — MIT
 - strip-final-newline 4.0.0 — MIT
@@ -835,6 +849,7 @@ KaTeX（任务窗里写公式用的库）
 - turndown 7.2.5 — MIT
 - type-fest 4.41.0 — (MIT OR CC0-1.0)
 - typing_extensions 4.16.0 — PSF-2.0
+- tzdata 2025.2 — Apache-2.0
 - undici 8.11.2 — MIT
 - undici-types 8.9.0 — MIT
 - unicode-properties 1.4.1 — MIT

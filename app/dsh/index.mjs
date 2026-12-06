@@ -48,7 +48,7 @@ const MODEL_WAIT_MS = 10_000
 const KEEP_ENV = [
   'PATH', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'LANG', 'LC_ALL', 'TZ',
   'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA',
-  'USERNAME', 'USERDOMAIN', 'PROCESSOR_ARCHITECTURE',
+  'USERNAME', 'USERDOMAIN', 'PROCESSOR_ARCHITECTURE', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'NODE_USE_ENV_PROXY', 'NODE_EXTRA_CA_CERTS', // 公司代理和根证书也往下传（Windows 环境变量不分大小写）
 ]
 
 const ZERO = { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
@@ -200,14 +200,13 @@ export function dshLaunch(options) {
     // 随包 Python 在 PowerShell 5.1 的管道里默认按 GBK 输出，中文全是乱码。盖住用户机器上可能有的同名变量。
     PYTHONIOENCODING: 'utf-8',
     PYTHONUTF8: '1',
+    // 画图的中文字体、不开窗口（./matplotlibrc）
+    MATPLOTLIBRC: join(here, 'matplotlibrc'),
     DEEPSEEK_BASE_URL: options.baseUrl ?? DEFAULT_BASE_URL,
     DSH_HOME: dshHome,
     DSH_AGENTS_HOME: agentsHome,
     DSH_PRIMARY_RUNTIME: runtimeCarrier(layout.python, join(home, 'runtime')),
-    // skillDir 是对比工具（tools/office-ab）用来换技能目录的：给了就用它，没给照旧用仓库里的。
-    DSH_SKILL_DIR: options.skillDir ?? join(repo, 'app', 'skills'),
-    // 用户自己的技能放程序数据目录下的 skills\。目录还没有时 dsh 只当它是空的（缺目录是合法的空状态），不报错。
-    DSH_USER_SKILL_DIR: appPaths(home).skills,
+    // 挂哪些技能目录由全局配置定（「能力」页按开关写，app/abilities/skills.mjs 的 skillsPatchYaml），不在这里
     TEMP: temp,
     TMP: temp,
     DSH_TELEMETRY_MODE: 'DISABLED',
@@ -321,7 +320,7 @@ function startRun(options = {}) {
   let sessionId = options.sessionId
   let logPath = ''
   let dshHome = ''
-  let searches = 0
+  const tools = {} // 这一轮每个工具调了几次（用量页「用到的工具」，app/usage/index.mjs）；搜索次数就是 web_search 那一项
   let lastFailure = null // dsh 最后那次模型请求失败：码、HTTP 状态、原文（重试插件从 turn/end 带来的）
   let failureWaiter = null // 等那一行的人
   let lastConfigOptions = null // 这个会话最近一次的模型选项（热加载完了 dsh 会报一声）
@@ -359,7 +358,7 @@ function startRun(options = {}) {
       finish('cancelled', null, note)
     },
     steer: (text, files) => steerText(text, files),
-    // 权限申请回话：允许一次 / 本任务都允许 / 拒绝
+    // 权限申请回话：允许一次 / 这条对话都允许 / 拒绝
     answerPermission: (id, decision) => perms.answer(id, decision),
   }
 
@@ -455,7 +454,7 @@ function startRun(options = {}) {
       try {
         flushReply()
         if (status !== 'cancelled') publishFiles()
-        if (status === 'done') await emitUsage()
+        if (sessionId && handle.usageBase) await emitUsage(status === 'done' ? undefined : 300) // 停下、出错也记（网关照收钱），只等 300ms；起点没读过就是还没问过模型，不记（接着聊的会话不然会把整段历史再记一遍）
         if (status === 'done') await waitTitle()
         emitTitle()
         if (failure) {
@@ -495,12 +494,12 @@ function startRun(options = {}) {
     emit({ type: 'title', text: redact(text, secrets) })
   }
 
-  async function emitUsage() {
+  async function emitUsage(waitMs) {
     if (handle.omitUsage) return
     const startTurn = handle.usageTurn ?? 0
     const base = handle.usageBase ?? ZERO
     const started = Date.now()
-    const limit = options.usageWaitMs ?? USAGE_WAIT_MS
+    const limit = waitMs ?? options.usageWaitMs ?? USAGE_WAIT_MS
     let rows = readTokenUsage(dshHome, sessionId)
     while (!usageCaughtUp(rows, startTurn) && Date.now() - started < limit) {
       await sleep(40)
@@ -510,7 +509,7 @@ function startRun(options = {}) {
     const val = rows?.token
     const caught = usageCaughtUp(rows, startTurn)
     if (!val?.totals || (!caught && (val?.last?.turn ?? 0) <= startTurn)) {
-      writeLog(`usage unread searches ${searches}`)
+      writeLog(`usage unread searches ${tools.web_search || 0}`)
       return
     }
     if (caught) writeLog(`usage caught up ${waited}ms`)
@@ -522,7 +521,8 @@ function startRun(options = {}) {
       outputTokens: totals.outputTokens - base.outputTokens,
       cacheReadTokens: totals.cacheReadTokens - base.cacheReadTokens,
       cacheWriteTokens: totals.cacheWriteTokens - base.cacheWriteTokens,
-      searches,
+      searches: tools.web_search || 0,
+      tools,
     })
   }
 
@@ -559,7 +559,7 @@ function startRun(options = {}) {
       // 然后换新气泡；新闻那一轮不发（cut 里看）
       live.cut(replyText)
       replyText = ''
-      if (update.title === 'web_search') searches += 1
+      if (update.title) tools[update.title] = (tools[update.title] || 0) + 1
       // 模型交稿了：这几份是成品（卡上写「文件生成」）
       if (update.title === 'present') {
         const files = presentedFiles(update.rawInput)
@@ -779,7 +779,7 @@ function startRun(options = {}) {
           writeLog(`quiet title failed ${plainLogText(error?.message)}`)
         }
       }
-      // 主题的自动配置权限选了「允许」：这个会话切成完全访问（跟权限卡「本任务都允许」同一条路），
+      // 主题的自动配置权限选了「允许」：这个会话切成完全访问（跟权限卡「这条对话都允许」同一条路），
       // 切完不来权限申请。切不动就照旧：权限申请还是一律拒绝。
       if (options.fullAccess === true) {
         try {

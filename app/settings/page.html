@@ -2,6 +2,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
 <title data-t="nav.title"></title>
+<link rel="stylesheet" href="../assets/press.css">
 <link rel="stylesheet" href="page.css">
 <link rel="stylesheet" href="about.css">
 <link rel="stylesheet" href="feedback.css">
@@ -60,14 +61,14 @@
       <ul id="ab-import-problems" class="ab-problems"></ul>
       <h2 class="ab-h" data-t="abilities.webTitle"></h2>
       <ul id="ab-tools" class="card"></ul>
-      <h2 class="ab-h" data-t="abilities.mcp">MCP</h2>
+      <h2 class="ab-h" data-t="abilities.mcp"></h2>
       <ul id="ab-mcp" class="card"></ul>
       <p class="add-row">
         <button id="ab-mcp-add" class="btn" type="button" data-t="mcp.titleAdd"></button>
       </p>
     </div>
     <div id="page-news" class="page" hidden>
-      <h1 data-t="nav.news"></h1>
+      <h1 data-t="newsPage.title"></h1>
       <p id="news-notice" class="fine"></p>
       <h2 class="ab-h" data-t="newsPage.listTitle"></h2>
       <!-- 每个主题一张白卡，由 news-view.js 画（名字和开关、一句话、频率和时间、状态行和删除） -->
@@ -160,10 +161,16 @@
               <span class="t" data-t="aboutPage.mail"></span><span class="u" id="mail-addr">hello@deskware.cn</span><span class="a" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 11 11"><rect x="3.5" y="3.5" width="6" height="6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M7.5 2V1.8c0-.6-.4-1-1-1H2c-.6 0-1 .4-1 1v4.5c0 .6.4 1 1 1h.3" fill="none" stroke="currentColor" stroke-width="1.1"/></svg></span>
             </button>
           </li>
+          <!-- 再看一遍新手引导：小岛从第 1 步重新带一遍 -->
+          <li>
+            <button class="ext" id="tour-replay" type="button">
+              <span class="t" data-t="aboutPage.tour"></span><span class="u"></span><span class="a" aria-hidden="true">›</span>
+            </button>
+          </li>
           <!-- 导出诊断信息：存到桌面，没登录也能用、不连服务器；跟联系邮箱一样点一下就办，右边小字换成结果 -->
           <li>
             <button class="ext" id="diag-export" type="button">
-              <span class="t" data-t="aboutPage.diag"></span><span class="u" id="diag-status" role="status" aria-live="polite" data-t="aboutPage.diagHint"></span><span class="a" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 11 11"><path d="M5.5 1.2v6M2.8 4.8l2.7 2.7 2.7-2.7M1.5 9.6h8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="t" data-t="aboutPage.diag"></span><span class="u" id="diag-status" role="status" aria-live="polite"></span><span class="a" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 11 11"><path d="M5.5 1.2v6M2.8 4.8l2.7 2.7 2.7-2.7M1.5 9.6h8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             </button>
           </li>
         </ul>

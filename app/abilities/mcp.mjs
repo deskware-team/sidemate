@@ -419,6 +419,11 @@ function serverName(entry) {
   return id.startsWith('mcp-') && id.length > 4 ? id.slice(4) : id
 }
 
+// 服务名 → 用户起的名字：dsh 报的工具名是 mcp__<服务名>__<工具>，用量页要写用户认得的名字
+export function mcpDisplayNames(entries) {
+  return Object.fromEntries((Array.isArray(entries) ? entries : []).filter((one) => one?.id && one?.name).map((one) => [serverName(one), String(one.name)]))
+}
+
 // { 名: 值 } 换成 ACP 要的 [{ name, value }]
 const pairs = (map) => Object.entries(map).map(([name, value]) => ({ name, value }))
 

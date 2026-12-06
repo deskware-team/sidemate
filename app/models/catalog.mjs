@@ -261,8 +261,20 @@ export function updateEntry(catalog, id, patch) {
   return { ok: true, catalog: { ...base, entries }, errors: [] }
 }
 
-// 删一条：DeepSeek 是内置的，删不掉；删的正好是默认时默认回到 DeepSeek。
-export function removeEntry(catalog, id) {
+// 默认那条没了（删了条目、删了它的密钥）换到哪条：先通行证，再有密钥的（DeepSeek 在前，自定义照清单先后）。
+// usable(id) 说这条的密钥在不在、读不读得出；最后一次测试没通的（lastTest: 'failed'）不算，
+// 不然设置里「没测通，先存下了」的错密钥会接住默认。都用不了才回 DeepSeek（模型页顶上会提醒）
+export function fallbackDefault(catalog, usable = () => false, skip = '') {
+  const entries = entriesOf(catalog).entries.filter((entry) => entry && entry.id !== skip && (entry.models || []).length)
+  const ok = (entry) => usable(entry.id) === true && entry.lastTest !== 'failed'
+  const pick = entries.find((entry) => entry.pass === true && ok(entry))
+    || entries.find((entry) => entry.kind === 'deepseek' && ok(entry))
+    || entries.find((entry) => entry.kind === 'custom' && entry.pass !== true && ok(entry))
+  return pick ? { entry: pick.id, model: pick.models[0].id, effort: null } : { entry: 'deepseek', model: 'deepseek-flash', effort: null }
+}
+
+// 删一条：DeepSeek 是内置的，删不掉；删的正好是默认时按 fallbackDefault 换一条（不给 usable 就回 DeepSeek）。
+export function removeEntry(catalog, id, { usable } = {}) {
   const base = entriesOf(catalog)
   if (id === 'deepseek') return { ok: false, catalog: base, errors: [t('common.badConfig')], detail: `built-in entry: ${id}` }
   const index = base.entries.findIndex((entry) => entry && entry.id === id)
@@ -270,9 +282,21 @@ export function removeEntry(catalog, id) {
   const entries = base.entries.filter((entry) => entry.id !== id)
   const fallback =
     base.default && base.default.entry === id
-      ? { entry: 'deepseek', model: 'deepseek-flash', effort: null }
+      ? fallbackDefault({ ...base, entries }, usable)
       : base.default
   return { ok: true, catalog: { ...base, entries, default: fallback }, errors: [] }
+}
+
+// 这条线路最后一次「测试」的结果记在条目上（'ok' / 'failed'，别的值就去掉）：DeepSeek 那条也记，换默认时要看
+export function markTested(catalog, id, tested) {
+  const base = entriesOf(catalog)
+  const entries = base.entries.map((entry) => {
+    if (!entry || entry.id !== id) return entry
+    const { lastTest, ...rest } = entry
+    void lastTest
+    return tested === 'ok' || tested === 'failed' ? { ...rest, lastTest: tested } : rest
+  })
+  return { ...base, entries }
 }
 
 // 删一个模型（条目留着）：删掉的就是清单里那个模型 id。

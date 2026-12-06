@@ -132,6 +132,14 @@ test('四个错误码：服务不在 unavailable、不做 unsupported、读不�
   assert.equal(failed.ok, false)
 })
 
+test('太大：套件说出的图太多 / 原件太大，单独一个码 too-large（界面说「表太大」，不说「没转出来」）', { timeout: 120_000 }, async () => {
+  const output = await preview({ error: 'preview failed: output-too-large: RangeError: Raster batch exceeds maxPages after worksheet splitting.' }, { path: 'C:/docs/5000行.xlsx', kind: 'images' })
+  assert.equal(output.code, 'too-large', JSON.stringify(output))
+  assert.equal(output.ok, false)
+  const input = await preview({ error: 'preview failed: input-too-large: the source exceeds the reserved read capacity' }, { path: 'C:/docs/大.docx', kind: 'pdf' })
+  assert.equal(input.code, 'too-large', JSON.stringify(input))
+})
+
 test('dsh 起不来：unavailable（不是含糊的崩）', { timeout: 60_000 }, async () => {
   const result = await preview({ die: true }, { path: 'C:/docs/a.docx', kind: 'pdf' })
   assert.equal(result.ok, false)

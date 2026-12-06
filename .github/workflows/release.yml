@@ -1,22 +1,19 @@
-# 发版流水线：推 v* tag 自动在 Windows 上打包并建 Release；手动触发只出产物（演练），不建 Release。
+# 打包演练：手动触发时在 Windows 上打一个不签名的安装包，连同 sha256 存成附件，不建 Release。
+# 正式发版不在这里跑：0.4.3 起安装包和里面的程序都签名，证书在云端、登录要手机动态码，只能在本机签；
+# 本机打好、签好以后用 build/release.mjs 建 Release（见 build/sign.cjs、build/release.mjs）。
 # 桌伴只跑在 Windows 上（路径不分大小写这些），所以打包机固定 windows-latest。
-# 省着跑：只在 tag 和手动触发时跑；下载的每样东西都按脚本里的 sha256 校验；
-# 不配任何 secret，只用 GitHub 自带的 GITHUB_TOKEN。
+# 下载的每样东西都按脚本里的 sha256 校验；不配任何 secret，只用 GitHub 自带的 GITHUB_TOKEN。
 name: release
 
 on:
-  push:
-    tags:
-      - 'v*'
-  # 手动触发 = 演练：打安装包，但只把安装包和 sha256 存成附件，不建 Release。
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
-  # 发版不打断已经在跑的那一轮。
+  # 不打断已经在跑的那一轮。
   cancel-in-progress: false
 
 defaults:
@@ -61,18 +58,6 @@ jobs:
         run: |
           find test -name '*.test.mjs' -not -path 'test/dsh/*' -not -path 'test/cite/*' -not -name escape.test.mjs -print0 \
             | sort -z | xargs -0 node --test --test-reporter=dot
-
-      # tag 里的版本号必须跟 package.json 的 version 对上，对不上就别发。
-      - name: 核对版本号
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          version=$(node -p "require('./package.json').version")
-          tag_version="${{ github.ref_name }}"
-          tag_version="${tag_version#v}"
-          if [ "$tag_version" != "$version" ]; then
-            echo "tag 里的版本号 $tag_version 跟 package.json 的 version $version 对不上" >&2
-            exit 1
-          fi
 
       # 备 payload：随包 Python、Node、dsh。脚本里每样下载都带 sha256 校验，对不上会自己失败。
       # GitHub 的 bash 里 tar 是 GNU tar，不认 "D:\..." 这种 Windows 路径；
@@ -150,39 +135,8 @@ jobs:
           sha256sum "$exe" > "$exe.sha256"
           cat "$exe.sha256"
 
-      # 推 tag：拿仓库里的发布说明建 Release，把安装包和 sha256 传上去。
-      - name: 建 Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          version=$(node -p "require('./package.json').version")
-          # 预览版（版本号带 -，比如 0.4.1-beta.18）：用正式版那份说明（docs/release-0.4.1.md），建成 prerelease，正文头上说一句是预览版
-          base="${version%%-*}"
-          notes="docs/release-$base.md"
-          if [ ! -f "$notes" ]; then
-            echo "没有发布说明：$notes" >&2
-            exit 1
-          fi
-          # 说明文件第一行是「# 桌伴 x.y.z」，跟 Release 标题重复：去掉这一行和紧跟的空行再当正文
-          body="$RUNNER_TEMP/release-notes.md"
-          : > "$body"
-          pre=()
-          if [ "$version" != "$base" ]; then
-            pre=(--prerelease)
-            printf '> 这是 %s 的预览版（%s），给愿意先试的人用，可能还有问题；正式版发布前还会改。\n> This is a preview of %s (%s) for early testers. It may still have problems and will change before the final release.\n\n' "$base" "$version" "$base" "$version" > "$body"
-          fi
-          sed '1{/^# /d}' "$notes" | sed '/./,$!d' >> "$body"
-          gh release create "${{ github.ref_name }}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "桌伴 $version" \
-            "${pre[@]}" \
-            --notes-file "$body" \
-            dist/*.exe dist/*.sha256
-
       # 演练：只把安装包和 sha256 存成附件，不建 Release。
       - name: 演练：把安装包存成附件
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sidemate-dry-run

@@ -2,14 +2,15 @@
 // 码先拿去问 sidemate 服务器（核码、记这台电脑），问通了才写清单、存钥匙。
 // 码原文只在这里过一下，不进返回值、不进日志。
 
-import { loadCatalog, normalizeEntry, saveCatalog, setDefault } from './catalog.mjs'
+import { fallbackDefault, loadCatalog, normalizeEntry, saveCatalog, setDefault } from './catalog.mjs'
 import { SIDEPASS_BASE_URL, SIDEPASS_ENTRY_ID, SIDEPASS_MODEL_ID, isSidepass, normalizeCode, sidepassEntry } from './sidepass.mjs'
 
 const TIMEOUT_MS = 15_000
 
 // 问服务器：这个码能不能用、什么时候到期。
 // 带上这台电脑的编号、电脑名、版本（passHeaders）：服务器核码的同时把这台电脑记上，算「绑定的电脑」里的一台。
-// 回 { ok: true, until }（until 是到期的秒数，-1 表示不过期），或 { ok: false, kind }：
+// 回 { ok: true, until }（until 是码的 expired_time，-1 表示不过期；码第一次用以前那是「最晚哪天开始用」，
+// 不是权益到期日，界面上的有效期用额度接口的，见 sidepass.mjs 的 passUntil），或 { ok: false, kind }：
 //   bad 码不对或者停用了 · expired 过期了 · limit 已经绑满了电脑 · removed 这台电脑被解除过 · bound 码已经兑换进微信账号 · net 连不上 · other 别的
 export async function checkCode(code, { fetchImpl = fetch, base = SIDEPASS_BASE_URL, headers: extra = {} } = {}) {
   const key = normalizeCode(code)
@@ -60,10 +61,14 @@ export function withSidepass(catalog, { name, keyring, makeDefault = 'if-none' }
   return next
 }
 
-// 退出以后清单长什么样（不写盘）
-export function withoutSidepass(catalog) {
+// 退出以后清单长什么样（不写盘）。默认是通行证的话换到还能用的那条（有密钥、最后一次测试没失败的；
+// 跟删默认那条一样走 fallbackDefault），都用不了才回 DeepSeek（任务窗那时说「通行证退出了」，见 app/task/pass-out.mjs）
+export function withoutSidepass(catalog, { keyring = null } = {}) {
   const next = { ...catalog, entries: (catalog.entries || []).filter((one) => !isSidepass(one)) }
-  if (catalog.default?.entry === SIDEPASS_ENTRY_ID) next.default = { entry: 'deepseek', model: 'deepseek-flash', effort: null }
+  if (catalog.default?.entry === SIDEPASS_ENTRY_ID) {
+    const usable = (id) => { try { return keyring?.has?.(id) === true } catch { return false } }
+    next.default = fallbackDefault(next, usable)
+  }
   return next
 }
 
@@ -90,6 +95,6 @@ function defaultUsable(catalog, keyring) {
 export function logoutSidepass({ files, keyring } = {}) {
   // 钥匙先删（密文挂在清单那一条上），再把条目从清单里拿掉
   try { keyring?.remove?.(SIDEPASS_ENTRY_ID) } catch { /* 钥匙删不掉也不留条目 */ }
-  saveCatalog(files.catalog, withoutSidepass(loadCatalog(files.catalog)))
+  saveCatalog(files.catalog, withoutSidepass(loadCatalog(files.catalog), { keyring }))
   return { ok: true }
 }

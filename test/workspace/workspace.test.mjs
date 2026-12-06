@@ -108,6 +108,8 @@ test('copy keeps the first level, skips env, links, and the wrong type', (t) => 
   if (linked) assert.equal(task.skipped.some(item => item.reason === 'link'), true)
   assert.equal(task.skipped.some(item => item.reason === 'wrong-type' && item.path.endsWith('程序.exe')), true)
   assert.equal(task.skipped.some(item => item.reason === 'not-a-file'), false)
+  // 子文件夹不拷，但记下来、数清里面有几份（对话里要告诉用户「子文件夹里的 N 份没带上」）
+  assert.deepEqual(task.skipped.filter(item => item.reason === 'subfolder').map(item => [basename(item.path), item.count]), [['子目录', 1]])
   assert.equal(readFileSync(outside, 'utf8'), '链接目标-不该出现')
   if (linked) {
     const again = prepareTask({ paths: [linkPath], prompt: '链接', root, now })
@@ -164,6 +166,9 @@ test('a file or a batch over the cap is left out', () => {
   assert.equal(task.copied.length, 1)
   assert.equal(task.copied[0].from, small)
   assert.equal(task.skipped.filter(item => item.reason === 'too-big').map(item => item.path).sort().join(), [also, huge].sort().join())
+  // 单份太大和加起来太大分开记：跟用户说的不一样
+  assert.equal(task.skipped.find(item => item.path === huge).total, undefined)
+  assert.equal(task.skipped.find(item => item.path === also).total, true)
   assert.equal(MAX_FILE_BYTES, 32 * 1024 * 1024)
   assert.equal(MAX_TOTAL_BYTES, 128 * 1024 * 1024)
 })
@@ -213,7 +218,10 @@ test('cleanup keeps the products, clears the copies, and keeps the conversation'
   // 过程目录里的对话记录：留着
   write(join(task.workspace, '.sidemate', 'conversation.json'), '{}')
   write(join(task.workspace, '.sidemate', '临时.txt'), 'x')
+  // 每轮成品早先的版本：留着（旧卡片打开的是它）
+  write(join(task.workspace, '.sidemate', 'versions', '1', '说明.md'), '第一版')
   clearWorkspace(task.workspace, root)
+  assert.equal(readFileSync(join(task.workspace, '.sidemate', 'versions', '1', '说明.md'), 'utf8'), '第一版')
   assert.equal(existsSync(join(task.workspace, '一层')), false)
   if (linked) assert.equal(existsSync(join(task.workspace, '链出去.txt')), false)
   assert.equal(readFileSync(outside, 'utf8'), '不能删')

@@ -361,13 +361,17 @@ test('自己配置的「测试」：只测不存，缺什么先说，测不通�
   const seen = []
   const probe = async (args) => {
     seen.push(args)
-    return args.key === 'good-key-value' ? { ok: true, message: '测试成功' } : { ok: false, kind: 'key', message: '密钥无效 · Si401 错误' }
+    return args.key === 'good-key-value' ? { ok: true, message: '测试成功' } : { ok: false, kind: 'key', message: '密钥不对，看看是不是复制全了 · Si401 错误', raw: 'Authentication Fails (request_id: r-1)' }
   }
   const input = { protocol: 'anthropic', baseUrl: 'https://x.example/v1', key: 'good-key-value', modelId: 'm1', contextWindow: '128000', maxOutput: '8192' }
-  assert.deepEqual(await probeCustom({ input, probe }), { ok: true, message: '测试成功' })
+  assert.deepEqual(await probeCustom({ input, probe }), { ok: true, message: '测试成功', detail: '' })
   assert.deepEqual(seen[0], { protocol: 'anthropic', baseUrl: 'https://x.example/v1', key: 'good-key-value', model: 'm1' })
-  assert.deepEqual(await probeCustom({ input: { ...input, key: 'bad-key-value' }, probe }), { ok: false, message: '密钥无效 · Si401 错误' })
+  // 第一眼一句人话，服务商的原话放 detail（页面收进能展开的「详情」）
+  assert.deepEqual(await probeCustom({ input: { ...input, key: 'bad-key-value' }, probe }), { ok: false, message: '密钥不对，看看是不是复制全了 · Si401 错误', detail: 'Authentication Fails (request_id: r-1)' })
   assert.deepEqual(await probeCustom({ input: { ...input, baseUrl: '' }, probe }), { ok: false, message: '请填写接口地址' })
   assert.equal(seen.length, 2, '缺地址不发请求')
+  // 上下文、最大输出长度不预填（跟设置窗一样）：「测试」用不上这两个数，空着也能测；缺模型 ID 先说
+  assert.equal((await probeCustom({ input: { ...input, contextWindow: '', maxOutput: '' }, probe })).ok, true)
+  assert.deepEqual(await probeCustom({ input: { ...input, modelId: '' }, probe }), { ok: false, message: '请填写模型 ID' })
   assert.equal((await probeCustom({ input, probe: async () => { throw new Error('offline') } })).ok, false)
 })

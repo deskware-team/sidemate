@@ -114,9 +114,10 @@ describe('权限申请交给用户', { concurrency: 1 }, () => {
     const text = `${dumped.stdout}\n${dumped.stderr}`
     assert.equal(dumped.status, 0, text)
     assert.doesNotMatch(text, /did not activate|match no preset/)
-    assert.match(text, /id: approval[\s\S]*?policy: ask/)
-    assert.match(text, /sidemate-workspace:\s*sandbox: workspace-write\s*approval: ask/)
-    assert.match(text, /defaultPreset: sidemate-workspace/)
+    // 审批和沙箱用 dsh 自己的默认：没设 DSH_PERMISSION_MODE 就是工作区可写、越权问用户
+    assert.equal('DSH_PERMISSION_MODE' in launch.env, false)
+    assert.match(text, /id: approval[\s\S]*?'workspace-write'\) ===[\s\S]*?'ask'/)
+    assert.match(text, /workspace-write:\s*sandbox: workspace-write\s*approval: ask/)
     // PowerShell 用 dsh 自己的默认：不再强制指向系统自带的 5.1
     assert.doesNotMatch(text, /pwshPath/)
     assert.equal(text.includes(KEY), false)

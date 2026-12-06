@@ -5,14 +5,14 @@
 import { app, BrowserWindow, Menu, Notification, Tray, ipcMain, screen, shell, systemPreferences } from 'electron'
 import { dotIcon, withDots } from './menu-dot.mjs'
 import { setAppId } from '../main/app-id.mjs'
-import { mix } from './tween.mjs'
+import { createResize } from './resize.mjs'
 import { appendFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bubbleOf, elapsedText } from './bubble.mjs'
 import { cubicBezier } from './ease.mjs'
-import { petMenuTemplate, trayMenuTemplate } from './menu.mjs'
+import { petMenuTemplate, popupPetMenu, trayMenuTemplate } from './menu.mjs'
 import { applyOnTop, createOnTop, onTopFromPlace } from './on-top.mjs'
 import { createRecaller } from './recall.mjs'
 import { readPlace, writePlace } from './place-store.mjs'
@@ -20,7 +20,7 @@ import { createExpect } from './expect.mjs'
 import { watchNear } from './near.mjs'
 import { watchBusy } from './busy.mjs'
 import { trayIcon } from './tray-icon.mjs'
-import { coversDisplay, watchForeground } from './foreground.mjs'
+import { coversDisplay, lastFrontWindow, readForeground, readyUser32, setIslandWindow, watchForeground } from './foreground.mjs'
 import { INTRO_LINE, introAlive, introTiming } from './intro.mjs'
 import { centerX, displayAt, dragBounds, dragGrab, dropScene, expandedBounds, restorePlace, topStrip } from './place.mjs'
 import { onCollapse, onExpand, onHover, onStateChange } from './scene.mjs'
@@ -41,13 +41,12 @@ import { startTestHook } from './test-hook.mjs'
 
 const dir = dirname(fileURLToPath(import.meta.url))
 const easeOut = cubicBezier(...theme.curveOut)
-const easeIn = cubicBezier(...theme.curveIn)
 
 let pet, tray, logFile, rest = null, dragTimer = null, dragging = false, grab = null
 let leaveTimer = null, hoverTimer = null
 let introBusy = null, introGen = 0, introPhase = 'idle', introTimers = [], state = createState()
 let openTask = () => {}, toggleTask = () => 'opened', openSettings = () => {}
-let scene = 'strip', bubbleWidth = 0, animTimer = null, stopWatch = null, lineHoldUntil = 0
+let scene = 'strip', bubbleWidth = 0, stopWatch = null, lineHoldUntil = 0
 let rendererReady = false
 let workSince = 0, workTimer = null
 let topper = null
@@ -151,13 +150,17 @@ function syncNewsDot() {
 // 「新闻订阅」子菜单：右键菜单弹出来那一刻现算。整个是一项，子菜单里才是主题。
 // 有没看的主题前面一个红点（不写「● 新」那几个字）：模板里标 dot，这里换成图标；
 // 哪个主题有新的，「新闻订阅」这一项前面也亮一个，一眼看得到
+// 这次右键菜单里点的项开了窗（任务窗、设置）：菜单收起来就别把前台还回去（见 ./menu.mjs 的 keep）
+let menuOpened = false
+const opening = (fn) => (...args) => { menuOpened = true; return fn(...args) }
+
 function newsMenu() {
   if (!newsEntry) return null
   const submenu = withDots(newsEntry.menu({
     today: todayString(new Date()),
-    onOpenIssue: (topicId, date) => { log('menu', { item: 'news-issue', topicId, date }); newsOpen({ topicId, date }) },
-    onMore: (topicId) => { log('menu', { item: 'news-more', topicId }); newsMore(topicId) },
-    onManage: () => { log('menu', { item: 'news-manage' }); openSettings('news') },
+    onOpenIssue: opening((topicId, date) => { log('menu', { item: 'news-issue', topicId, date }); newsOpen({ topicId, date }) }),
+    onMore: opening((topicId) => { log('menu', { item: 'news-more', topicId }); newsMore(topicId) }),
+    onManage: opening(() => { log('menu', { item: 'news-manage' }); openSettings('news') }),
   }))
   return { label: t('menu.news'), submenu, ...(submenu.some((one) => one.icon) ? { icon: dotIcon() } : {}) }
 }
@@ -228,7 +231,8 @@ function targetBounds() {
   if (scene === 'tray') return expandedBounds(rest, dropWidth(), work)
   if (scene === 'line') {
     const width = theme.lineWidth
-    return { ...topStrip(rest.x + (rest.width - width) / 2, work, width, theme.lineHeight), y: work.y }
+    // 全屏程序把任务栏也盖住了：把手挂在整块屏的顶边（任务栏在上面时工作区从 56 起，挂在那就悬在画面中间）
+    return { ...topStrip(rest.x + (rest.width - width) / 2, work, width, theme.lineHeight), y: homeDisplay().bounds.y }
   }
   if (scene === 'expanded') return expandedBounds(rest, expandedWidth(), work)
   return topStrip(rest.x, work, rest.width, rest.height)
@@ -244,80 +248,76 @@ function dropWidth() {
   return bubbleBoxWidth(Math.ceil(t('desk.dropHere').length * theme.font * 1.08))
 }
 
-function animateTo(to, duration, easing, done) {
-  clearInterval(animTimer)
-  animTimer = null
-  if (!pet || pet.isDestroyed()) return
-  if (stillMotion() || !duration) {
-    pet.setBounds(to)
-    done?.()
-    return
-  }
-  const from = pet.getBounds()
-  const started = Date.now()
-  animTimer = setInterval(() => {
-    const t = Math.min(1, (Date.now() - started) / duration)
-    pet.setBounds(mix(from, to, easing(t)))
-    if (t < 1) return
-    clearInterval(animTimer)
-    animTimer = null
-    pet.setBounds(to)
-    done?.()
-  }, 8) // Windows 计时器一格 15.6ms：写 16 会隔两格才改一次窗口（眼睛跟着一顿一顿），写 8 每格都改
+// 窗口的开合：长开一次开到位、收窄等页面演完再一次缩（整条岛错位一帧的根治，见 resize.mjs）
+const resize = createResize({ getWindow: () => pet, still: stillMotion })
+
+// 场景消息带上这次要长到的宽（页面里 --strip-w 用）：接文件的托有多宽只有这里算得出，
+// 干脆每个场景都带过去，页面不用自己再算一份。snap：贴着屏幕边长开（居中长会跳位）
+// 和要立刻落位的那一下，页面里不过渡、直接到位。
+// 现在的窗口没对着小岛居中（贴边长开时被挡回屏幕里）也算：从那儿居中收窄会先往中间缩、再跳回边上
+function scenePayload(next, to, options = {}) {
+  const mid = rest.x + rest.width / 2
+  const centered = (b) => Math.abs(b.x + b.width / 2 - mid) <= 1 // 留 1px：缩放取整
+  const now = pet && !pet.isDestroyed() ? pet.getBounds() : to
+  const snap = options.immediate === true || !centered(to) || !centered(now)
+  return { scene: next, w: to.width, snap }
 }
 
 function applyScene(next, options = {}) {
   const changed = scene !== next
   const before = scene
   scene = next
+  const to = targetBounds()
+  const payload = scenePayload(next, to, options)
   if (changed) {
-    send('pet:scene', { scene: next })
+    send('pet:scene', payload)
     if (next === 'tray') log('expand', { scene: next })
     else if (before === 'tray') log('collapse', { scene: next })
   }
-  const to = targetBounds()
   // 细线变回来的时候再说一遍层级
   if (next === 'strip' && before === 'line') refreshTop()
-  if (options.immediate) {
-    animateTo(to, 0, easeOut)
-    return
-  }
+  // 窗口：长开一次开到位；收窄（收起、收成细线）等页面里的动画演完再一次缩回去；页面直接到位（snap）的窗口也不等
   const duration = next === 'expanded' ? theme.expandMs : next === 'strip' ? theme.collapseMs : theme.sceneMs
-  animateTo(to, duration, next === 'strip' ? easeIn : easeOut)
+  resize.fit(to, options.immediate || payload.snap ? 0 : duration)
 }
 
 function expand() {
   if (!onExpand(scene).expand) return
   scene = 'expanded'
-  send('pet:scene', { scene })
-  if (!bubbleWidth) {
-    animateTo(targetBounds(), 0, easeOut)
-    return
-  }
-  animateTo(targetBounds(), theme.expandMs, easeOut)
+  const to = targetBounds()
+  send('pet:scene', scenePayload(scene, to))
+  // 没量过字就先开到跟小岛一样宽的那条；量完（pet:measure）会再开到真宽
+  resize.fit(to, theme.expandMs)
 }
 
 function collapse() {
   if (!onCollapse(scene).collapse) return
   scene = 'strip'
-  send('pet:scene', { scene })
-  animateTo(targetBounds(), theme.collapseMs, easeIn, () => relayoutTask())
+  const to = targetBounds()
+  const payload = scenePayload(scene, to)
+  send('pet:scene', payload)
+  // 页面里先把岛收窄（CSS），演完窗口再一次缩回去（贴边的直接到位、不等）；任务窗在窗口落定后重摆
+  resize.fit(to, payload.snap ? 0 : theme.collapseMs, () => relayoutTask())
 }
 
 function showMenu() {
   log('menu-open')
+  menuOpened = false
   // 菜单开着的时候任务窗别往最前面提（见 app/main/menu-state.mjs）
-  trackMenu(Menu.buildFromTemplate(petMenuTemplate({
+  const menu = trackMenu(Menu.buildFromTemplate(petMenuTemplate({
     news: newsMenu(),
     onTop: topper ? topper.onTop : true,
     onToggleOnTop: (value) => {
       log('menu', { item: t('menu.onTop'), onTop: value })
       setTop(value)
     },
-    onNewTask: () => { log('menu', { item: t('menu.newTask') }); taskOpened({ fresh: true }) },
-    onSettings: () => { log('menu', { item: t('menu.settings') }); openSettings() },
+    onNewTask: opening(() => { log('menu', { item: t('menu.newTask') }); taskOpened({ fresh: true }) }),
+    onSettings: opening(() => { log('menu', { item: t('menu.settings') }); openSettings() }),
     onQuit: () => app.quit(),
-  }))).popup({ window: pet })
+  })))
+  // 菜单归小岛这个窗口管：所属窗口不是前台时 Windows 上弹不出来（见 app/pet/menu.mjs）
+  // 弹失败记一行就算了，别让异常从 IPC 处理里冒到主进程把桌伴带走
+  try { popupPetMenu({ window: pet, menu, user32: readyUser32(), before: lastFrontWindow(), keep: () => menuOpened }) } catch (error) { log('menu-failed', { error: error?.message || '' }) }
 }
 
 // 托盘单击：把小岛叫回最前
@@ -419,6 +419,7 @@ function createWindow() {
   // 建窗时只说了要不要置顶，层级在这儿补上
   refreshTop()
   pet.once('ready-to-show', () => { pet.showInactive(); refreshTop() })
+  setIslandWindow(pet.getNativeWindowHandle())
   // 别的置顶窗一被激活，小岛就被压下去：窗口自己动的时候再说一遍层级
   pet.on('focus', refreshTop)
   // 露脸：页面里的定时器重新排，看你的轮询也重新开
@@ -428,7 +429,7 @@ function createWindow() {
 
 // 首次运行的小岛出场：
 // 小岛放到顶边正中，从顶边上方 30px 滑到贴顶，320ms，出来曲线；
-// 滑的时候眼睛往上看，落定眨一下换睁眼；停 0.3 秒冒一行「把文件拖给我试试」；
+// 滑的时候眼睛往上看，落定眨一下换睁眼；停 0.3 秒冒一行「你好，我是桌伴」；
 // 停 6 秒或鼠标离开就收回。只放这一次。
 export function playIntro() {
   if (!pet) return Promise.resolve()
@@ -444,7 +445,7 @@ export function playIntro() {
   rest = { x: centerX(work, theme.island), y: work.y, width: theme.island, height: theme.height }
   scene = 'strip'
   introPhase = 'slide'
-  send('pet:scene', { scene })
+  send('pet:scene', scenePayload(scene, targetBounds()))
   const top = targetBounds()
   // 页面还没好就先等一下，别把出场动画丢了
   whenReady(gen, () => {
@@ -460,7 +461,7 @@ export function playIntro() {
     // 从顶边上方 30px 滑到贴顶
     pet.setBounds({ ...top, y: top.y + introTiming.fromOffset })
     send('pet:intro', { phase: 'slide' })
-    animateTo(top, introTiming.slideMs, easeOut)
+    resize.slide(top, introTiming.slideMs, easeOut)
     introTimers.push(setTimeout(() => {
       if (!introAlive(gen, introGen, introBusy)) return
       introPhase = 'land'
@@ -493,6 +494,11 @@ function showIntroLine(gen, tries = 0) {
     if (scene === 'expanded') collapse()
     introPhase = 'idle'
   }, introTiming.holdMs))
+}
+
+// 新手引导要开始了：开场那一行还张着就先收回小条（鼠标再停上去照常会张开）
+function endIntro() {
+  if (introPhase === 'hold' && scene === 'expanded') collapse()
 }
 
 function whenReady(gen, cb) {
@@ -565,6 +571,8 @@ function bind() {
     })
   })
   ipcMain.on('pet:hover', () => {
+    // 鼠标进小岛时顺手记一次前台（盯前台 700ms 才问一次：Alt+Tab 完马上右键，菜单收起会还给上一个程序）
+    try { readForeground(readyUser32()) } catch { /* 问不到就用盯前台记的 */ }
     if (introBusy) return
     if (scene === 'line') {
       // 细线被碰一下就变回来
@@ -594,7 +602,7 @@ function bind() {
     if (!Number.isFinite(width) || width === bubbleWidth) return
     bubbleWidth = width
     // 已经张开了就跟着改宽度，一改完字就放得下；别一边拉宽一边裁字
-    if (scene === 'expanded') animateTo(targetBounds(), 0, easeOut)
+    if (scene === 'expanded') resize.set(targetBounds())
   })
   ipcMain.on('pet:drag-start', () => {
     if (scene === 'tray' || introBusy) return
@@ -606,7 +614,7 @@ function bind() {
     grab = dragGrab(scene, point, pet.getBounds(), theme.island)
     if (scene !== 'strip') {
       scene = 'strip'
-      send('pet:scene', { scene })
+      send('pet:scene', scenePayload(scene, targetBounds()))
     }
     clearInterval(dragTimer)
     dragTimer = setInterval(tickDrag, 16)
@@ -620,9 +628,10 @@ function bind() {
     const next = dragBounds(point, grab, { work, island: theme.island })
     scene = 'strip'
     rest = { ...rest, x: next.x, y: next.y }
-    send('pet:scene', { scene })
+    send('pet:scene', scenePayload(scene, targetBounds()))
     // 拖完了：小岛落定，任务窗跟着重摆一次（拖动中不重摆，免得一路抖）
-    animateTo(targetBounds(), theme.collapseMs, easeIn, () => relayoutTask())
+    resize.set(targetBounds())
+    relayoutTask()
     grab = null
     savePlace()
     log('drag-end', { bounds: pet.getBounds(), scene })
@@ -679,7 +688,7 @@ function bind() {
   })
   ipcMain.on('pet:menu', showMenu)
   ipcMain.on('pet:action', (_event, payload) => {
-    const id = payload?.id
+    const id = typeof payload === 'string' ? payload : payload?.id
     log('action', { id })
     if (id === 'open') {
       // 成品留在任务文件夹里：在资源管理器里选中这份文件
@@ -687,7 +696,8 @@ function bind() {
       taskOpened(heldTask(state))
       return
     }
-    if (id === 'settings') openSettings()
+    // 通行证退出了的「重新登录」开通行证页
+    if (id === 'settings' || id === 'pass') openSettings(id === 'pass' ? 'user' : undefined)
   })
   // 页面量好那一行、准备好了：这时才把小岛张开
   ipcMain.on('pet:intro-line', () => {
@@ -703,19 +713,27 @@ function tickDrag() {
   const work = displayAt(screen, point).workArea
   const next = dragBounds(point, grab, { work, island: theme.island })
   rest = { ...rest, x: next.x, y: next.y }
-  animateTo(targetBounds(), 0, easeOut)
+  resize.set(targetBounds())
 }
 
 // 小岛大小那档变了：沿用字号那套把整套尺寸按比例重算（窗口、眼睛、冒的那行字、红点），
 // 还是吸在屏顶、横向中心不跑；位置重存，任务窗垂下来跟着对（它每次现算小岛的位置）
+// 换小岛大小时按这个中心摆：窗口坐标取整，每换一次按取整后的中心算会一点点往右漂（来回切几次偏几像素）
+let scaleCenter = null
+
 function applyIslandScale(scale) {
   applyFont(BASE.font * scale)
   if (!pet || pet.isDestroyed() || !rest) return
   const work = area()
-  const center = rest.x + rest.width / 2
+  const now = rest.x + rest.width / 2
+  // 中间没被拖走（差不到 1 像素）就接着用上次那个没取整的中心
+  const center = scaleCenter !== null && Math.abs(scaleCenter - now) < 1 ? scaleCenter : now
+  scaleCenter = center
   rest = topStrip(center - theme.island / 2, work, theme.island, theme.height)
-  send('pet:layout', { font: theme.font })
-  animateTo(targetBounds(), 0, easeOut)
+  const to = targetBounds()
+  // 页面里整套尺寸跟着换，条一落到位不过渡：窗口也一次摆到位
+  send('pet:layout', { font: theme.font, w: to.width })
+  resize.set(to)
   // 小岛大小变了：小岛的位置和高度都变了，任务窗跟着重摆（缝 0）
   relayoutTask()
   savePlace()
@@ -799,7 +817,7 @@ export function startPet(options) {
   })
   app.on('before-quit', () => {
     clearInterval(dragTimer)
-    clearInterval(animTimer)
+    resize.stop()
     clearInterval(workTimer)
     clearIntroTimers()
     stopScaleWatch()
@@ -828,7 +846,7 @@ export function startPet(options) {
   // refreshTop：任务窗收起来了，小岛再说一遍层级
   // newsAlert(pending)：有没看的早报在等（壳那边算好传进来），这边管红点什么时候亮
   // newsWorking(name)：手动生成的新闻在跑（name 是主题名，跑完给空串）
-  return { ingest: apply, playIntro, getState: () => state, anchor, clearHeld: resetHeld, refreshTop, newsAlert: setNewsAlert, newsWorking: setNewsWorking }
+  return { ingest: apply, playIntro, endIntro, getState: () => state, anchor, clearHeld: resetHeld, refreshTop, newsAlert: setNewsAlert, newsWorking: setNewsWorking, trayBounds: () => tray?.getBounds?.() ?? null, tucked: () => scene === 'line', log }
 }
 
 // 有没看的早报来了 / 都看完了：亮不亮红点在这里定（正在干活的等活干完）

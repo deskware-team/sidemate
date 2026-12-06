@@ -5,7 +5,7 @@ import { appRoot, appPaths, taskFolderName, taskLayout } from '../paths.mjs'
 // 工作区和原件。每个任务在 %LOCALAPPDATA%\sidemate\tasks 下自己一个文件夹（名字是 14 位数字），
 // dsh 只在那里干活，绝不把用户的文件夹当工作区。
 // 原件只拷副本进来（拷进任务文件夹里的 received\），一个字不动，也不盯着它变没变。
-// 干活的程序写不出工作区，靠的是 dsh 自己的沙箱（app/dsh/ask.patch.yml 定成只许写工作区）。
+// 干活的程序写不出工作区，靠的是 dsh 自己的沙箱（默认只许写工作区）。
 // 顺序：prepareTask → 驱动层起进程 → 收场（成品留在任务文件夹根目录）。用户收完再 clearWorkspace。
 // 清目录逐个删。dsh 改过权限以后，一次删一整棵会报成功，其实还在。
 
@@ -92,7 +92,7 @@ function judge(path, limits) {
   }
   // 符号链接和目录联接不拷。硬链接看起来像普通文件，拷走的是内容，链接关系不进工作区。
   if (st.isSymbolicLink()) return { take: 'skip', reason: 'link' }
-  if (!st.isFile()) return { take: 'skip', reason: 'not-a-file' }
+  if (!st.isFile()) return { take: 'skip', reason: 'not-a-file', dir: st.isDirectory() }
   const name = basename(path)
   if (name.toLowerCase() === '.env') return { take: 'skip', reason: 'env-file' }
   // Word / WPS 开着文档时的临时文件（~$开头、.~开头）：不拷
@@ -113,6 +113,24 @@ function uniqueName(dir, name) {
   throw new Error('too many files with the same name')
 }
 
+// 子文件夹里有几份文件（数到上限就停：掉线的网络盘、很深的目录别数太久）
+const COUNT_MAX = 1000
+function countFiles(dir) {
+  let count = 0
+  const stack = [dir]
+  while (stack.length && count < COUNT_MAX) {
+    const here = stack.pop()
+    let names = []
+    try { names = readdirSync(here, { withFileTypes: true }) } catch { continue }
+    for (const one of names) {
+      if (one.isSymbolicLink()) continue
+      if (one.isDirectory()) stack.push(join(here, one.name))
+      else if (one.isFile()) count += 1
+    }
+  }
+  return Math.min(count, COUNT_MAX)
+}
+
 function copyIn(entries, workspace, limits, reportDirs) {
   const copied = []
   const skipped = []
@@ -120,11 +138,17 @@ function copyIn(entries, workspace, limits, reportDirs) {
   for (const path of entries) {
     const decision = judge(path, limits)
     if (decision.take === 'skip') {
-      if (reportDirs || decision.reason !== 'not-a-file') skipped.push({ path, reason: decision.reason })
+      // 拖进来的文件夹只收第一层：子文件夹不拷，但记下里面有几份（原来连记都不记，模型说「共 15 份」）
+      if (!reportDirs && decision.reason === 'not-a-file') {
+        if (decision.dir) skipped.push({ path, reason: 'subfolder', count: countFiles(path) })
+        continue
+      }
+      skipped.push({ path, reason: decision.reason })
       continue
     }
+    // 这一份不大，是前面几份加起来到顶了：跟单份太大说的不一样
     if (used + decision.size > limits.maxTotalBytes) {
-      skipped.push({ path, reason: 'too-big' })
+      skipped.push({ path, reason: 'too-big', total: true })
       continue
     }
     const to = join(workspace, uniqueName(workspace, basename(path)))
@@ -276,7 +300,7 @@ export function clearWorkspace(dir, root = appRoot()) {
   }
 }
 
-// 过程目录：对话记录留着，别的过程文件删掉
+// 过程目录：对话记录和每轮成品早先的版本（versions\，旧卡片打开的是它，见 app/task/outputs.mjs）留着，别的过程文件删掉
 function clearProcessDir(dir, keep) {
   let names = []
   try {
@@ -286,7 +310,7 @@ function clearProcessDir(dir, keep) {
   }
   for (const name of names) {
     const path = join(dir, name)
-    if (resolve(path) === resolve(keep)) continue
+    if (resolve(path) === resolve(keep) || name === 'versions') continue
     removeTree(path)
   }
 }

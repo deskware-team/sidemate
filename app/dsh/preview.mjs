@@ -7,9 +7,11 @@ import { appRoot } from '../paths.mjs'
 import { daemonFor } from './daemon.mjs'
 import { PREVIEW_METHOD } from './steer-plugin.mjs'
 
-// 插件回的错分到四个码上（原文 detail 照带出去）：
+// 插件回的错分到五个码上（原文 detail 照带出去）：
 //   unavailable：服务不在（这个 dsh 没挂 office-kit，或进程本身起不来）；
-//   unsupported：这件事不做（kind / path 不对、格式不支持、文件太大）；
+//   unsupported：这件事不做（kind / path 不对、格式不支持）；
+//   too-large：太大（原件超过套件的读取上限，或者渲出来的图超过一次的上限——比如 5000 行的表切完超过 20 张）；
+//     界面上说「表太大」，不说「没转出来」；
 //   unreadable：文件读不了；
 //   failed：转换本身失败。
 function previewCodeOf(error) {
@@ -18,7 +20,9 @@ function previewCodeOf(error) {
   if (/^(kind must be|path is required)/.test(text)) return 'unsupported'
   if (/^(cannot read the file|not a regular file)/.test(text)) return 'unreadable'
   // 套件自己的码（OfficeKitError：preview failed: <code>: <原文>）
-  if (/^(unsupported-format|input-too-large)/.test(text.replace(/^preview failed: /, ''))) return 'unsupported'
+  const kit = text.replace(/^preview failed: /, '')
+  if (/^(input-too-large|output-too-large)/.test(kit)) return 'too-large'
+  if (/^unsupported-format/.test(kit)) return 'unsupported'
   if (error?.crashLoop === true || /^dsh (is not running|stopped|keeps crashing)/.test(text)) return 'unavailable'
   return 'failed'
 }

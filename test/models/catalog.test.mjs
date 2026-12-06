@@ -10,8 +10,10 @@ import {
   addCustom,
   defaults,
   entryDetail,
+  fallbackDefault,
   limitOf,
   loadCatalog,
+  markTested,
   normalizeModel,
   removeEntry,
   saveCatalog,
@@ -310,6 +312,32 @@ test('删掉默认条目后默认回到 DeepSeek', () => {
   assert.equal(removed.ok, true)
   assert.equal(removed.catalog.entries.some((item) => item.id === 'custom'), false)
   assert.deepEqual(removed.catalog.default, { entry: 'deepseek', model: 'deepseek-flash', effort: null })
+})
+
+test('删掉默认条目：换到还能用的一条，先通行证，再有密钥的；没测通的不接；都用不了才回 DeepSeek（P1-1）', () => {
+  const pass = { ...defaults(), entries: [...defaults().entries, sidepassEntry('桌伴通行证')] }
+  const two = addCustom(addCustom(pass, customEntry()).catalog, { ...customEntry(), name: '第二条', models: [{ id: 'm2' }] })
+  const picked = setDefault(two.catalog, { entry: 'custom', model: 'm1', effort: null })
+  // 通行证登着：落到通行证（DeepSeek 没密钥）
+  const keys = new Set(['sidepass', 'custom-2', 'custom'])
+  const toPass = removeEntry(picked.catalog, 'custom', { usable: (id) => keys.has(id) })
+  assert.deepEqual(toPass.catalog.default, { entry: 'sidepass', model: 'deepseek-flash', effort: null })
+  // 没登通行证：DeepSeek 有密钥先 DeepSeek，没有就落到有密钥的自定义
+  keys.delete('sidepass')
+  keys.add('deepseek')
+  assert.equal(removeEntry(picked.catalog, 'custom', { usable: (id) => keys.has(id) }).catalog.default.entry, 'deepseek')
+  keys.delete('deepseek')
+  assert.equal(removeEntry(picked.catalog, 'custom', { usable: (id) => keys.has(id) }).catalog.default.entry, 'custom-2')
+  // 设置里「没测通，先存下了」的 DeepSeek 错密钥不接
+  keys.add('deepseek')
+  const failed = markTested(picked.catalog, 'deepseek', 'failed')
+  assert.equal(failed.entries.find((one) => one.id === 'deepseek').lastTest, 'failed')
+  assert.equal(removeEntry(failed, 'custom', { usable: (id) => keys.has(id) }).catalog.default.entry, 'custom-2')
+  // 都用不了：回 DeepSeek（模型页顶上提醒）
+  assert.deepEqual(fallbackDefault(failed, () => false), { entry: 'deepseek', model: 'deepseek-flash', effort: null })
+  // 测通了、没测过：记的那一笔跟着换、去掉
+  assert.equal(markTested(failed, 'deepseek', 'ok').entries.find((one) => one.id === 'deepseek').lastTest, 'ok')
+  assert.equal('lastTest' in markTested(failed, 'deepseek', '').entries.find((one) => one.id === 'deepseek'), false)
 })
 
 test('设默认要条目模型都在，档位要模型支持', () => {

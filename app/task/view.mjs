@@ -2,9 +2,10 @@
 // 只算，不碰窗口和文件。字都在 app/copy，路径名字的小工具在 ./paths.mjs。
 
 import { join } from 'node:path'
-import { baseName, fitName } from './paths.mjs'
+import { baseName, fitName, fitPath, key } from './paths.mjs'
 import { appPaths } from '../paths.mjs'
 import { pendingFiles } from './pending.mjs'
+import { chipNote, whyText } from './skipped.mjs'
 import { t } from '../copy/copy.mjs'
 // 静了多久算「没动静」：跟后台报 pulse 的那个数一致
 import { QUIET_MS } from '../dsh/pulse.mjs'
@@ -23,36 +24,43 @@ const publicItem = (one) => ({
 
 // 小签的样子：贴的那头告诉了 kind 就照它（贴的图 / 贴的长文字），
 // 没告诉的（拖进来的文件）自己按扩展名认图。贴的长文字能改回文字。
-// lock：干活中这一轮带着的文件锁住不弹菜单；干活中挂上、还没发出去的照样能去掉
+// lock：干活中这一轮带着的文件锁住不弹菜单；干活中挂上、还没发出去的照样能去掉。
+// off：拖进来就看得出收不下（类型不认、太大）：灰着，第二行写原因（还能去掉）
 function tagOf(entry, lock) {
-  const kind = entry.kind === 'text' ? 'text' : IMAGE_EXT.test(entry.name) ? 'image' : ''
+  const why = entry.skip ? whyText(entry.skip) : ''
+  const kind = why ? '' : entry.kind === 'text' ? 'text' : IMAGE_EXT.test(entry.name) ? 'image' : ''
   return {
     path: entry.path,
     name: entry.name,
     label: fitName(entry.name, 16),
     kind,
-    sub: kind === 'text' ? (entry.sub || '') : kind === 'image' ? t('tag.image') : '',
+    sub: why || (kind === 'text' ? (entry.sub || '') : kind === 'image' ? t('tag.image') : ''),
     thumb: kind === 'image',
     restore: kind === 'text',
     lock,
+    off: Boolean(why),
   }
 }
 
-// 产出卡那一行：写这张卡是「文件生成」还是「文件变动」，有几页就再写几页。不写钱、不写用量
-function cardOf(c) {
+// 产出卡那一行：写这张卡是「文件生成」「文件变动」还是「没做完」，有几页就再写几页。不写钱、不写用量
+const CARD_TITLE = { made: 'output.made', changed: 'output.changed', partial: 'output.partial' }
+// newer：同一个文件后面又出过卡（被覆盖了）。这张旧卡指着当时拷下的那一版（预览、另存为、拖出去都拿这一份）；
+// 没拷（太大）、拷下的已经被清掉了的还指着根上那份。最新那张一直指着根上那份
+function cardOf(c, newer = false, exists = () => true) {
   const pages = c.pages == null || c.pages === '' ? '' : t('output.pages', { count: c.pages })
-  // 卡的标题：模型交稿的写「文件生成」，只是文件动了的写「文件变动」
-  const title = c.kind === 'changed' ? t('output.changed') : t('output.made')
+  // 卡的标题：新写出来的写「文件生成」，交过以后又改了的写「文件变动」，停下时已经写出来的写「没做完」
+  const kind = CARD_TITLE[c.kind] ? c.kind : 'made'
+  const title = t(CARD_TITLE[kind])
   return {
     id: c.id,
     name: c.name,
     // 标题是「文件生成」/「文件变动」；文件名单独一行
     label: title,
-    path: c.to,
+    path: newer && c.keep && exists(c.keep) ? c.keep : c.to,
     line: pages ? `${fitName(c.name, 30)} · ${pages}` : fitName(c.name, 30),
     old: !!c.old,
     round: c.round,
-    kind: c.kind === 'changed' ? 'changed' : 'made',
+    kind,
   }
 }
 
@@ -84,6 +92,8 @@ function filesOf(files, options = {}) {
       thumb: kind === 'image',
       // 没有拷贝的（压根没拷进去）也算不在了
       missing: !path || !there,
+      // 没收下的（太大、读不了）：灰着那块鼠标停上去写为什么
+      note: !path && entry.skip ? chipNote(entry.skip) : '',
     }
   })
 }
@@ -91,8 +101,18 @@ function filesOf(files, options = {}) {
 // 改文件的工具：write、edit、apply_patch、str_replace_editor 都是动文件，不是跑命令
 const FILE_ACTIONS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor'])
 
-// 权限卡上那句话：是什么操作、哪个文件（跑命令的那些给命令）
-// 第二行是模型自己给的理由（有才显示）
+// 命令要做的事认得出来（app/dsh/permission.mjs 的 commandGist）：删除 / 改动 / 运行 哪个文件
+const GIST = { delete: 'perm.delete', change: 'perm.change', run: 'perm.launch' }
+function gistOf(p) {
+  const files = Array.isArray(p.files) ? p.files.filter((f) => typeof f === 'string' && f) : []
+  if (!GIST[p.act] || !files.length) return ''
+  const first = fitPath(files[0], 48)
+  const file = files.length > 1 ? t('perm.several', { file: first, count: files.length }) : first
+  return t(GIST[p.act], { file })
+}
+
+// 权限卡：先一句人话（写文件的工具：要写入哪个文件；跑命令的：删除 / 改动 / 运行什么，认不出就「要执行命令」），
+// 第二行是模型自己给的理由（有才显示），跑命令的整段命令收在能展开的一块里，写共几行
 function permissionOf(one) {
   const p = one && typeof one === 'object' ? one : {}
   const action = typeof p.action === 'string' ? p.action : ''
@@ -100,12 +120,15 @@ function permissionOf(one) {
   const file = FILE_ACTIONS.has(action)
   const verb = action === 'write' ? t('perm.write') : file ? t('perm.edit') : t('perm.run')
   const where = file ? (p.outside ? t('perm.outside') : t('perm.inside')) : ''
-  const text = file ? `${verb}${where}${target}` : target ? t('perm.command', { command: target }) : verb
+  const command = file ? '' : target
+  const text = file ? `${verb}${where}${target}` : gistOf(p) || verb
   const reason = typeof p.justification === 'string' ? p.justification : ''
   return {
     id: typeof p.id === 'string' ? p.id : '',
     text,
     reason: reason ? t('perm.reason', { reason }) : '',
+    command,
+    more: command ? t('perm.lines', { count: command.split(/\r?\n/).length }) : '',
   }
 }
 
@@ -218,7 +241,9 @@ export function toTaskView(state, options = {}) {
     // 开工以后胶囊上照样写「任务列表」（点开是历史下拉）；任务文件夹的路径只在停上去的提示里，小图标打开它
     path = { text: t('top.tasks'), title: state.place.dir, open: state.place.dir }
   }
-  const cards = state.cards.map(cardOf)
+  // 卡是新的排在前面：前面有同一个文件的卡，这张就是旧的
+  const exists = typeof options.exists === 'function' ? (p) => options.exists(p) === true : () => true
+  const cards = state.cards.map((c, i) => cardOf(c, state.cards.slice(0, i).some((n) => n.to && key(n.to) === key(c.to)), exists))
   // 顶栏那个「预览」按钮：这次对话有成品或材料才显示（主进程算好，页面只管显示）
   const preview = options.preview && typeof options.preview.path === 'string' ? options.preview : { path: '', count: 0 }
   // 输入框上面的小签只摆下一句会带的（发出去的在气泡里，这里只放发送前的）：
@@ -247,6 +272,10 @@ export function toTaskView(state, options = {}) {
     },
     tags,
     remind,
+    // 新用户第一次打开、对话还空着：几个能点的例子，点了填进输入框（不替用户发）
+    starter: options.starter === true && phase === 'empty' && !state.flow.length && !state.files.length
+      ? { title: t('starter.title'), items: [t('starter.news'), t('starter.word'), t('starter.ppt')] }
+      : null,
     // 输入框上方那一条：报错横幅或提示
     banner: bannerOf(state),
     flow: state.flow.map(publicItem),
@@ -256,6 +285,8 @@ export function toTaskView(state, options = {}) {
     bottom: { cards },
     labels: {
       addFile: t('input.fileLabel'), send: t('input.send'), stop: t('input.stop'), latest: t('flow.latest'), aiLabel: t('flow.aiLabel'),
+      // 只挂了文件不打字时替用户发的那句；长消息折起来的「展开」「收起」
+      filesOnly: t('input.filesOnly'), unfold: t('flow.unfold'), fold: t('flow.fold'),
       continue: t('input.continueLabel'),
       reveal: t('output.reveal'), saveAs: t('output.saveAs'), retry: t('output.retry'),
       settings: t('desk.goSettings'), newTask: t('top.newTask'),
@@ -269,6 +300,7 @@ export function toTaskView(state, options = {}) {
       installYes: t('install.yes'), installNo: t('install.no'),
       // 权限卡：标题和三个按钮
       permTitle: t('perm.title'), permOnce: t('perm.once'), permAlways: t('perm.always'), permReject: t('perm.reject'),
+      permAlwaysNote: t('perm.alwaysNote', { always: t('perm.always') }),
     },
   }
 }

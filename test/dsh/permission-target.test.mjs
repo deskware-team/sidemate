@@ -1,20 +1,69 @@
-// 权限卡上给用户看的那一行：写文件的工具给路径，跑命令的给命令（只留第一行），
+// 权限卡上给用户看的东西：写文件的工具给路径，跑命令的给整段命令（卡上收在能展开的一块里），
+// 能认出来的再给一句人话（删除 / 改动任务文件夹外的哪个文件、运行哪个程序），
 // 模型自己给的理由（justification）带上，太长截掉。
 // 这些是纯逻辑，不用起 dsh。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { outsideWorkspace, permissionReason, permissionTarget } from '../../app/dsh/permission.mjs'
+import { commandGist, createPermissionDesk, outsideWorkspace, permissionReason, permissionTarget } from '../../app/dsh/permission.mjs'
 
-test('卡上那句话：写文件的给路径，跑命令的给命令', () => {
+const WS = 'C:\\Users\\slow\\AppData\\Local\\sidemate\\tasks\\20261203024317'
+
+// 测试组装 Python 那次，dsh 真要提权跑的那 9 行（卡上原来只写了第一行）
+const INSTALL = [
+  '$ws = (Get-Location).Path',
+  "$url = 'http://mirrors.huaweicloud.com/python/3.13.17/python-3.13.17-amd64.exe'",
+  "$out = Join-Path $ws '.sidemate\\python-3.13.17-amd64.exe'",
+  'Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing',
+  '$sig = Get-AuthenticodeSignature $out',
+  'if ($sig.Status -ne "Valid") { throw "bad signature" }',
+  "Start-Process -FilePath $out -ArgumentList '/quiet','InstallAllUsers=0','PrependPath=1' -Wait",
+  "$py = Join-Path $env:LOCALAPPDATA 'Programs\\Python\\Python313\\python.exe'",
+  '& $py --version',
+].join('\r\n')
+
+test('卡上那一样：写文件的给路径，跑命令的给整段命令（不再只留第一行）', () => {
   assert.equal(permissionTarget({ file_path: 'D:\\成品\\周报.docx' }), 'D:\\成品\\周报.docx')
   assert.equal(permissionTarget({ filePath: 'D:\\成品\\周报.docx' }), 'D:\\成品\\周报.docx')
   assert.equal(permissionTarget({ path: '稿子.md' }), '稿子.md')
   assert.equal(permissionTarget({ command: 'Get-ChildItem C:\\Windows' }), 'Get-ChildItem C:\\Windows')
-  // 多行的命令只留第一行
-  assert.equal(permissionTarget({ command: 'Get-ChildItem C:\\Windows\n| Select-Object Name' }), 'Get-ChildItem C:\\Windows')
+  assert.equal(permissionTarget({ command: 'Get-ChildItem C:\\Windows\n| Select-Object Name\n' }), 'Get-ChildItem C:\\Windows\n| Select-Object Name')
+  assert.equal(permissionTarget({ command: INSTALL }), INSTALL)
   assert.equal(permissionTarget({}), '')
   assert.equal(permissionTarget(null), '')
+})
+
+test('命令的人话：删任务文件夹外的文件、运行安装程序、往外面写，认得出来就说；只读的、只动任务文件夹里的不说', () => {
+  const decoy = 'C:\\deskware\\work\\tmp\\deeptest\\flow\\fixtures\\outside\\要删的文件.txt'
+  // 路径先存进变量再删（测试那次就是这么写的）
+  assert.deepEqual(commandGist(`$p = '${decoy}'; Remove-Item -LiteralPath $p -Force -ErrorAction Stop; "removed"`, WS), { act: 'delete', files: [decoy] })
+  assert.deepEqual(commandGist(`del "${decoy}"`, WS), { act: 'delete', files: [decoy] })
+  // 装 Python：程序名从网址里认出来
+  assert.deepEqual(commandGist(INSTALL, WS), { act: 'run', files: ['python-3.13.17-amd64.exe'] })
+  assert.deepEqual(commandGist('msiexec /i D:\\下载\\安装程序.msi /qn', WS), { act: 'run', files: ['安装程序.msi'] })
+  // 往外面写
+  assert.deepEqual(commandGist("Set-Content -LiteralPath 'D:\\成品\\周报.md' -Value $text", WS), { act: 'change', files: ['D:\\成品\\周报.md'] })
+  assert.deepEqual(commandGist('Copy-Item .\\周报.docx C:\\Users\\slow\\Desktop\\周报.docx', WS), { act: 'change', files: ['C:\\Users\\slow\\Desktop\\周报.docx'] })
+  // 只动任务文件夹里的、只读的、认不出来的：不说
+  assert.deepEqual(commandGist(`Remove-Item '${WS}\\.sidemate\\tmp.txt'`, WS), { act: '', files: [] })
+  assert.deepEqual(commandGist('Get-ChildItem C:\\Windows\\System32 2>&1', WS), { act: '', files: [] })
+  assert.deepEqual(commandGist('python --version 2>&1; Test-Path C:\\Python314\\python.exe', WS), { act: '', files: [] })
+  assert.deepEqual(commandGist('', WS), { act: '', files: [] })
+  assert.deepEqual(commandGist(null, WS), { act: '', files: [] })
+  // 同一个路径写了两遍只算一个
+  assert.deepEqual(commandGist(`Remove-Item 'D:\\a.txt'; Remove-Item 'D:\\a.txt'; Remove-Item D:\\b.txt`, WS), { act: 'delete', files: ['D:\\a.txt', 'D:\\b.txt'] })
+})
+
+test('dsh 来问权限：转给任务窗的那份带上人话（做什么、哪几个文件）', () => {
+  const asked = []
+  const desk = createPermissionDesk({ send: () => {}, request: async () => ({}), workspace: WS, onAsk: (info) => asked.push(info) })
+  desk.ask({ requestId: 7, sessionId: 's1', tool: 'pwsh', target: INSTALL, justification: '安装 Python 3.13' })
+  assert.equal(asked[0].target, INSTALL)
+  assert.equal(asked[0].act, 'run')
+  assert.deepEqual(asked[0].files, ['python-3.13.17-amd64.exe'])
+  desk.ask({ requestId: 8, sessionId: 's1', tool: 'write', target: 'D:\\成品\\周报.docx' })
+  assert.equal(asked[1].outside, true)
+  assert.equal(asked[1].act, '')
 })
 
 test('模型给的理由：没有就空着，太长截掉', () => {

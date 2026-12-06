@@ -8,7 +8,8 @@
 #   2. 样式和正文里只挂着主题中文字体（eastAsiaTheme）的：换成实在的字体（标题用标题字体，别的用正文字体）；
 #      已经写了中文字体、又挂着主题的（python-docx 常见的坑：主题会盖掉写的字体）：去掉主题，留它写的；
 #   3. 标题样式（Title、Subtitle、Heading 1-9）的颜色还是模板主题色的：改成黑色。
-# 模型自己写了中文字体的地方不改。文件被 Word 打开着（写不进去）就跳过。
+# 模型自己写了中文字体的地方不改。图（绘图、文本框）里的字也不改：图里的字是照框宽排好的，
+# 换了字体字会变宽、掉出框。文件被 Word 打开着（写不进去）就跳过。
 #
 # 顺手再做一件：正文里原样留着的 Markdown 链接 [标题](https://…)（新闻转 Word 时来源行常这样），
 # 换成能点的超链接，字只留标题。只动整段链接落在同一个文字块里的，拆开的不碰。
@@ -108,10 +109,21 @@ def fix_styles(xml, body, head):
     return etree.tostring(root, xml_declaration=True, encoding='UTF-8', standalone=True) if changed else None
 
 
+def in_drawing(node) -> bool:
+    """这个字在图里吗（绘图、文本框）？图里的字不动。"""
+    for parent in node.iterancestors():
+        name = etree.QName(parent).localname if isinstance(parent.tag, str) else ''
+        if name in ('drawing', 'txbxContent', 'pict', 'AlternateContent'):
+            return True
+    return False
+
+
 def fix_document(xml, body, head):
     root = etree.fromstring(xml)
     changed = False
     for f in root.iter(q('rFonts')):
+        if in_drawing(f):
+            continue
         theme = f.get(q('eastAsiaTheme')) or ''
         if fix_fonts(f, head if theme.startswith('major') else body):
             changed = True

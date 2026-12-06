@@ -9,7 +9,7 @@
 
 import { existsSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
-import { addRecent } from './paths.mjs'
+import { addRecent, key } from './paths.mjs'
 import { toTaskView } from './view.mjs'
 import { createSession } from './session.mjs'
 import { dropFiles } from './drop.mjs'
@@ -30,6 +30,8 @@ export function createRunner(deps = {}) {
   let seq = 0
   const newRunId = () => `run-${Date.now().toString(36)}-${(seq += 1)}`
   let foreground = false // 任务窗在不在前台：只有正看着的那条算在前台
+  // 还一条任务对话都没有（新用户）：空对话里摆几个能点的例子；发出第一句就不再摆。只在起来时数一次
+  let starter = (() => { try { return deps.history ? deps.history.list({ kind: 'task' }).length === 0 : false } catch { return false } })()
   let running = 0 // 上回告诉小岛的「几个在跑」
   let lastSig = '' // 上次告诉界面的状态签名
   const sessions = [] // 正看着的那条，加上切走了还留着的（在跑的、在后台跑完还没回来看的）
@@ -100,7 +102,7 @@ export function createRunner(deps = {}) {
     const place = shown.state().place || {}
     const preview = deps.previewInfo ? deps.previewInfo(place.dir || '') : { path: '', count: 0 }
     const sig = statusSig()
-    return { ...toTaskView(shown.state(), { root, recent, recentTasks: tasks, allTasks, historyId: shown.historyId() || '', exists: (p) => Boolean(p) && existsSync(p), unseen, hasVision, preview }), statusSig: sig }
+    return { ...toTaskView(shown.state(), { root, recent, recentTasks: tasks, allTasks, historyId: shown.historyId() || '', exists: (p) => Boolean(p) && existsSync(p), unseen, hasVision, preview, starter }), statusSig: sig }
   }
 
   // 现在看着的这条对话用的模型自己看不看得了图
@@ -162,12 +164,13 @@ export function createRunner(deps = {}) {
     const got = dropFiles(paths, deps.extensions)
     if (!got) return
     if (dragged) count('feature.drop')
+    // skip：收不下的那几份和原因，小签上灰着写出来（./drop.mjs）
     if (got.folder) {
       // 只是拖进来不记「最近」：真在这个文件夹里开干了才记（见 onFolderStart）
-      feed({ type: 'drop', folder: got.folder, files: got.files })
+      feed({ type: 'drop', folder: got.folder, files: got.files, skip: got.skip })
       return
     }
-    feed({ type: 'drop', files: got.files, fresh })
+    feed({ type: 'drop', files: got.files, fresh, skip: got.skip })
   }
 
   // 贴的图：主进程存成文件（存在哪、怎么编号在 ./paste.mjs），加小签；
@@ -218,6 +221,7 @@ export function createRunner(deps = {}) {
     const type = action.type
     if (type === 'send' && typeof action.text === 'string') {
       if (refuse('send')) return
+      starter = false
       feed({ type: 'send', text: action.text, runId: newRunId() })
     } else if (type === 'steer' && typeof action.text === 'string') {
       if (refuse('steer')) return
@@ -235,7 +239,7 @@ export function createRunner(deps = {}) {
     else if (type === 'remove') feed({ type: 'remove', path: action.path })
     else if (type === 'install-skill') shown.install(action.id)
     else if (type === 'install-drop') shown.decline(action.id)
-    // 权限卡上的三个钮：允许一次 / 本任务都允许 / 拒绝
+    // 权限卡上的三个钮：允许一次 / 这条对话都允许 / 拒绝
     else if (type === 'permission') {
       const id = typeof action.id === 'string' ? action.id : ''
       const decision = typeof action.decision === 'string' ? action.decision : ''
@@ -245,6 +249,8 @@ export function createRunner(deps = {}) {
       void Promise.resolve(one.answerPermission(id, decision)).catch((error) => log('permission-failed', { error: error?.message || '' }))
     }
     else if (type === 'settings') deps.openSettings?.('models')
+    // 通行证退出了的横幅上「重新登录」：开设置的通行证页
+    else if (type === 'pass') deps.openSettings?.('user')
     else if (type === 'add') Promise.resolve(deps.pickFiles?.()).catch((error) => log('pick-failed', { error: error?.message || '' }))
     else if (type === 'recent' && recent.includes(action.dir)) drop([action.dir])
     else if (type === 'open-recent' || type === 'all-tasks') {
@@ -272,6 +278,16 @@ export function createRunner(deps = {}) {
       const path = knownPath(action.path)
       if (path) deps.openPreview?.(path)
     }
+  }
+
+  // 气泡里灰着的那块（拷贝被清掉了，比如从历史里打开的旧对话）：原件在哪。
+  // 只认当前视图气泡上的小块，别的路径一概不答；在不在由主进程异步查（shell.mjs）
+  function originOf(path) {
+    if (typeof path !== 'string' || !path) return ''
+    const onChip = view().blocks.some((one) => (one.kind === 'user' || one.kind === 'steer') && (one.files || []).some((f) => f.path === path))
+    if (!onChip) return ''
+    const hit = shown.copied().find((one) => key(one.to) === key(path))
+    return hit ? hit.from : ''
   }
 
   // 打开 / 显示只认当前视图里出现过的路径
@@ -376,6 +392,7 @@ export function createRunner(deps = {}) {
     sees,
     // 现在看着的这个任务的工作区：点气泡里的小块时用它核路径（只放工作区里的文件）
     workspace: () => shown.workspace(),
+    originOf,
     // 有没有对话在干活（看着的、后台的都算）：小岛的新闻红点等手头的活干完再亮
     busy: () => sessions.some((one) => one.running()),
     // 一条对话现在的状态：'running' 在跑、'unread' 在后台跑完了还没回来看、'' 没有

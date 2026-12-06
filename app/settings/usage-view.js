@@ -1,5 +1,6 @@
 // 设置 · 用户 · 模型用量（不只一个总数）：最近 6 个月一排小柱子，点哪个月下面就看哪个月——
-// 合计、几轮、联网几次，组成（缓存命中 / 没命中的输入 / 输出）一条分段条，按模型分几行；最下面最近 10 个任务。
+// 合计、几轮，按模型分几行（数都带单位，不算钱），用到的工具（联网搜索、读网页、识别扫描件、外部工具）几次，
+// 组成（缓存命中 / 没命中的输入 / 输出）收在能展开的一块里；最下面最近 10 个任务。
 // 数都是主进程按 usage.json 算好的（app/usage/index.mjs usageView），这里只画。页面脚本：不引 node:、不引 electron。
 
 import { t } from '../copy/copy.mjs'
@@ -35,11 +36,40 @@ function renderDetail(box, m) {
   // 这个月没用过：只写一句，不摆「合计 0」（0 和「没有用过」重复）
   left.append(el('p', 'um-title', t('usage.monthTitle', { month: m.label })))
   if (m.rounds) left.append(el('p', 'um-total', m.total))
-  head.append(left, el('p', 'um-meta', m.rounds ? t('usage.monthMeta', { rounds: m.rounds, searches: m.searches }) : t('usage.monthEmpty')))
+  head.append(left, el('p', 'um-meta', m.rounds ? t('usage.monthMeta', { rounds: m.rounds }) : t('usage.monthEmpty')))
   box.append(head)
   if (!m.rounds) return
-  // 组成：一条分段条 + 三行图例
-  box.append(el('h3', 'um-h', t('usage.parts')))
+  box.append(el('h3', 'um-h', t('usage.models')))
+  const list = el('ul', 'um-models')
+  for (const one of m.models) {
+    const li = el('li')
+    const name = el('span', 'nm', one.name)
+    if (one.route) name.append(el('span', 'tag', one.route))
+    const bar = el('span', 'um-mbar')
+    const fill = el('i')
+    fill.style.width = `${one.share}%`
+    bar.append(fill)
+    li.append(name, el('span', 'v', one.total), el('span', 'pc', t('usage.modelShare', { share: one.share })), bar)
+    list.append(li)
+  }
+  box.append(list)
+  // 用到的工具：一行一个，写几次；外部工具名字后面带个小标。这个月一次都没用就不摆
+  if (m.tools?.length) {
+    box.append(el('h3', 'um-h', t('usage.tools')))
+    // 跟「按模型」那几行一个样子：名字（外部工具带小标）、右边对齐的次数
+    const tools = el('ul', 'um-models um-tools')
+    for (const one of m.tools) {
+      const li = el('li')
+      const name = el('span', 'nm', one.name)
+      if (one.tag) name.append(el('span', 'tag', one.tag))
+      li.append(name, el('span', 'v', one.times))
+      tools.append(li)
+    }
+    box.append(tools)
+  }
+  // 组成（缓存命中 / 没命中 / 输出）普通用户用不上：收起来，点开才看（P2-8）
+  const fold = el('details', 'um-fold')
+  fold.append(el('summary', 'um-h', t('usage.parts')))
   const stack = el('div', 'um-stack')
   for (const p of m.parts) {
     if (p.share <= 0) continue
@@ -55,22 +85,8 @@ function renderDetail(box, m) {
     li.append(name, el('span', 'v', p.value), el('span', 'pc', t('usage.modelShare', { share: p.share })))
     legend.append(li)
   }
-  box.append(stack, legend, el('p', 'um-note', t('usage.partsNote')))
-  // 按模型分
-  box.append(el('h3', 'um-h', t('usage.models')))
-  const list = el('ul', 'um-models')
-  for (const one of m.models) {
-    const li = el('li')
-    const name = el('span', 'nm', one.name)
-    if (one.route) name.append(el('span', 'tag', one.route))
-    const bar = el('span', 'um-mbar')
-    const fill = el('i')
-    fill.style.width = `${one.share}%`
-    bar.append(fill)
-    li.append(name, el('span', 'v', one.total), el('span', 'pc', t('usage.modelShare', { share: one.share })), bar)
-    list.append(li)
-  }
-  box.append(list)
+  fold.append(stack, legend)
+  box.append(fold)
 }
 
 function renderRecent(list, recent) {

@@ -30,7 +30,7 @@ test('干活中：只说「执行中 · x 秒」，秒数自己走', () => {
   assert.equal(bubbleOf({ mode: 'work', elapsed: '1 分 34 秒' }).text, '执行中 · 1 分 34 秒')
   // 别的状态：定稿的几句
   assert.equal(bubbleOf({ mode: 'done', artifact: '综述.docx' }).text, '做完了！')
-  assert.equal(bubbleOf({ mode: 'look', message: '要不要再短一点？' }).text, '需要关注！')
+  assert.equal(bubbleOf({ mode: 'look', message: '要不要再短一点？' }).text, '在等你回一句')
   assert.equal(bubbleOf({ mode: 'fail', message: '余额不够' }).text, '出错了！')
 })
 

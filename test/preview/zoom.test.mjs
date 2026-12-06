@@ -31,8 +31,13 @@ test('适应宽度：页宽撑满画布减去左右 16 内边距', () => {
   assert.equal(fitPercent(0, 632), 100)
   assert.equal(fitPercent(600, 20), 100)
   // 夹在 10%–400% 之间
-  assert.equal(clampPercent(3), 10)
+  // 下限让路给适应宽度：只夹到 1%
+  assert.equal(clampPercent(3), 3)
+  assert.equal(clampPercent(0), 1)
   assert.equal(clampPercent(900), 400)
+  // 8000 像素宽的图、画布 573：适应宽度要缩到 6% 才放得进来（原来夹在 10%，右边被切掉）
+  assert.equal(fitPercent(8000, 573, { max: 100 }), 6)
+  assert.ok((8000 * fitPercent(8000, 573, { max: 100 })) / 100 <= 573 - FIT_PADDING)
   assert.equal(clampPercent('不是数'), 100)
 })
 

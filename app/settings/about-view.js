@@ -1,6 +1,7 @@
 // 「关于」页里「开机时自动打开桌伴」那一行、检查更新那张卡：摆开关、收点击、跟主进程说话。
 // 界面代码跑在渲染进程里，这里不碰 electron；主进程那边的开关状态由 IPC 递过来。
 import { t } from '../copy/copy.mjs'
+import { dayText } from './day.mjs'
 
 // 当前这一行的动作：重画的时候换掉，监听器还是那一个
 let current = { onToggle: null }
@@ -40,7 +41,8 @@ export function renderUpdate(view, handlers = {}, { checking = false } = {}) {
   const notes = document.querySelector('#update-notes')
   const get = document.querySelector('#update-get')
   const check = document.querySelector('#update-check')
-  const when = (ms) => { const d = new Date(ms); const two = (n) => String(n).padStart(2, '0'); return { month: d.getMonth() + 1, day: d.getDate(), time: `${two(d.getHours())}:${two(d.getMinutes())}` } }
+  // 日子跟设置窗别处一样写（day.mjs）：「12 月 3 日 09:30 检查过」
+  const when = (ms) => { const d = new Date(ms); const two = (n) => String(n).padStart(2, '0'); return { date: dayText(ms), time: `${two(d.getHours())}:${two(d.getMinutes())}` } }
   row.classList.toggle('newer', v.newer === true && v.must !== true)
   row.classList.toggle('must', v.must === true)
   if (checking) status.textContent = t('aboutPage.updateChecking')

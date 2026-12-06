@@ -65,6 +65,7 @@ function fakeRunTask({ rounds, say = '' } = {}) {
       cancel() {},
       done: (async () => {
         if (typeof plan.check === 'function') plan.check(options)
+        if (plan.usage) options.onEvent?.({ type: 'usage', ...plan.usage })
         if (plan.json !== undefined) {
           if (options.onEvent && say) options.onEvent({ type: 'reply', text: say })
           options.onEvent?.({ type: 'reply', text: '```json\n' + JSON.stringify(plan.json, null, 2) + '\n```' })
@@ -86,8 +87,9 @@ function makeRunner(root, overrides = {}) {
     root,
     topicsFile: join(root, '新闻.json'),
     now: () => BASE,
-    model: goodModel,
+    model: overrides.model ?? goodModel,
     runTask: overrides.runTask,
+    noteUsage: overrides.noteUsage,
     hasSearchKey: () => true,
     log: (name, data) => logs.push({ name, data }),
   })
@@ -95,6 +97,27 @@ function makeRunner(root, overrides = {}) {
 }
 
 const paperPath = (root) => join(root, 't-ai', DATE, '新闻.md')
+
+test('新闻这一轮的用量记进本地用量：带线路、模型和这次新闻的编号（设置里的用量、分享统计数据都算上）', async () => {
+  const root = tempRoot()
+  try {
+    setup(root)
+    const noted = []
+    const runTask = fakeRunTask({ rounds: [{ usage: { inputTokens: 1200, cacheReadTokens: 30000, outputTokens: 800, searches: 3 }, json: SELECTION }] })
+    const model = () => ({ ...goodModel(), route: 'sidepass', modelId: 'deepseek-flash' })
+    const { runner } = makeRunner(root, { runTask, model, noteUsage: (label, usage) => noted.push({ label, usage }) })
+    const result = await runner.generate('t-ai')
+    assert.equal(result.ok, true)
+    assert.equal(noted.length, 1)
+    assert.deepEqual(
+      { route: noted[0].usage.route, model: noted[0].usage.model, task: noted[0].usage.task, input: noted[0].usage.inputTokens, hit: noted[0].usage.cacheReadTokens, out: noted[0].usage.outputTokens, searches: noted[0].usage.searches },
+      { route: 'sidepass', model: 'deepseek-flash', task: `news-t-ai-${DATE}`, input: 1200, hit: 30000, out: 800, searches: 3 },
+    )
+    assert.ok(noted[0].label, '用量页里看得出是哪条新闻')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 test('回话里回一个 ```json 代码块：不用写文件也能成', async () => {
   const root = tempRoot()

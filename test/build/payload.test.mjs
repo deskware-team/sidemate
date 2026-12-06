@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { deflateRawSync } from 'node:zlib'
-import { NODE_SHA256, NODE_VERSION, PYPDF_WHEEL, bundledPackages, hostTarget, listedNodeSha, officePackages, selectWheels, unzip, wheelKey } from '../../build/payload.mjs'
+import { NODE_SHA256, NODE_VERSION, PLOT_WHEELS, PYPDF_WHEEL, bundledPackages, hostTarget, listedNodeSha, runtimePackages, selectWheels, unzip, wheelKey } from '../../build/payload.mjs'
 
 test('wheel names match the eight office packages', () => {
   assert.equal(wheelKey('https://files.pythonhosted.org/packages/aa/python_docx-1.2.0-py3-none-any.whl'), 'python-docx')
@@ -13,19 +13,36 @@ test('wheel names match the eight office packages', () => {
   assert.equal(wheelKey('https://files.pythonhosted.org/packages/aa/Pillow-nope.whl'), 'pillow')
 })
 
-test('selectWheels keeps office wheels and drops numpy', () => {
+// 随包 Python 照 dsh 自己的锁文件整份装：numpy、pandas 也在（dsh 的 load_workspace_dependencies 说明就按有这些写的）
+test('selectWheels takes the whole dsh lock, numpy and pandas included', () => {
   const wheel = (name) => ({ url: `https://example.test/${name}-1.0.0-py3-none-any.whl`, sha256: 'abc' })
   const lock = {
     targets: { 'linux-x64': { wheels: [wheel('pillow'), wheel('lxml'), wheel('numpy')] } },
     wheels: ['python_docx', 'typing_extensions', 'python_pptx', 'xlsxwriter', 'openpyxl', 'et_xmlfile', 'pandas'].map(wheel),
     pythonPackages: {
       Pillow: '12.3.0', lxml: '6.1.3', 'python-docx': '1.2.0', typing_extensions: '4.16.0',
-      'python-pptx': '1.0.2', XlsxWriter: '3.2.9', openpyxl: '3.1.5', et_xmlfile: '2.0.0', numpy: '2.3.5',
+      'python-pptx': '1.0.2', XlsxWriter: '3.2.9', openpyxl: '3.1.5', et_xmlfile: '2.0.0', numpy: '2.3.5', pandas: '3.0.1',
     },
   }
   const picked = selectWheels(lock, 'linux-x64').map(item => wheelKey(item.url)).sort()
-  assert.deepEqual(picked, ['et-xmlfile', 'lxml', 'openpyxl', 'pillow', 'python-docx', 'python-pptx', 'typing-extensions', 'xlsxwriter'])
-  assert.deepEqual(Object.keys(officePackages(lock)).sort(), ['Pillow', 'XlsxWriter', 'et_xmlfile', 'lxml', 'openpyxl', 'python-docx', 'python-pptx', 'typing_extensions'])
+  assert.deepEqual(picked, ['et-xmlfile', 'lxml', 'numpy', 'openpyxl', 'pandas', 'pillow', 'python-docx', 'python-pptx', 'typing-extensions', 'xlsxwriter'])
+  assert.deepEqual(Object.keys(runtimePackages(lock)).sort(), ['Pillow', 'XlsxWriter', 'et_xmlfile', 'lxml', 'numpy', 'openpyxl', 'pandas', 'python-docx', 'python-pptx', 'typing_extensions'])
+  // 锁文件里写了的包，wheel 少一个都不往下走
+  assert.throws(() => selectWheels({ ...lock, wheels: lock.wheels.filter(item => !item.url.includes('pandas')) }, 'linux-x64'), /missing wheels: pandas/)
+})
+
+// dsh 锁文件里没有画图库：matplotlib 和它不在锁文件里的依赖另外钉，只有 win-x64
+test('matplotlib and its extra deps are pinned for win-x64 with sha256', () => {
+  const plot = PLOT_WHEELS['win-x64']
+  assert.deepEqual(plot.map(item => item.name).sort(), ['contourpy', 'cycler', 'fonttools', 'kiwisolver', 'matplotlib', 'packaging', 'pyparsing'])
+  for (const item of plot) {
+    assert.match(item.sha256, /^[0-9a-f]{64}$/, item.name)
+    assert.equal(wheelKey(item.url), item.name)
+    assert.match(item.url, /(cp312-cp312-win_amd64|py3-none-any)\.whl$/, item.name)
+  }
+  const lock = { pythonPackages: { Pillow: '12.3.0', lxml: '6.1.3', 'python-docx': '1.2.0', typing_extensions: '4.16.0', 'python-pptx': '1.0.2', XlsxWriter: '3.2.9', openpyxl: '3.1.5', et_xmlfile: '2.0.0' } }
+  assert.equal(bundledPackages(lock, 'win-x64').matplotlib, '3.11.2')
+  assert.equal(bundledPackages(lock, 'linux-x64').matplotlib, undefined)
 })
 
 test('pypdf 6.1.1 is pinned beside the office wheels', () => {
@@ -39,7 +56,7 @@ test('pypdf 6.1.1 is pinned beside the office wheels', () => {
     },
   }
   assert.equal(bundledPackages(lock).pypdf, '6.1.1')
-  assert.equal(officePackages(lock).pypdf, undefined)
+  assert.equal(runtimePackages(lock).pypdf, undefined)
 })
 
 // 24.13.0 的 fs.rmSync 碰上中文路径删不掉、有的直接崩；24.13.1 起修了

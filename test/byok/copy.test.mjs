@@ -56,7 +56,7 @@ test('自己配置那一屏两个钮：「测试」只测不存，「保存」�
 test('the third step says the same line the island shows', () => {
   // 小岛冒的那一行，设置页也说同一句；不提钱，不提字聚成球
   assert.equal(INTRO_HINT, INTRO_LINE)
-  assert.equal(INTRO_HINT, '把文件拖给我试试')
+  assert.equal(INTRO_HINT, '你好，我是桌伴')
   assert.equal(/钱|元|球/.test(INTRO_HINT), false)
 })
 

@@ -3,6 +3,9 @@
 // 这一份是唯一的：截 80 个字、拼那一行、灰字那截，都只在这里写。
 // 主进程和页面都能引（不引 node: 也不引 electron）。
 //
+// 原文还是原话、不猜厂商的错因，但第一眼只摆人话（humanRaw）：服务商说的是中文就照摆；
+// 英文技术原文和 request_id 留在 raw 里，进日志、诊断和设置里那个能展开的「详情」。
+//
 // 前一句从哪儿来：桌伴那边的话在 errors.mjs 的 stops 里；设置这边自己的说法放在
 // ui-settings.mjs（键名就是那边的键）。新加的码在 errors.mjs 里自带一句停下来的话。
 
@@ -33,6 +36,15 @@ export function rawText(raw) {
   return chars.length > RAW_MAX ? `${chars.slice(0, RAW_MAX).join('')}…` : one
 }
 
+// 原文里第一眼能摆的那截：带汉字的（「该模型当前访问量过大」「本周额度用完了」）照摆，request_id 去掉；
+// 纯英文的技术原文回空串（原文本身调用方照旧留着）
+const HAN = /[\u3400-\u4dbf\u4e00-\u9fff]/
+const REQUEST_ID = /\s*[(（]?\s*request[_ ]?id\s*[:：=]\s*[\w-]+…?\s*[)）]?/gi
+export function humanRaw(raw) {
+  const one = rawText(String(raw ?? '').replace(REQUEST_ID, ' '))
+  return HAN.test(one) ? one : ''
+}
+
 // 前一句的键：给了就用给的（设置这边的说法），没给就用这个码在 errors.mjs 里那一句
 export function stopKeyOf(code, own) {
   if (own) return own
@@ -56,12 +68,12 @@ export function errorLineText(stop, code, raw = '') {
   return t(one ? 'line.text' : 'line.short', { stop: String(stop ?? ''), code, raw: one })
 }
 
-// 停工那句后面那截灰字：「· Si429 错误，原文」；没有原文（桌伴自己的错）只到「错误」。
-// 模型请求的错是 dsh 的码：「· RATE_LIMIT 429，原文」。
+// 停工那句后面那截灰字（任务窗横幅）：「· Si429 错误」；原文是人话（带汉字）才接在后面。
+// 模型请求的错是 dsh 的码：「· RATE_LIMIT 429」。英文原文留在横幅数据的 raw 里，不摆出来。
 // 跟停工那句之间的空白由页面的样式给
 export function codeTail(code, raw = '') {
   if (!code) return ''
-  const one = rawText(raw)
+  const one = humanRaw(raw)
   if (!SI_CODE.test(String(code ?? ''))) {
     return t(one ? 'dshLine' : 'dshLineShort', { stop: '', code, raw: one }).trimStart()
   }

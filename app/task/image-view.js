@@ -27,11 +27,17 @@ function picture(wrap, alt, src, onOpen, onMenu) {
   wrap.append(img)
 }
 
-// 一个图片：说明是 alt，地址是 url
+// 一个图片：说明是 alt，地址是 url。
+// bridge.remoteImages === false（预览窗那份 bridge 这么给）：网上的图不去要，直接摆说明文字；
+// 没给就照旧显示（任务窗不变）
 export function imageEl(alt, url, bridge) {
   const wrap = document.createElement('span')
   wrap.className = 'mdimg'
   const kind = imageKind(url)
+  if (kind === 'https' && bridge && bridge.remoteImages === false) {
+    fail(wrap, alt)
+    return wrap
+  }
   if (kind === 'https') {
     picture(wrap, alt, url, () => { if (bridge && bridge.openLink) bridge.openLink(url) },
       () => { if (bridge && bridge.imageMenu) bridge.imageMenu({ url }) })

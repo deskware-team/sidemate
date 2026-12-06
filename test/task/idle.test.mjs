@@ -51,5 +51,5 @@ test('主进程：任务窗自己有焦点的时候少抢层级（多半已经�
   assert.match(shell, /const KEEP_ABOVE_FOCUS_MS = 2000/)
   assert.match(shell, /win\.isFocused\(\) \? KEEP_ABOVE_FOCUS_MS : KEEP_ABOVE_MS/)
   // 失焦了（用户去别的程序了）照旧抢快些
-  assert.match(shell, /win\.on\('blur', \(\) => startKeepAbove\(\)\)/)
+  assert.match(shell, /win\.on\('blur', \(\) => \{ composing = false; startKeepAbove\(\) \}\)/)
 })

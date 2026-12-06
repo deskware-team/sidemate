@@ -1,8 +1,9 @@
 # 开着「先读后写」：模型改文件之前得先读过那个文件（base 里这一行默认关着）。
 - id: fs-observation-policy
   disabled: false
-# 关掉 AgentTeam 和子智能体：所有线路都关（包括 DeepSeek），界面不给出开关。
-# 一轮里同时开好几个子智能体，就等于同时发好几个模型请求。
+# 关掉 AgentTeam、子智能体、workflow 和 goal：所有线路都关（包括 DeepSeek），界面不给出开关。
+# 一轮里同时开好几个子智能体就等于同时发好几个模型请求；任务窗也看不到子智能体在干什么。
+# goal 会自己一轮轮接着跑（create_goal，用户打 /goal 也会起一个）。0.5 做 bot 时连界面一起再打开（12-03 定）。
 - id: agent-team
   disabled: true
 - id: tool-agent-team
@@ -10,4 +11,12 @@
 - id: tool-subagent
   disabled: true
 - id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: command-goal
   disabled: true

@@ -12,7 +12,7 @@ export const BASE = {
   eyeGap: 20, // 两只眼睛中心差
   eyeY: 15, // 眼睛中心的 y
   eyeRadius: 5.3, // 待命的圆眼半径
-  lineHeight: 4, // 收成细线时那根线的高（跟小岛大小那档一起缩放）
+  lineHeight: 12, // 全屏时收起的那截小把手的高（跟小岛大小那档一起缩放）
   zoneGap: 8, // 两区之间的空
   padRight: 16, // 右边留 16
   textPad: 8, // 文字区里左右各留 8，字在中间
@@ -35,7 +35,7 @@ export function layoutFor(fontSize = BASE.font) {
     eyeShift: (BASE.island - BASE.eyeZone) / 2,
     eyeGap: BASE.eyeGap * scale,
     eyeRadius: BASE.eyeRadius * scale,
-    // 细线那根线的高：跟小岛大小那档一起缩放（1:1 是 4）
+    // 小把手的高：跟小岛大小那档一起缩放（1:1 是 12）
     lineHeight: px(BASE.lineHeight),
     zoneGap: px(BASE.zoneGap),
     padRight: px(BASE.padRight),

@@ -1,7 +1,7 @@
 // 首次运行第二步「先选一个模型」的纯逻辑：哪一步、按钮能不能点、成了以后设哪个默认。
 // 不引 electron，node --test 直接测；钥匙原文只在参数里过一趟，不进返回值。
 
-import { loadCatalog, saveCatalog, setDefault } from '../models/catalog.mjs'
+import { loadCatalog, markTested, saveCatalog, setDefault } from '../models/catalog.mjs'
 import { t } from '../copy/copy.mjs'
 import { applyPreset, blankForm, missingText, quickForm, saveForm, testAndSave } from '../settings/custom.mjs'
 
@@ -46,9 +46,10 @@ export function zhipuChoice(rows) {
   return { entry: row && typeof row.id === 'string' ? row.id : '', model: ZHIPU_MODEL, effort: null }
 }
 
-// 把默认写进清单：选择不合法就不动盘上的文件
-export function applyDefault(files, choice) {
-  const catalog = loadCatalog(files.catalog)
+// 把默认写进清单：选择不合法就不动盘上的文件。tested 给了就顺手记下这条测没测通
+export function applyDefault(files, choice, tested = '') {
+  const loaded = loadCatalog(files.catalog)
+  const catalog = tested ? markTested(loaded, choice?.entry, tested) : loaded
   const picked = setDefault(catalog, choice)
   if (!picked.ok) return { ok: false, message: picked.errors[0] || t('common.saveFailed') }
   saveCatalog(files.catalog, picked.catalog)
@@ -67,11 +68,13 @@ export async function saveDeepseek({ files, keyring, key, probe } = {}) {
     return { ok: false, message: t('probe.failFirst') }
   }
   if (!probed || probed.ok !== true) {
-    return { ok: false, message: (probed && probed.message) || t('probe.failFirst') }
+    // detail：服务商回的原话，页面收进能展开的「详情」，第一眼只看 message
+    return { ok: false, message: (probed && probed.message) || t('probe.failFirst'), detail: String(probed?.raw ?? '') }
   }
   const saved = keyring.save('deepseek', key)
   if (!saved || saved.ok !== true) return { ok: false, message: (saved && saved.message) || t('common.saveFailed') }
-  const applied = applyDefault(files, deepseekChoice())
+  // 测通了才存：记成测通，以前在设置里记的「没测通」不再挡着它接默认
+  const applied = applyDefault(files, deepseekChoice(), 'ok')
   if (!applied.ok) return applied
   return { ok: true, message: probed.message }
 }
@@ -92,20 +95,22 @@ export async function saveZhipu({ files, keyring, key, test = testAndSave, probe
   return { ok: true, message: '' }
 }
 
-// 自己配置的那几格缺了什么：缺地址、缺模型 ID 这些先说（测试和保存都先看这个）
-function customMissing(form) {
+// 自己配置的那几格缺了什么：缺地址、缺模型 ID 这些先说（测试和保存都先看这个）。
+// 上下文、最大输出长度不预填（跟设置窗一样），「测试」用不上这两个数，只有保存才要
+function customMissing(form, { forTest = false } = {}) {
   if (!form.baseUrl) return t('firstRun.customNeedUrl')
-  return missingText(form) || (form.key ? '' : t('custom.keyRequired'))
+  if (forTest && !form.model.id) return t('custom.needId')
+  return (forTest ? '' : missingText(form)) || (form.key ? '' : t('custom.keyRequired'))
 }
 
 // 自己配置的「测试」：只测不存，跟设置窗的「测试」同一个探针
 export async function probeCustom({ input, probe } = {}) {
   const form = quickForm(input)
-  const missing = customMissing(form)
+  const missing = customMissing(form, { forTest: true })
   if (missing) return { ok: false, message: missing }
   try {
     const back = await probe({ protocol: form.protocol, baseUrl: form.baseUrl, key: form.key, model: form.model.id })
-    return { ok: back?.ok === true, message: String(back?.message ?? '') || (back?.ok === true ? t('common.probeOk') : t('probe.failFirst')) }
+    return { ok: back?.ok === true, message: String(back?.message ?? '') || (back?.ok === true ? t('common.probeOk') : t('probe.failFirst')), detail: String(back?.raw ?? '') }
   } catch {
     return { ok: false, message: t('probe.failFirst') }
   }
