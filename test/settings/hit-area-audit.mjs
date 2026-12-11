@@ -315,21 +315,36 @@ export function auditFn() {
       const v = visualBox(m)
       const mid = { x: v.l + v.w / 2, y: v.t + v.h / 2 }
       let one = ''
+      let at = ''
       // 只露出一半的（滚出去一半）先不管, 等它整个露出来再量
       const whole = v.l >= 0 && v.t >= 0 && v.r <= innerWidth && v.b <= innerHeight
       if (whole) {
         const hit = document.elementFromPoint(mid.x, mid.y)
+        // 滚动时压在标题栏（#winbar）底下的：跟滚出去一半一样先不管，滚到露出来那一下再量
+        if (hit && hit.closest('#winbar') && !m.closest('#winbar')) continue
         one = hit ? getComputedStyle(hit).cursor : ''
+        at = hit ? name(hit) : ''
       }
       if (!cursor) cursor = one
       if (field || !whole) continue
       if (looksDisabled(m)) {
         if (one === 'pointer') issues.push(name(m) + ' 禁用了还是手型')
       } else if (one !== 'pointer') {
-        issues.push(name(m) + ' 光标是 ' + (one || 'none'))
+        issues.push(name(m) + ' 光标是 ' + (one || 'none') + (at && at !== name(m) ? '（中间那一点是 ' + at + '）' : ''))
       }
     }
-    if (!field) {
+    // 被滚动的那层裁掉一截的（滚到底时半截压在标题栏底下）：跟光标一样先不管，滚到它整个露出来的那一下再量
+    const clipped = members.some((m) => {
+      const v = visualBox(m)
+      for (let a = m.parentElement; a; a = a.parentElement) {
+        const as = getComputedStyle(a)
+        if (as.overflowY === 'visible' && as.overflowX === 'visible') continue
+        const ar = a.getBoundingClientRect()
+        if (v.t < ar.top - 0.5 || v.b > ar.bottom + 0.5 || v.l < ar.left - 0.5 || v.r > ar.right + 0.5) return true
+      }
+      return false
+    })
+    if (!field && !clipped) {
       // 点击区至少 32×32（文字标签不算, 它是跟着控件的; 禁用的不用撑）
       if (!disabled) {
         for (const m of members) {

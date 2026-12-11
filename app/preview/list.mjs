@@ -7,10 +7,25 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { access, readdir, readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { MATERIAL_EXTENSIONS } from '../workspace/index.mjs'
+import { BOTS_DIR, BOT_ID_RE, BOT_OWN } from '../bots/index.mjs'
 import { groupFiles, kindOf } from './model.mjs'
 
 // 材料放的那个子文件夹（跟 model.mjs 的 taskFolderOf 一套）
 const RECEIVED = 'received'
+
+// bot 自己的那几份（规矩 AGENTS.md、名片 IDENTITY.md、记忆 MEMORY.md、BOOTSTRAP.md）：锁给 bot 的，
+// 预览窗左栏不列、点名要看也不给看。只认 bot 文件夹（bots\<编号>\）根上的；0.4 的任务文件夹照旧
+const OWN = new Set(BOT_OWN.map((one) => one.toLowerCase()))
+function isBotFolder(folder) {
+  const full = resolve(String(folder ?? ''))
+  return basename(dirname(full)).toLowerCase() === BOTS_DIR && BOT_ID_RE.test(basename(full))
+}
+export function isBotOwn(folder, path) {
+  if (!folder || !path || !isBotFolder(folder)) return false
+  const full = resolve(String(path))
+  return dirname(full).toLowerCase() === resolve(String(folder)).toLowerCase() && OWN.has(basename(full).toLowerCase())
+}
+const hideOwn = (folder, list) => (isBotFolder(folder) ? list.filter((one) => !OWN.has(one.name.toLowerCase())) : list)
 
 // 一个文件夹里的文件（不含目录，不含 . 开头的）
 export function filesIn(folder) {
@@ -142,7 +157,7 @@ function shaped(entries) {
 export async function listChecked(folder) {
   if (!folder) return { done: [], material: [] }
   const [root, inbox, moved] = await Promise.all([filesInAsync(folder), filesInAsync(join(folder, RECEIVED)), movedOfAsync(folder)])
-  const entries = [...root, ...inbox.map((one) => ({ ...one, material: true }))]
+  const entries = [...hideOwn(folder, root), ...inbox.map((one) => ({ ...one, material: true }))]
   for (const path of moved) entries.push({ name: basename(path), path, mtime: 0, material: true, original: true })
   const groups = shaped(entries)
   await Promise.all(groups.material.filter((one) => one.original).map(async (one) => { one.missing = !(await reachable(one.path)) }))
@@ -152,7 +167,7 @@ export async function listChecked(folder) {
 // 这个文件夹里的成品和材料（跟左栏同一套规矩；同步的，任务窗数文件用）
 export function listFolder(folder) {
   if (!folder) return { done: [], material: [] }
-  const entries = [...filesIn(folder), ...filesIn(join(folder, RECEIVED)).map((one) => ({ ...one, material: true }))]
+  const entries = [...hideOwn(folder, filesIn(folder)), ...filesIn(join(folder, RECEIVED)).map((one) => ({ ...one, material: true }))]
   for (const path of movedOf(folder)) entries.push({ name: basename(path), path, mtime: 0, material: true, original: true })
   return shaped(entries)
 }

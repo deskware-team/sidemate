@@ -1,4 +1,4 @@
-// 设置窗：720×560、左边目录、右边内容区。左边目录是「模型」「能力」「新闻」「用量」「显示」「关于」。
+// 设置窗：720×560、左边目录、右边内容区。左边目录是「模型」「能力」「用量」「显示」「关于」。
 // 窗口写法跟 app/byok/shell.mjs 一致：preload、contextIsolation、sandbox，只开一个，已开就 show + focus。
 import { app, BrowserWindow, clipboard, ipcMain, Menu, dialog, safeStorage, screen, shell } from 'electron'
 import { t } from '../copy/copy.mjs'
@@ -24,31 +24,22 @@ import { createDailySync } from '../main/daily-sync.mjs'
 import { trackMenu } from '../main/menu-state.mjs'
 
 // 桌伴通行证须知的版本（跟首次运行那边 app/byok/shell.mjs 一致；改了须知要一起加版本，用户得重新同意）
-const SIDEPASS_TERMS_VERSION = '1.0'
+const SIDEPASS_TERMS_VERSION = '1.1' // 12-10 删了「也不会收取任何费用」：同意过 1.0 的下次登录时再同意一次
 // 输码没成的几种说法（跟首次运行那边同一套字）
 const CODE_ERRORS = { bad: 'firstRun.codeError_bad', expired: 'firstRun.codeError_expired', limit: 'firstRun.codeError_limit', removed: 'firstRun.codeError_removed', bound: 'firstRun.codeError_bound', net: 'firstRun.codeError_net', other: 'firstRun.codeError_other' }
 import { refreshKeyQueue } from '../task/queue.mjs'
 import { loginItemOpen, readLoginItem, setLoginItem } from '../main/login-item.mjs'
 import { appPaths, appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
+import { listBots } from '../bots/index.mjs'
+
+// 这台电脑上有几个 bot（0.5 起跟统计一起报，只有个数）；读不出来就不报
+const botCount = () => { try { return listBots(appRoot()).length } catch { return undefined } }
 import { modelFiles } from '../models/files.mjs'
 import { openKeyring } from '../models/system-crypto.mjs'
-import { generate as generateNews, nameTopic, openIssue } from '../news/bridge.mjs'
-import { onStatusChange as onNewsStatus } from '../news/status.mjs'
 import { iconPath } from '../assets/icon.mjs'
 import { DOCS, MAIL, SITE_URL, SOURCE_URL, docPath, isSourceUrl } from './about.mjs'
 import { catalogWithoutKey, chooseDefault, modelRows, removeCustom, removeKey, removeModel, rowsWarning, saveDeepseekKey, setConcurrency, usableOf } from './models.mjs'
 import { dialogPayload, probeInput, saveForm } from './custom.mjs'
-import {
-  loadNewsPrefs,
-  needsName,
-  newsFile,
-  newsView as buildNewsView,
-  removeNewsTopic,
-  saveNewsForm,
-  saveNewsPrefs,
-  setNewsEnabled,
-  setNewsPermission,
-} from './news.mjs'
 import {
   abilitiesPaths,
   abilitiesView as buildAbilitiesView,
@@ -66,6 +57,7 @@ import {
 } from './abilities.mjs'
 import { loadMcp, mcpDisplayNames } from '../abilities/mcp.mjs'
 import { parsePasted } from '../abilities/mcp-paste.mjs'
+import { permissionAct, permissionsView } from './permissions.mjs'
 import { applyZoomWindow, currentDisplay, onDisplay, setIslandScale, setFontScale } from '../main/display.mjs'
 import { zoomWindowSize } from '../main/zoom.mjs'
 import { stack } from '../main/stack.mjs'
@@ -79,8 +71,6 @@ let keyring = null
 // 内容区基准尺寸（CSS 像素）：字号档位放大的是它，超过工作区就贴工作区
 const BASE_SIZE = { width: 720, height: 592 }
 
-// 新闻那一页要重画：开始生成、排队、跑完、名字起好了都推一声，页面收到就重新要一遍这一页。
-// payload 里带着跑完那次的结果（{ id, ok, message }），页面用它写卡片下面那句交代或红字。
 // 每天同步一次（检查更新 + 统计，app/main/daily-sync.mjs）：主进程起的定时和「关于」页用同一个
 let syncer = null
 // 问额度两次至少隔多久（传输策略，每天同步时服务器带回来的；默认 1 分钟）
@@ -92,8 +82,8 @@ export function dailySync() {
       file: dataPaths().sync, version: app.getVersion(),
       checkUpdates: () => vault().checkUpdates(), shareStats: () => vault().shareStats(), shareSince: () => vault().shareSince(),
       records: () => createUsageStore({ file: dataPaths().usage }).read(), device: () => deviceIdentity(dataPaths().device),
-      // 分享统计数据里带上装了几个技能、配了几个外部工具服务（只有个数）
-      abilities: () => abilityCounts(buildAbilitiesView(abilitiesPaths())),
+      // 分享统计数据里带上装了几个技能、配了几个外部工具服务，0.5 起还有几个 bot（都只有个数，不带名字）
+      abilities: () => ({ ...abilityCounts(buildAbilitiesView(abilitiesPaths())), bots: botCount() }),
       // 每天的次数和首次运行、Windows 版本号（比如 10.0.26200）和 x64 / arm64
       counts: createCounts({ file: dataPaths().counts }),
       os: () => ({ release: release().slice(0, 32), arch: process.arch }),
@@ -101,11 +91,6 @@ export function dailySync() {
   }
   return syncer
 }
-
-export function newsNotify(payload = {}) {
-  if (win && !win.isDestroyed()) win.webContents.send('settings:news-changed', payload)
-}
-onNewsStatus(() => newsNotify({}))
 
 // 设置窗的日志：界面上报错只说是哪一类（文件过大、配置错误……），哪个文件、哪条规矩没过记在这里。
 // 跟 task.log 放在一起（程序数据目录 data\ 下的 settings.log），不写密钥。
@@ -182,7 +167,7 @@ function windowOptions() {
 
 // 上次看到哪一页：右键「设置」打开上次关窗时那一页。
 // 跟任务窗高度一样放 Electron 的 profile 目录；读不出来就从「用量」开始（user 是通行证页）
-const PAGE_IDS = ['usage', 'models', 'caps', 'news', 'display', 'about', 'user']
+const PAGE_IDS = ['usage', 'models', 'caps', 'display', 'about', 'user']
 const pageFile = () => join(app.getPath('userData'), 'settings-page.json')
 function lastPage() {
   try {
@@ -200,7 +185,7 @@ function rememberPage(page) {
 // doc：关于页里直接打开哪一篇（首次运行的《隐私与使用声明》），只认 DOCS 里的名字
 function open(page, doc = '') {
   if (win && !win.isDestroyed()) {
-    // 开着的窗：点名要哪一页（通知点进「关于」、新闻菜单进「新闻」）就切过去；没点名就停在原处
+    // 开着的窗：点名要哪一页（通知点进「关于」）就切过去；没点名就停在原处
     if (page) win.webContents.send('settings:go', page, doc)
     win.show()
     win.focus()
@@ -289,6 +274,7 @@ function bind() {
   ipcMain.handle('settings:usage', () => usageView(usageStore ? usageStore.read() : [], Date.now(), {
     nameOf: usageNames(loadCatalog(modelFiles().catalog)),
     serverNames: mcpDisplayNames(loadMcp(modelFiles().mcp)),
+    botNames: Object.fromEntries((() => { try { return listBots(appRoot()) } catch { return [] } })().map((one) => [one.id, one.name])),
   }))
   ipcMain.handle('settings:about', () => ({
     version: app.getVersion(),
@@ -573,7 +559,7 @@ function bind() {
     // 行照模型页同一份重算：DeepSeek 那行的打码跟别的时候一样（P2-7）
     return { ...back, ...modelsAnswer(true, back.message), ...(after.ask ? { ask: after.ask } : {}) }
   })
-  // 新闻页：主题清单在程序数据目录下的 news.json，跟模型清单不是一个文件
+  // 能力页要的：有没有 DeepSeek 的钥匙
   function hasDeepseekKey() {
     try {
       return openKeyring().has('deepseek')
@@ -600,56 +586,6 @@ function bind() {
       return false
     }
   }
-  // 新闻页：能不能生成看现在联网搜索走不走得通（通行证或 DeepSeek 密钥）
-  function newsPage(extra = {}) {
-    const view = buildNewsView(newsFile(), { search: currentSearchRoute(), hasKey: hasDeepseekKey(), hasSearchTool: hasSearchTool() })
-    return { ...view, ...extra }
-  }
-  ipcMain.handle('settings:news-list', () => newsPage())
-  // 存一张卡：想看什么、频率和时间都走这一个（页面上停笔 600ms 或失焦才调）；没有 id 就是新建。
-  // 那句话变了：名字先按本地规则顶上，后台再问模型要一个（回来会推 settings:news-changed）
-  ipcMain.handle('settings:news-save', (_event, form) => {
-    const back = saveNewsForm(newsFile(), form)
-    if (back.ok && back.topic && needsName(back.topic)) nameTopic(back.topic.id)
-    return newsPage({ ok: back.ok, message: back.message, errors: back.errors, savedId: back.topic?.id || '' })
-  })
-  // 删一张卡：页面上先问过了；只删订阅，已经生成的那几期不动
-  ipcMain.handle('settings:news-remove', (_event, id) => {
-    const back = removeNewsTopic(newsFile(), id)
-    return newsPage({ ok: back.ok, message: back.message, errors: back.errors })
-  })
-  // 「立即生成」：交给新闻后台就回来，不等它跑完。正在生成 / 排队中 / 跑完了都由
-  // settings:news-changed 推过来（页面收到就重新要一遍这一页）；失败那句红字跟着跑完那次推过来。
-  ipcMain.handle('settings:news-generate', (_event, topicId) => {
-    const id = String(topicId ?? '')
-    void generateNews(id).then((result) => {
-      if (result?.ok === true) newsNotify({ id, ok: true, message: String(result.message || '') })
-      else newsNotify({ id, ok: false, message: String(result?.message || '') })
-    })
-    return newsPage()
-  })
-  // 「看看」：打开这个主题今天那一份（跟右键菜单点开走同一条路）
-  ipcMain.handle('settings:news-look', (_event, id, date) => {
-    openIssue(id, date)
-    return { ok: true }
-  })
-  ipcMain.handle('settings:news-toggle', (_event, id, enabled) => {
-    const back = setNewsEnabled(newsFile(), id, enabled === true)
-    return newsPage({ ok: back.ok, message: back.message, errors: back.errors })
-  })
-  // 权限开关：开 = allow，关 = deny（默认）
-  ipcMain.handle('settings:news-permission', (_event, allowed) => {
-    const back = setNewsPermission(newsFile(), allowed === true)
-    return newsPage({ ok: back.ok, message: back.message, errors: back.errors })
-  })
-  // 整页那两项设置：错过补不补、好了说不说
-  ipcMain.handle('settings:news-prefs', (_event, prefs) => {
-    if (prefs === undefined || prefs === null) {
-      return { ok: true, prefs: loadNewsPrefs(newsFile()), errors: [] }
-    }
-    const back = saveNewsPrefs(newsFile(), prefs)
-    return { ok: back.ok, prefs: back.prefs, errors: back.errors, message: back.message || '' }
-  })
   // 能力页：技能、联网搜索、MCP 都在程序数据目录下的 ability.json、mcp.json 和 skills\
   function abilitiesPage(extra = {}) {
     return {
@@ -760,6 +696,12 @@ function bind() {
     if (target === '') return { ok: false, message: t('abilities.repoOnly') }
     shell.openExternal(target)
     return { ok: true }
+  })
+  // 能力 · 权限：每个伙伴目录里的放行清单和允许过一次的（./permissions.mjs）；收回、改成始终允许、删除记录，回来重画这一块
+  ipcMain.handle('settings:perms', () => permissionsView(appRoot()))
+  ipcMain.handle('settings:perms-act', (_event, kind, bot, id) => {
+    if (permissionAct(appRoot(), kind, bot, id, { log })) log('perm-act', { kind: String(kind ?? ''), bot: String(bot ?? '') })
+    return permissionsView(appRoot())
   })
 }
 

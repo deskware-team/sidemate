@@ -3,6 +3,12 @@
 // 装好的桌伴起来时看一眼「开始」菜单程序那一层：编号是我们的、指的却不是这个 sidemate.exe 的，删掉。
 // 纯 node 模块：读快捷方式（Electron 的 shell.readShortcutLink）和文件操作都从外面传进来，node --test 直接测。
 
+// 「开始」菜单程序那一层（漫游目录下）。漫游目录拿不到时 app.getPath('appData') 会抛错，
+// 不接住的话主进程弹英文报错框、整个桌伴堵住：拿不到回空串，下面就不收拾
+export function startMenuDir(getPath) {
+  try { return `${getPath('appData')}\\Microsoft\\Windows\\Start Menu\\Programs` } catch { return '' }
+}
+
 export function dropStrayShortcuts({ readLink, fs, dir, appId, exe }) {
   const dropped = []
   if (!dir || !appId || !exe) return dropped

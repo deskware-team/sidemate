@@ -608,6 +608,13 @@ if (forcedStill) body.classList.add('still')
 if (boot.font) applyLayout(boot.font)
 // 红点在页面起来之前就亮着的（比如刚生成好），开机补上
 if (boot.news === true) body.dataset.news = '1'
+// 小岛的颜色：你最后跟哪个 bot 说话就是哪个的颜色；空的回到默认墨色（照 pet.html 里的 --ink）
+const paintInk = (ink) => {
+  if (ink) document.documentElement.style.setProperty('--ink', ink)
+  else document.documentElement.style.removeProperty('--ink')
+}
+paintInk(boot.ink)
+pet.onColor((payload) => paintInk(payload?.ink))
 // 开机那一刻就已经忙着的：装饰小动作从一开始就收着
 if (boot.busy) applyBusy(true)
 // 场景和状态照开机那套来；神情要是出场已经定过了就别盖回去

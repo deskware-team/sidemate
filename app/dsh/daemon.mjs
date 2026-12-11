@@ -320,7 +320,8 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
     if (message.id !== undefined && pending.has(message.id)) {
       const waiter = pending.get(message.id)
       pending.delete(message.id)
-      if (message.error) waiter.reject(new Error(message.error.message || 'request failed'))
+      // dsh 的报错只说 Internal error，是哪个工具服务没开成写在 data.details 里（12-10 r7）：一起带上，开会话的退路记日志要用
+      if (message.error) waiter.reject(Object.assign(new Error(message.error.message || 'request failed'), { data: message.error.data }))
       else waiter.resolve(message.result)
     }
   }
@@ -454,11 +455,22 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
       return await openWith(servers)
     } catch (error) {
       // 带着外部工具服务没开成：配置 dsh 不认（报错里有 mcpServers），或者哪个服务连不上、钥匙不对
-      // （dsh 只回一句 Internal error，说不出是哪个）。这一轮不带它们再试一次，跑得起来就跑；
-      // 还跑不起来就是别的毛病，照第二次的报错走。只重试这一次。
+      // （dsh 只回一句 Internal error，说不出是哪个）。先只去掉浏览器（本机现起的 Playwright，最容易起不来）再试，
+      // 信箱、定时任务、读扫描件这些留着（12-10 r6：一下全丢了，定时任务建不了、伙伴叫不动）；还不行再全去掉试一次，
+      // 还跑不起来就是别的毛病，照最后那次的报错走。mcpDropped 是去掉的服务名；mcpError 是每一次没开成的报错，
+      // 连上 data.details（dsh 在那儿写是哪个服务：「mcp-client(sidemate): initial connection … failed」），调用方打码记日志
       if (servers.length === 0) throw error
+      const why = (one) => [one?.message, typeof one?.data?.details === 'string' ? one.data.details : ''].filter(Boolean).join(' / ') || String(one)
+      const tried = [why(error)]
+      // 先只去掉出事的那一个：dsh 在 data.details 里写着是哪个（「mcp-client(sidemate): …」，12-10 r8）；说不出是哪个就先去掉浏览器
+      const named = /mcp-client\(([^)]+)\)/.exec(String(error?.data?.details || ''))?.[1] || ''
+      const culprit = servers.some((one) => one?.name === named) ? named : 'browser'
+      const lighter = servers.filter((one) => one?.name !== culprit)
+      if (lighter.length && lighter.length < servers.length) {
+        try { return { ...(await openWith(lighter)), mcpDropped: [culprit], mcpError: tried.join(' | ') } } catch (again) { tried.push(why(again)) }
+      }
       const opened = await openWith([])
-      return { ...opened, mcpDropped: true }
+      return { ...opened, mcpDropped: servers.map((one) => String(one?.name || '')), mcpError: tried.join(' | ') }
     }
   }
 

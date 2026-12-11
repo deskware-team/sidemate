@@ -8,11 +8,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { t } from '../copy/copy.mjs'
-import { dayText } from '../settings/day.mjs'
 
 export const USAGE_FILE = 'usage.json'
 const NAME_MAX = 20
-const RECENT_MAX = 10
 // 每一轮的结果留最近多少条（诊断只看最近 10 个任务）
 const ROUNDS_MAX = 500
 
@@ -51,11 +49,6 @@ export function formatCount(value) {
 export function amountText(value) {
   const count = formatCount(value)
   return count.endsWith(t('usage.wan')) ? `${count}${t('usage.unit')}` : `${count} ${t('usage.unit')}`
-}
-
-// 任务名存的时候截到 20 个字：满 20 个的显示时补「…」，看得出后面还有
-function shownName(name) {
-  return Array.from(name).length >= NAME_MAX ? `${name}…` : name
 }
 
 const two = (n) => String(n).padStart(2, '0')
@@ -219,7 +212,10 @@ function toolGroup(name, serverNames) {
   if (name === 'web_fetch' || name === `${OWN_TOOLS}fetch_blocked_page`) return { key: 'fetch', label: t('usage.toolFetch') }
   if (name === `${OWN_TOOLS}read_scanned_file`) return { key: 'ocr', label: t('usage.toolOcr') }
   const server = /^mcp__(.+?)__/.exec(name)?.[1]
-  if (!server || server === 'sidemate-tools') return null
+  // 0.5 起桌伴自带的两个服务：bot 的内置浏览器列一行（不打「外部工具」）；
+  // 信箱（sidemate：同事之间发信、下一步按钮、定时任务这些）是桌伴自己的协作，不花钱不限次数，不列
+  if (server === 'browser') return { key: 'browser', label: t('usage.toolBrowser') }
+  if (!server || server === 'sidemate-tools' || server === 'sidemate') return null
   return { key: `mcp:${server}`, label: serverNames[server] || server, external: true }
 }
 
@@ -233,9 +229,12 @@ function rowTools(row) {
 // 跟「分享统计数据」发给服务器的同一份记录（app/models/sidepass-account.mjs dailyStats），口径一样。
 // nameOf(route, model)：模型的显示名（设置那边照模型清单给，自定义的写用户起的名字），给不出就写模型 ID；
 // serverNames：外部工具的服务名 → 用户起的名字（删掉了的写服务名）
-function monthDetail(rows, nameOf, serverNames) {
+// botNames：伙伴编号 → 名字（记录里的 task 就是伙伴编号）：按伙伴分（12-11）。
+// 认不出的（0.4 那种任务、删掉了的伙伴）并成一行「其他」，排最后
+function monthDetail(rows, nameOf, serverNames, botNames = {}) {
   const parts = { hit: 0, miss: 0, output: 0 }
   let searches = 0
+  const byBot = new Map()
   const byModel = new Map()
   const byTool = new Map()
   for (const row of rows) {
@@ -250,6 +249,11 @@ function monthDetail(rows, nameOf, serverNames) {
       one.n += count(n)
       byTool.set(group.key, one)
     }
+    const who = typeof row.task === 'string' && typeof botNames?.[row.task] === 'string' ? row.task : ''
+    const mate = byBot.get(who) || { name: who ? botNames[who] : t('usage.otherBots'), other: !who, total: 0, rounds: 0 }
+    mate.total += usageTotal(row)
+    mate.rounds += 1
+    byBot.set(who, mate)
     const route = ROUTE_KEYS[row.route] ? row.route : ''
     // 通行证那条线路只认「桌伴通行证」，不写里面是哪个模型
     const model = route === 'sidepass' ? '' : typeof row.model === 'string' ? row.model : ''
@@ -274,6 +278,10 @@ function monthDetail(rows, nameOf, serverNames) {
       rounds: one.rounds,
     }
   })
+  // 按伙伴：用得多的在前，「其他」排最后；用量是 0 的不列
+  const bots = [...byBot.values()].filter((one) => one.total > 0)
+    .sort((a, b) => Number(a.other) - Number(b.other) || b.total - a.total)
+    .map((one) => ({ name: one.name, total: amountText(one.total), share: pct(one.total), rounds: one.rounds }))
   const tools = [...byTool.values()].sort((a, b) => b.n - a.n).map((one) => ({
     name: one.label,
     tag: one.external ? t('usage.toolExternal') : '',
@@ -290,13 +298,15 @@ function monthDetail(rows, nameOf, serverNames) {
     ],
     searches,
     rounds: rows.length,
+    bots,
     models,
   }
 }
 
-// 设置页那份视图：最近 6 个月每月一根柱子，每个月的明细（组成、按模型分），最近 10 条任务。
-// heading / total 还是这个月的（老页面、测试照旧读）。nameOf 见 monthDetail
-export function usageView(records, now = Date.now(), { nameOf = () => '', serverNames = {} } = {}) {
+// 设置页那份视图：最近 6 个月每月一根柱子，每个月的明细（按伙伴分、按模型分、用到的工具、组成）。
+// 原来最下面还有「最近 10 个任务」，12-11 换成每个月按伙伴分。
+// heading / total 还是这个月的（老页面、测试照旧读）。nameOf、botNames 见 monthDetail
+export function usageView(records, now = Date.now(), { nameOf = () => '', serverNames = {}, botNames = {} } = {}) {
   const rows = (Array.isArray(records) ? records : []).filter(validRow).slice()
   rows.sort((a, b) => b.at - a.at)
   const month = monthKey(now)
@@ -305,7 +315,7 @@ export function usageView(records, now = Date.now(), { nameOf = () => '', server
   for (let i = MONTHS_SHOWN - 1; i >= 0; i--) {
     const d = new Date(base.getFullYear(), base.getMonth() - i, 1)
     const key = monthKey(d.getTime())
-    months.push({ key, label: t('usage.monthLabel', { month: d.getMonth() + 1 }), current: key === month, ...monthDetail(rows.filter((row) => monthKey(row.at) === key), nameOf, serverNames) })
+    months.push({ key, label: t('usage.monthLabel', { month: d.getMonth() + 1 }), current: key === month, ...monthDetail(rows.filter((row) => monthKey(row.at) === key), nameOf, serverNames, botNames) })
   }
   const peak = Math.max(0, ...months.map((m) => m.raw))
   for (const m of months) m.height = peak > 0 ? Math.round((m.raw / peak) * 100) : 0
@@ -313,10 +323,5 @@ export function usageView(records, now = Date.now(), { nameOf = () => '', server
     heading: t('usage.heading', { month: base.getMonth() + 1 }),
     total: months.at(-1).total,
     months,
-    recent: rows.slice(0, RECENT_MAX).map((row) => ({
-      name: typeof row.name === 'string' && row.name ? shownName(row.name) : t('usage.taskFallback'),
-      date: dayText(row.at, { now }),
-      usage: amountText(usageTotal(row)),
-    })),
   }
 }

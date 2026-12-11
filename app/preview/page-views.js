@@ -23,9 +23,13 @@ export function csvTable(text, { partial = false } = {}) {
   card.className = 'csv-card'
   const table = document.createElement('table')
   table.className = 'csv'
+  // 格子里的字包一层：表格的格子不认 max-width，宽窄靠里面这一层（page.css 的 .cv），太长的折行
   const cell = (tag, value) => {
     const el = document.createElement(tag)
-    el.append(breakableText(value))
+    const box = document.createElement('div')
+    box.className = 'cv'
+    box.append(breakableText(value))
+    el.append(box)
     return el
   }
   if (rows.length > 0) {
@@ -166,7 +170,8 @@ export function cannotBox({ name, kind, code, info = {}, onOpen }) {
   badge.dataset.kind = kind
   badge.textContent = kindBadge(kind, name)
   const title = document.createElement('h3')
-  title.textContent = t('preview.cannotTitle')
+  // 文件已经不在了：大字跟成品卡上一样说「不在了」，不说「看不了」（12-10 r7：卡上、大字、小字三种说法）
+  title.textContent = t(code === 'missing' ? 'output.gone' : 'preview.cannotTitle')
   const note = document.createElement('p')
   note.textContent = cannotNote(code, { ...info, kind })
   box.append(badge, title, note)

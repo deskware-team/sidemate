@@ -50,7 +50,7 @@ async function mermaidReady() {
         clusterBkg: cssVar('--paper', '#f5f1e8'),
         clusterBorder: cssVar('--line', '#e3ded3'),
         edgeLabelBackground: cssVar('--card', '#ffffff'),
-        lineColor: cssVar('--ink-faint', '#9a9284'),
+        lineColor: cssVar('--ink-faint', '#736c5f'),
         nodeBorder: cssVar('--ink-soft', '#5f5a52'),
         textColor: cssVar('--ink', '#22201c'),
         titleColor: cssVar('--ink', '#22201c'),

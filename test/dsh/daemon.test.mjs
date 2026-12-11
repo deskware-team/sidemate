@@ -47,12 +47,16 @@ let setCount = 0
 let mcpFailed = false
 const active = new Set()
 // 带外部工具服务的开会话第一次失败（mcpFailFirst）：跟 dsh 连不上某个服务、只回一句 Internal error 一样
+// 带着叫 mcpFailWith 的那个服务就一直失败（mcpFailWith）：跟某个服务（浏览器）一直起不来一样
 const failMcp = (msg, kind) => {
   const mcp = (msg.params.mcpServers || []).length
-  if (cfg.mcpFailFirst !== true || mcpFailed || mcp === 0) return false
-  mcpFailed = true
+  const named = Boolean(cfg.mcpFailWith) && (msg.params.mcpServers || []).some((one) => one.name === cfg.mcpFailWith)
+  if (!named && (cfg.mcpFailFirst !== true || mcpFailed || mcp === 0)) return false
+  if (!named) mcpFailed = true
   mark({ kind, sessionId: msg.params.sessionId || '', mcp, failed: true })
-  send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'Internal error' } })
+  // 跟真 dsh 一样：message 只有 Internal error，是哪个服务写在 data.details 里
+  const bad = (msg.params.mcpServers || []).find((one) => one.name === cfg.mcpFailWith) || (msg.params.mcpServers || [])[0]
+  send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'Internal error', data: { details: 'mcp-client(' + bad.name + '): initial connection or tool synchronization failed' } } })
   return true
 }
 process.stdin.setEncoding('utf8')
@@ -502,6 +506,35 @@ test('MCP 变了要换会话、可 close 没关掉（resume 回 already active�
     assert.equal((await third.handle.done).status, 'done', JSON.stringify(third.events))
     const resumes = readTrace(peer.tracePath).filter((one) => one.kind === 'resume' && one.sessionId === sessionId)
     assert.equal(resumes.length, 2, '第二句换的时候没换成，第三句还得再试一次')
+  })
+})
+
+test('浏览器起不来：只去掉浏览器再开，信箱这些留着；去掉了谁、报错原文记进日志（12-10 r6）', { timeout: 120_000 }, async () => {
+  const peer = fakePeer({ mcpFailWith: 'browser', closeWorks: true })
+  await withOwnHome(async () => {
+    const workspace = scratch('sidemate-daemon-ws-')
+    const servers = [{ type: 'http', name: 'sidemate', url: 'http://127.0.0.1:9/mail', headers: [] }, { name: 'browser', command: 'node', args: ['x.js'], env: [] }]
+    const first = taskOf(peer, { taskId: 'mcp-browser-one', workspace, prompt: '第一句', mcpServers: servers })
+    assert.equal((await first.handle.done).status, 'done', JSON.stringify(first.events))
+    const failed = first.events.find((event) => event.type === 'mcp-config-failed')
+    assert.deepEqual(failed?.dropped, ['browser'], JSON.stringify(first.events))
+    const trace = readTrace(peer.tracePath)
+    assert.deepEqual(trace.filter((one) => one.kind === 'new').map((one) => [one.mcp, one.failed === true]), [[2, true], [1, false]], JSON.stringify(trace))
+    assert.match(readFileSync(first.handle.logPath, 'utf8'), /mcp dropped browser: Internal error \/ mcp-client\(browser\): initial connection or tool synchronization failed/, '日志里看得出是哪个服务（12-10 r7）')
+  })
+})
+
+test('信箱开不成：dsh 说了是信箱，就只去掉信箱再开，浏览器留着；报错（写着是哪个服务）记进日志（12-10 r7、r8）', { timeout: 120_000 }, async () => {
+  const peer = fakePeer({ mcpFailWith: 'sidemate', closeWorks: true })
+  await withOwnHome(async () => {
+    const workspace = scratch('sidemate-daemon-ws-')
+    const servers = [{ type: 'http', name: 'sidemate', url: 'http://127.0.0.1:9/mail', headers: [] }, { name: 'browser', command: 'node', args: ['x.js'], env: [] }]
+    const first = taskOf(peer, { taskId: 'mcp-mail-one', workspace, prompt: '第一句', mcpServers: servers })
+    assert.equal((await first.handle.done).status, 'done', JSON.stringify(first.events))
+    assert.deepEqual(first.events.find((event) => event.type === 'mcp-config-failed')?.dropped, ['sidemate'])
+    const log = readFileSync(first.handle.logPath, 'utf8')
+    assert.match(log, /mcp dropped sidemate: Internal error \/ mcp-client\(sidemate\)/, log)
+    assert.deepEqual(readTrace(peer.tracePath).filter((one) => one.kind === 'new').map((one) => [one.mcp, one.failed === true]), [[2, true], [1, false]], '第二次只带浏览器，开成了')
   })
 })
 

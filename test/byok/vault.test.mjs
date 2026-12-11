@@ -136,3 +136,45 @@ test('分享统计数据关了又打开：记下打开那天（北京时间）�
     assert.equal(createVault({ root }).shareSince(), '')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test('隐私三项以 privacy.json 为准：装回 0.4.3（它整份重写 settings.json、冲掉这三项）再回来，「不分享」「不检查更新」不变回开', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sidemate-byok-vault-'))
+  try {
+    const settings = join(root, 'data', 'settings.json')
+    const vault = createVault({ root })
+    vault.setShareStats(false)
+    vault.setCheckUpdates(false)
+    // settings.json 里照旧也写一份：装回 0.4.x 的人看得到自己选过什么
+    assert.equal(JSON.parse(readFileSync(settings, 'utf8')).shareStats, false)
+    assert.deepEqual(JSON.parse(readFileSync(join(root, 'data', 'privacy.json'), 'utf8')), { shareStats: false, checkUpdates: false })
+    // 0.4.3 改了一下字号：只认它那四个键，整份重写
+    writeSettingsFile(settings, `${JSON.stringify({ introPlayed: true, fontScale: 1.1 })}\n`)
+    const back = createVault({ root })
+    assert.equal(back.shareStats(), false)
+    assert.equal(back.checkUpdates(), false)
+    // 回到 0.5 以后再改字号：两边都补回来
+    back.setFontScale(1.2)
+    assert.equal(JSON.parse(readFileSync(settings, 'utf8')).shareStats, false)
+    assert.equal(JSON.parse(readFileSync(settings, 'utf8')).fontScale, 1.2)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('刚从 0.4 升上来（没有 privacy.json）：读 settings.json 里原来选的', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sidemate-byok-vault-'))
+  try {
+    writeSettingsFile(join(root, 'data', 'settings.json'), `${JSON.stringify({ shareStats: false, checkUpdates: false })}\n`)
+    const vault = createVault({ root })
+    assert.equal(vault.shareStats(), false)
+    assert.equal(vault.checkUpdates(), false)
+    // 第一次写：搬进 privacy.json
+    vault.markIntro()
+    assert.deepEqual(JSON.parse(readFileSync(join(root, 'data', 'privacy.json'), 'utf8')), { shareStats: false, checkUpdates: false })
+    // 打开分享：记从今天开始
+    vault.setShareStats(true, Date.UTC(2026, 11, 7, 2))
+    assert.equal(vault.shareSince(), '2026-12-07')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

@@ -12,7 +12,7 @@ import test, { after, describe } from 'node:test'
 import { runTaskWithGlobal as runTask } from './global.mjs'
 import { choiceValue, routesYaml } from '../../app/dsh/models.mjs'
 import { codeOf, stopText } from '../../app/task/codes.mjs'
-import { codeTail } from '../../app/copy/line.mjs'
+import { errorTail } from '../../app/copy/line.mjs'
 import { waitInfo } from '../../app/task/wait.mjs'
 import { envName } from '../../app/models/keys.mjs'
 import { startFake } from './fake-messages.mjs'
@@ -88,7 +88,7 @@ after(() => {
 })
 
 describe('重试和报错交给 dsh', { concurrency: 1 }, () => {
-  test('429：dsh 自己重试 5 次，最后报「模型忙 · RATE_LIMIT 429」', { timeout: 300_000 }, async () => {
+  test('429：dsh 自己重试 5 次，最后报「模型忙」（RATE_LIMIT 只进日志）', { timeout: 300_000 }, async () => {
     const events = []
     const fake = await startFake({
       expectKey: KEY,
@@ -118,17 +118,17 @@ describe('重试和报错交给 dsh', { concurrency: 1 }, () => {
       for (const body of fake.calls) assert.equal(timesOf(body, PROMPT), 1, JSON.stringify(body).slice(0, 200))
       // 等待行：模型忙
       assert.equal(waitText('busy'), '模型忙，1 秒后自动重试（第 1 次，最多 5 次）')
-      // 最后那一行：停下那句 · dsh 码 HTTP 状态，原文
+      // 最后那一行：停下那句；dsh 码 HTTP 状态只进日志，横幅那截灰字不带码（英文原文也不摆）
       const code = codeOf(failure)
       assert.equal(code, 'RATE_LIMIT 429')
       assert.equal(stopText(failure, code), '模型忙，已保存执行进度')
-      assert.match(codeTail(code, failure.raw), /^· RATE_LIMIT 429$/)
+      assert.equal(stopText(failure, code) + errorTail(failure.raw), '模型忙，已保存执行进度')
     } finally {
       await fake.close()
     }
   })
 
-  test('空回复：dsh 也重试（默认的码里有它），最后报「模型请求失败 · EMPTY_RESPONSE」', { timeout: 300_000 }, async () => {
+  test('空回复：dsh 也重试（默认的码里有它），最后报「模型请求失败」（EMPTY_RESPONSE 只进日志）', { timeout: 300_000 }, async () => {
     const events = []
     const fake = await startFake({
       expectKey: KEY,
@@ -152,7 +152,7 @@ describe('重试和报错交给 dsh', { concurrency: 1 }, () => {
       const code = codeOf(failure)
       assert.equal(code, 'EMPTY_RESPONSE')
       assert.equal(stopText(failure, code), '模型请求失败，已保存执行进度')
-      assert.match(codeTail(code, failure.raw), /^· EMPTY_RESPONSE$/)
+      assert.equal(errorTail(failure.raw), '')
     } finally {
       await fake.close()
     }

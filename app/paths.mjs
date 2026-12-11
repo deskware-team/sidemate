@@ -72,6 +72,8 @@ export function dataPaths(root = appRoot()) {
     sync: join(dir, 'sync.json'),
     // 每天的次数（任务结果、功能用量、稳定性、首次运行）：分享统计数据时跟用量一起发
     counts: join(dir, 'counts.json'),
+    // 0.5 起：任务窗现在看着哪个 bot（单独一个文件，不往 settings.json 里加字段，装回 0.4 不碍事）
+    bots: join(dir, 'bots.json'),
   }
 }
 

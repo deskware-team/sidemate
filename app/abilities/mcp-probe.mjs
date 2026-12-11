@@ -7,7 +7,7 @@ import { t } from '../copy/copy.mjs'
 import { errorLineText } from '../copy/line.mjs'
 import { ENV_NAME_RE, HEADER_NAME_RE, NO_COMMAND_MESSAGE, SECRET_ENV_RE, resolveCommand, stringMap } from './mcp.mjs'
 
-// 「测试」失败的几句，各配一个 Si 码：显示成「前一句 · Si 码 错误」，前一句只说密钥无效 / 地址无效 / 连接失败，
+// 「测试」失败的几句，各配一个 Si 码（码只进日志）：前一句只说密钥无效 / 地址无效 / 连接失败，
 // 不带网址（网址就在弹窗那一格里）。
 // 能复用的码不另起：钥匙不对用 Si401、地址不对用 Si404、连不上用 Si601；
 // 那边自己回了 HTTP 码又说不清是哪儿，就用它回的那个码（Si500 这样）；都没有才用 Si110。

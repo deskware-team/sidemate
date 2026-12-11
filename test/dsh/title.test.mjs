@@ -58,7 +58,7 @@ test('起名那份补丁是全局的：dsh 一直开着，新闻那一轮自己�
   const launch = dshLaunch(base)
   // 起名那次调用是全局开的（一个 dsh 进程上跑好几个会话）
   assert.ok(patchFiles().some((file) => file.endsWith('title.patch.yml')))
-  assert.equal(launch.patches.length, 3, '会话补丁只有插话（含模式）、重试播报和逐字流三份')
+  assert.equal(launch.patches.length, 5, '会话补丁只有插话（含模式）、重试播报、逐字流、bot 范围和浏览器工具闸五份')
 })
 
 describe('真 dsh', { concurrency: 1 }, () => {

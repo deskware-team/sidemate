@@ -1,7 +1,7 @@
 // 权限卡：模型要越过任务文件夹做点什么，来问一声。
 // 白底细线圆角：标题 + 一句人话（删除 / 改动 / 运行什么、写哪个文件）+ 模型给的理由（有才有）
-// + 跑命令的整段命令（收在能展开的一块里，摘要写共几行）+ 三个按钮（允许一次 / 这条对话都允许 / 拒绝）
-// + 最下面一行小字，说清「这条对话都允许」以后就不再问了。
+// + 跑命令的整段命令（收在能展开的一块里，摘要写共几行）+ 按钮（允许一次 / 以后这类都允许 / 拒绝）。
+// 「以后这类都允许」只有能长期放行的卡上才有（one.keep），最下面一行 12px 小字说清管多大、在哪收回，悬停看全路径。
 // 单独一个文件：这张卡的画法跟 task.js 的对话流分开放。
 
 const openCommands = new Set() // 展开着的命令块（卡的编号）：对话流整个重画时别给收回去
@@ -53,12 +53,15 @@ export function permissionEl(block, labels, act) {
     btns.append(btn)
   }
   add(labels.permOnce, 'once', 'once')
-  add(labels.permAlways, 'always', 'always')
+  if (one.keep) add(labels.permKeep, 'always', 'always')
   add(labels.permReject, 'reject', 'no')
   el.append(btns)
-  const note = document.createElement('div')
-  note.className = 'pnote'
-  note.textContent = labels.permAlwaysNote
-  el.append(note)
+  if (one.keep) {
+    const note = document.createElement('div')
+    note.className = 'pnote'
+    note.textContent = one.keep.note
+    note.title = one.keep.full
+    el.append(note)
+  }
   return el
 }

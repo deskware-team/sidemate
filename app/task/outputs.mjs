@@ -7,10 +7,14 @@ import { baseName, key } from './paths.mjs'
 import { isExecutable } from '../preview/model.mjs'
 import { PENDING_DIR_NAME, PLAN_DIR_NAME } from '../abilities/install.mjs'
 import { RECEIVED_NAME, isTempName } from '../workspace/index.mjs'
+import { BOT_OWN, ROUTINE_OUT } from '../bots/index.mjs'
+import { processBase } from './process-dir.mjs'
 
-// 任务文件夹里的过程目录（对话记录、脚本这些放这儿）：里面的文件不算产出
+// 任务文件夹里的过程目录（对话记录、脚本这些放这儿）：里面的文件不算产出。
+// bot 文件夹根上它自己的那几样（规矩、身份、记忆、每天的记录、例行的往期）也不算：bot 记一笔记忆不该冒一张成品卡
 const PROCESS_NAME = '.sidemate'
-const NOT_OUTPUT = new Set([RECEIVED_NAME, PROCESS_NAME, PENDING_DIR_NAME, PLAN_DIR_NAME])
+// 定时任务每期的产出（bot 的 files\scheduled\）：是那件定时任务做的，不算用户这一轮的成品
+const NOT_OUTPUT = new Set([RECEIVED_NAME, PROCESS_NAME, PENDING_DIR_NAME, PLAN_DIR_NAME, ROUTINE_OUT, ...BOT_OWN])
 
 // 双击就能跑起来的文件：不出成品卡、不给预览（用户刚拒了安装，模型把下好的安装包当成品交出来过）。
 // 名单跟预览窗同一份（app/preview/model.mjs 的 EXECUTABLE_EXTENSIONS）
@@ -73,7 +77,8 @@ export function keepVersion(workspace, round, path) {
     const st = statSync(path)
     if (!st.isFile() || st.size > KEEP_MAX) return ''
     const parts = rel.split(/[\\/]/)
-    const dir = realDir(workspace, [PROCESS_NAME, 'versions', String(round), ...parts.slice(0, -1)])
+    // 伙伴的留到 files 外面那层（./process-dir.mjs），模型删不到
+    const dir = realDir(processBase(workspace), [PROCESS_NAME, 'versions', String(round), ...parts.slice(0, -1)])
     if (!dir) return ''
     const to = join(dir, parts[parts.length - 1])
     if (existsSync(to) && lstatSync(to).isSymbolicLink()) return ''
@@ -90,7 +95,7 @@ export function rootFiles(workspace) {
   let names = []
   try { names = readdirSync(workspace, { withFileTypes: true }) } catch { return out }
   for (const one of names) {
-    if (!one.isFile() || one.name.startsWith('.') || isTempName(one.name)) continue
+    if (!one.isFile() || one.name.startsWith('.') || isTempName(one.name) || NOT_OUTPUT.has(one.name)) continue
     const path = join(workspace, one.name)
     try { out.set(path, statSync(path).mtimeMs) } catch { /* 刚被删掉 */ }
   }

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { isLong, markedReplies } from '../../app/task/flow-marks.mjs'
+import { isLong, latestMark, markedReplies } from '../../app/task/flow-marks.mjs'
 import { createTask, reduceTask, toTaskView } from '../../app/task/state.mjs'
 import { t } from '../../app/copy/copy.mjs'
 
@@ -36,6 +36,23 @@ test('AI 标识：插话把一轮切成两组，干活中一组都不加；做�
   assert.deepEqual([...markedReplies(view.blocks, view.phase)].map((i) => view.blocks[i].text), ['收到，只留国内品牌'])
   // 没有回答的一轮（只有卡、或者被拦下）：不加
   assert.deepEqual([...markedReplies([{ kind: 'user', round: 1 }, { kind: 'note', round: 1 }], 'done')], [])
+})
+
+test('AI 标识那句话只挂最近做完的那段；前几轮只留小图标', () => {
+  const blocks = [
+    { kind: 'user', round: 1 }, { kind: 'reply', round: 1, text: '第一轮' },
+    { kind: 'user', round: 2 }, { kind: 'reply', round: 2, text: '第二轮' },
+    { kind: 'user', round: 3 }, { kind: 'reply', round: 3, text: '第三轮还在说' }, { kind: 'working', round: 3 },
+  ]
+  const marks = markedReplies(blocks, 'working')
+  assert.equal(blocks[latestMark(marks)].text, '第二轮', '第三轮还在干：挂在第二轮')
+  const done = markedReplies(blocks.slice(0, 6), 'done')
+  assert.equal(blocks[latestMark(done)].text, '第三轮还在说', '做完了：挂到最新那段')
+  assert.equal(latestMark(new Set()), -1)
+  assert.equal(latestMark(null), -1)
+  // 页面：那句话照 latestMark 才挂，图标照 roundNotes 每轮都挂
+  assert.match(page, /latestMark\(marks\)/)
+  assert.match(page, /markedIndex === latest/)
 })
 
 test('页面照 markedReplies 加 AI 标识，不再「这一组有回答、没在干活就加」', () => {
@@ -69,8 +86,10 @@ test('长消息折起来：只露几行，下面一个「展开」，点了能�
 
 test('「我说的」和插话气泡里的字走 breakableText：一长串中文标点不再卡死排版（折起来的那段也是）', () => {
   assert.match(page, /import \{[^}]*breakableText[^}]*\} from '\.\/markdown-view\.js'/)
-  assert.match(page, /tx\.append\(breakableText\(block\.text\)\)/)
-  assert.match(page, /body\.append\(breakableText\(block\.text\)\)/)
+  // 用户说的话走 breakableText；别的伙伴（定时任务）来的信走 markdownEl（排版、链接能点）。折起来的那段一样
+  assert.match(page, /const textOf = \(\) => \(block\.from \? markdownEl\(block\.text, bridge\) : breakableText\(block\.text\)\)/)
+  assert.match(page, /tx\.append\(textOf\(\)\)/)
+  assert.match(page, /body\.append\(textOf\(\)\)/)
   assert.equal(/(tx|body)\.textContent = block\.text/.test(page), false)
 })
 

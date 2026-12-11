@@ -102,6 +102,46 @@ test('restoreState：一来一回重画，产出卡跟在最后那轮后面，ph
   assert.equal(restoreState(record(), { foreground: true }).foreground, true)
 })
 
+test('restoreState：要留着的灰字挂回原来那句话后面，照样是灰字 / 淡字、不带按钮；越界的收到头尾，坏的跳过（12-10 r5 P3-6）', () => {
+  const state = restoreState(record({
+    notes: [
+      { text: '照你放行过的：往「outbox」里改文件', quiet: true, after: 2 },
+      { text: '桌伴自己的记录不让改，已经拦下了', quiet: true, after: 2 },
+      { text: '你让我停下了，点「继续」接着做', after: 4 },
+      { text: '越界的', after: 99 },
+      { text: '  ' }, null, '字',
+    ],
+  }))
+  assert.deepEqual(state.flow.map((one) => [one.kind, one.round, one.text]), [
+    ['user', 1, '写一份周报'], ['reply', 1, '做好了'],
+    ['note', 1, '照你放行过的：往「outbox」里改文件'], ['note', 1, '桌伴自己的记录不让改，已经拦下了'],
+    ['user', 2, '再补一段'], ['reply', 2, '补好了'],
+    ['note', 2, '你让我停下了，点「继续」接着做'], ['note', 2, '越界的'],
+  ])
+  const notes = toTaskView(state).blocks.filter((one) => one.kind === 'note')
+  assert.deepEqual(notes.map((one) => [one.quiet === true, one.buttons.length]), [[true, 0], [true, 0], [false, 0], [false, 0]])
+  // 老记录没有 notes：照旧
+  assert.equal(restoreState(record()).flow.some((one) => one.kind === 'note'), false)
+})
+
+test('restoreState：最后一样是停下的那行，「继续」「重试」补回来、能接着做；后面还说过话的不补（12-10 定）', () => {
+  const stopNote = { text: '你让我停下了，点「继续」接着做', stop: true, after: 4 }
+  const state = restoreState(record({ notes: [stopNote] }))
+  assert.equal(state.phase, 'stopped')
+  assert.equal(state.prompt, '再补一段', '重试要那一轮的要求：最后一句我说的话')
+  const last = toTaskView(state).blocks.filter((one) => one.kind === 'note').at(-1)
+  assert.deepEqual(last.buttons.map((one) => one.action), ['continue', 'retry'])
+  // 点「继续」「重试」都能开下一轮
+  assert.equal(reduceTask(state, { type: 'continue', runId: 'r9' }).state.phase, 'working')
+  assert.equal(reduceTask(state, { type: 'retry', runId: 'r9' }).state.phase, 'working')
+  // 停下以后又说过话（停下那行不是最后一样）：不补钮，照旧是 done
+  const later = restoreState(record({ notes: [{ ...stopNote, after: 2 }] }))
+  assert.equal(later.phase, 'done')
+  assert.ok(toTaskView(later).blocks.filter((one) => one.kind === 'note').every((one) => one.buttons.length === 0))
+  // 不是停下的那种灰字在最后：不补
+  assert.equal(restoreState(record({ notes: [{ text: '照你放行过的：往「outbox」里改文件', quiet: true, after: 4 }] })).phase, 'done')
+})
+
 test('restoreState：拼出来的状态直接能画：顶栏是那个文件夹，卡在最下面', () => {
   const view = toTaskView(restoreState(record()), { root: 'C:/桌伴' })
   assert.equal(view.phase, 'done')

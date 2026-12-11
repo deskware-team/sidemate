@@ -9,10 +9,16 @@
 
 import { t } from '../copy/copy.mjs'
 
-// 做完了那一句：通知用（状态码 St705，跟小岛悬停那行同一句）
+// 回完了那一句：有新消息（St705，跟小岛悬停那行同一句）；通知知道是哪个伙伴就说「某某 回你了」
 export const DONE_NOTE = t('St705')
+const doneNotice = (who) => (typeof who === 'string' && who.trim() ? t('St705.who', { name: who.trim() }) : DONE_NOTE)
 
 const HELD = new Set(['done', 'look', 'fail', 'confirm'])
+// 任务窗开着时不上小岛的三种（12-10）：做完了、在等你回一句、没干成，窗里都看得到
+// （正看着的那个在对话里，后台的在左边头像栏冒「有新消息」「没做成」）。「等你确认」不在里头：卡没点之前一直在等
+const IN_WINDOW = new Set(['done', 'look', 'fail'])
+// 没干成时按钮能去的地方：pass 通行证页、models 模型页（别的不认，不给按钮）
+const FAIL_GO = new Set(['pass', 'models'])
 
 export function createState() {
   return { mode: 'idle', taskId: null, message: '', artifact: '', notice: '', phase: '' }
@@ -47,6 +53,9 @@ const workOf = () => ({ mode: 'work', taskId: null, message: '', artifact: '', n
 
 export function reduce(state, event) {
   const step = reduceMode(state, event)
+  // 任务窗开着、看得见（壳在事件上标 open: true）：上面那三种小岛不换样子、也不弹系统通知，照旧干活中 / 待命
+  //（「几个在跑」随后就到，跑完了回待命）；收起来以后做完的才上小岛
+  if (event?.open === true && step.state !== state && IN_WINDOW.has(step.state.mode)) return { state, notify: false, hold: false }
   const out = step.state === state ? step : { ...step, state: keep(state, step.state) }
   // 任务窗说用户正看着这条对话（事件里带 notify: false）：只换样子，不弹系统通知；
   // 也记一笔「看过了」——窗一直开在前台、没有再打开那一下来清它，下一轮（新的 taskId）的动静得能顶掉它
@@ -54,6 +63,8 @@ export function reduce(state, event) {
     out.notify = false
     if (out.state !== state && HELD.has(out.state.mode)) out.state = { ...out.state, seen: true }
   }
+  // 窗开着时「等你确认」照样上小岛，只是不弹通知（左边头像也冒「等你确认」，看得见）
+  if (event?.open === true) out.notify = false
   return out
 }
 
@@ -96,21 +107,19 @@ function reduceMode(state, event) {
     const message = textOf(event)
     return { state: { mode: 'confirm', taskId, message, artifact, notice: noticeOf(event, message) }, notify: true, hold: true }
   }
-  // 没干成：平线，一直保持。go：通行证退出了（冒的那行照任务窗横幅说、按钮去通行证页，见 ./bubble.mjs）
+  // 没干成：平线，一直保持。go：按钮去哪（pass 通行证退出了、去通行证页；models 配置类的错、去模型页；没有就不给按钮，见 ./bubble.mjs）
   if (event.type === 'error' || (event.type === 'end' && event.status === 'error')) {
     const message = textOf(event)
-    return { state: { mode: 'fail', taskId, message, artifact, notice: message, ...(event.go === 'pass' ? { go: 'pass' } : {}) }, notify: true, hold: true }
+    return { state: { mode: 'fail', taskId, message, artifact, notice: message, ...(FAIL_GO.has(event.go) ? { go: event.go } : {}) }, notify: true, hold: true }
   }
   if (event.type === 'end' && event.status === 'cancelled') {
     if (other) return none
-    // 停下了：悬停那行说「停下了，点我接着做」，不是平时的「拖个文件试试？」
-    return { state: state.running ? workOf() : { ...createState(), stopped: true }, notify: false, hold: false }
+    // 停下了：回到平时（0.5 起悬停那行不再单说「停下了」，12-08 去掉 St709）
+    return { state: state.running ? workOf() : createState(), notify: false, hold: false }
   }
-  // 做完了：笑眼，一直保持（勾和「停一下回待命」都不要了）。
-  // 「打开」只开这一轮自己交出去的那份：事件里没带就是这一轮没交文件，不沿用别的任务的
+  // 回完了：笑眼 + 红点（有新消息），一直保持到用户点开。不给「打开文件夹」（12-11），所以不记文件
   if (event.type === 'end' && event.status === 'done') {
-    const own = typeof event.path === 'string' ? event.path : ''
-    return { state: { mode: 'done', taskId, message: DONE_NOTE, artifact: own, notice: DONE_NOTE }, notify: true, hold: true }
+    return { state: { mode: 'done', taskId, message: DONE_NOTE, artifact: '', notice: doneNotice(event.who) }, notify: true, hold: true }
   }
   if (other) return none
   // 干活中：往下看 + 左右慢慢扫；在等重试时记下倒数到头的时刻和错的种类（悬停那行照种类说）
@@ -139,6 +148,7 @@ export function heldTask(state) {
 
 // 用户点开小岛 / 任务窗打开：这三种收回去，还有任务在跑就是干活中，没有就回待命
 export function clearHeld(state) {
-  if (!HELD.has(state.mode)) return state
+  // 「等你确认」不收：任务窗开了也还在等用户点那张卡，点了才会接着干（12-10 回归 r4：一开窗就变回「执行中 · N 秒」）
+  if (!HELD.has(state.mode) || state.mode === 'confirm') return state
   return keep(state, state.running ? workOf() : createState())
 }

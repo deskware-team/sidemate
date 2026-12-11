@@ -349,22 +349,22 @@ test('probe：SSE 回包也解得开', async () => {
   assert.deepEqual(result, { ok: true, tools: [{ name: 'only', description: '只有一个' }], message: '已连接 1 个工具' })
 })
 
-test('probe：401 / 403 钥匙不对、404 地址不对、连不上、超时、别的 HTTP 码都分得清，后面跟码', async () => {
+test('probe：401 / 403 钥匙不对、404 地址不对、连不上、超时、别的 HTTP 码都分得清（码只进数据）', async () => {
   const run = (responses, extra = {}) => probeMcp({ url: 'https://api.side.example/mcp', fetchImpl: fakeFetch(responses).fetchImpl, ...extra })
-  assert.deepEqual(await run([{ status: 401 }]), { ok: false, kind: 'key', code: 'Si401', status: 401, message: '密钥无效 · Si401 错误' })
+  assert.deepEqual(await run([{ status: 401 }]), { ok: false, kind: 'key', code: 'Si401', status: 401, message: '密钥无效' })
   assert.equal((await run([{ status: 403 }])).kind, 'key')
-  assert.deepEqual(await run([{ status: 404 }]), { ok: false, kind: 'address', code: 'Si404', status: 404, message: '地址无效 · Si404 错误' })
-  assert.deepEqual(await run([{ throw: true }]), { ok: false, kind: 'network', code: 'Si601', status: 0, message: '连接失败 · Si601 错误' })
+  assert.deepEqual(await run([{ status: 404 }]), { ok: false, kind: 'address', code: 'Si404', status: 404, message: '地址无效' })
+  assert.deepEqual(await run([{ throw: true }]), { ok: false, kind: 'network', code: 'Si601', status: 0, message: '连接失败' })
   assert.equal((await run([{ hang: true }], { timeoutMs: 80 })).kind, 'network')
-  assert.deepEqual(await run([{ status: 500 }]), { ok: false, kind: 'other', code: 'Si500', status: 500, message: '连接失败 · Si500 错误' })
+  assert.deepEqual(await run([{ status: 500 }]), { ok: false, kind: 'other', code: 'Si500', status: 500, message: '连接失败' })
   // 回了 200 但不是工具服务：用设置自己的那个码（Si110）
-  assert.deepEqual(await run([{ status: 200, headers: { 'content-type': 'application/json' }, body: '{"hello":"world"}' }]), { ok: false, kind: 'other', code: 'Si110', status: 0, message: '连接失败 · Si110 错误' })
+  assert.deepEqual(await run([{ status: 200, headers: { 'content-type': 'application/json' }, body: '{"hello":"world"}' }]), { ok: false, kind: 'other', code: 'Si110', status: 0, message: '连接失败' })
 })
 
 test('probe：钥匙不对也回 200、正文写 {"code":401}（智谱就这样）：说「密钥无效」，不说连接失败', async () => {
   const body = JSON.stringify({ code: 401, msg: '令牌已过期或验证不正确', success: false })
   const result = await probeMcp({ url: 'https://open.bigmodel.cn/api/mcp/web_search_prime/mcp', headers: { Authorization: 'Bearer YOUR_API_KEY' }, fetchImpl: fakeFetch([{ status: 200, headers: { 'content-type': 'application/json' }, body }]).fetchImpl })
-  assert.deepEqual(result, { ok: false, kind: 'key', code: 'Si401', status: 0, message: '密钥无效 · Si401 错误' })
+  assert.deepEqual(result, { ok: false, kind: 'key', code: 'Si401', status: 0, message: '密钥无效' })
   const rpc = JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: 403, message: 'forbidden' } })
   assert.equal((await probeMcp({ url: 'https://a.side.example/mcp', fetchImpl: fakeFetch([{ status: 200, headers: { 'content-type': 'application/json' }, body: rpc }]).fetchImpl })).kind, 'key')
 })
@@ -447,7 +447,7 @@ test('本机程序：找不到的程序名也能先存（测不通也能存）�
     assert.equal(later.ok, true, JSON.stringify(later))
     assert.equal(loadMcp(file)[0].command, 'sidemate-no-such-program-xyz')
     assert.deepEqual(mcpServersFor(loadMcp(file), keyring), [], '找不到程序的这一轮不带')
-    assert.deepEqual(addMcp(file, { name: 'rel', type: 'stdio', command: 'tools\\x.exe' }, keyring).errors, ['找不到这个程序 · Si109 错误'])
+    assert.deepEqual(addMcp(file, { name: 'rel', type: 'stdio', command: 'tools\\x.exe' }, keyring).errors, ['找不到这个程序'])
     assert.deepEqual(addMcp(file, { name: 'empty', type: 'stdio', command: '' }, keyring).errors, ['程序未填写'])
   } finally {
     done()

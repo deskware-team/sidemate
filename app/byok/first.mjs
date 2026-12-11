@@ -24,6 +24,14 @@ export function modelConfigured(result) {
   return result.ok === true
 }
 
+// 第二屏底下那句「已配好：…」：默认模型能用才说（resolveModel 的结果），说的是哪条线路——
+// 通行证、DeepSeek 密钥，自己配置的说它的名字。用不了就空着
+export function modelDone(result) {
+  if (!modelConfigured(result)) return ''
+  const name = result.route === 'sidepass' ? t('firstRun.passTitle') : result.route === 'deepseek' ? t('firstRun.doneDeepseek') : String(result.vendor ?? '')
+  return name ? t('firstRun.modelDone', { name }) : ''
+}
+
 // 开窗先摆哪一步：模型能用但开场没放过，直接补开场；否则从「关于桌伴」看起
 export function firstStep({ ready, introPlayed } = {}) {
   return ready === true && introPlayed !== true ? 'intro' : 'about'

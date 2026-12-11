@@ -1,4 +1,6 @@
-// 任务窗预览壳：不走 app/main/main.mjs。起一个 484×718 的透明窗（面板 460×680，四周余量给阴影），把十几种画面喂给页面、逐张截图存 SIDEMATE_SHOTS，再在页面上真点一遍，收到的动作连同画面名记进 acts.json。
+// 任务窗预览壳：不走 app/main/main.mjs。起一个 540×718（WIN_W：左边一排头像 56 + 对话 460 + 两边阴影余量）的无边框窗（跟产品一样不带系统边框，不然窗里少十几像素、量出来的溢出不对），
+// 把二十几种画面喂给页面、逐张截图存 SIDEMATE_SHOTS，再在页面上真点一遍，收到的动作连同画面名记进 acts.json。
+// 0.5 起任务窗一直是伙伴模式：所有画面都带伙伴列表（桌伴在前），左边一排头像点谁跟谁说（12-08 B 方案），顶上只写名字。
 
 // 默认导入再解构：纯 node 下 'electron' 只导出可执行文件路径（没有具名导出），具名导入会在链接时就报错；这个文件被 npm test 当测试扫到，必须纯 node 下也不炸。
 import electron from 'electron'
@@ -9,12 +11,15 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createTask, reduceTask, toTaskView } from '../../app/task/state.mjs'
 import { createReloadGuard } from '../../app/task/reload-guard.mjs'
-import { groupByDay, listParams } from '../../app/task/history-view.mjs'
 import { retryWait } from '../../app/task/wait.mjs'
 import { errorText } from '../../app/task/codes.mjs'
+import { SIDE_W, WIN_W } from '../../app/task/window.mjs'
+// 窗的大小（截图名、量出来的那几项用它当名字）
+const SIZE = `${WIN_W}x718`
 import { newsScene, NEWS_METER } from './window-news.mjs'
 import { pasteScene } from './window-paste.mjs'
 import { tagsScene } from './window-tags.mjs'
+import { answeredScene, ASK_CLICK, ASK_METER, askScene } from './window-ask.mjs'
 import { t } from '../../app/copy/copy.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -26,27 +31,21 @@ const TPL = FOLDER + '/第三季度工程项目建设进展情况汇报（定稿
 const MATS = ['三季度工程进度周报表.xlsx', '本周会议纪要.docx', '数据汇总（含三季度完整口径）.xlsx', '上周周报.docx', '各项目负责人沟通记录.docx', '三季度现场照片说明.docx', '口径备注与勘误.docx'].map((n) => FOLDER + '/' + n)
 const OUT = 'C:/Users/slow/桌伴/任务/1104-汇成本周周报'
 const CARD = OUT + '/本周周报.docx'
-// 很长的文件夹名：胶囊不撑破，▾ 还在
-const LONG_FOLDER = 'C:/Users/slow/Desktop/' + '很长很长的文件夹名字'.repeat(8)
 const LONG = '一二三四五六七八九十'.repeat(12) // 120 个汉字
-const OPTS = { root: 'C:/Users/slow/桌伴', recent: ['C:/Users/slow/Desktop/本周材料', 'C:/Users/slow/Desktop/三季度汇报材料', 'C:/Users/slow/Documents/年度总结材料'], preview: { path: FOLDER, count: 3 } }
-const RECENT_OPTS = { ...OPTS, recentTasks: [{ dir: 'C:/Users/slow/桌伴/任务/2026-11-05-总结这些形成文献综述', out: 'C:/Users/slow/桌伴/任务/2026-11-05-总结这些形成文献综述', name: '11-05 总结这些形成文献综述', mtime: 1 }], allTasks: 'C:/Users/slow/桌伴/任务' }
-const usage = (extra = {}) => ({ at: Date.UTC(2026, 10, 6, 12, 0, 0), inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, searches: 0, ...extra })
-
-// 历史下拉和「全部对话」页用的样例：今天两条、昨天一条、再往前几条，时间跟着真实时钟走
-const when = (daysAgo, h, m) => {
-  const d = new Date()
-  d.setDate(d.getDate() - daysAgo)
-  d.setHours(h, m, 0, 0)
-  return d.getTime()
+// 0.5 起一直开着 bot：桌伴、新闻两个，桌伴在眼前（名字照 app/copy 的默认 bot、颜色和管什么照 app/bots/templates.mjs 写死）
+const DESK = { id: 'desk', name: t('bots.desk.name'), color: '#1F1D1A', about: '什么活都能接：写材料、改稿、整理表格、查资料。' }
+const NEWS = { id: 'news', name: t('bots.news.name'), color: '#3F7F6A', about: '盯你关心的新闻和别的定时的活，到点整理成一期。' }
+const botsOf = (current) => [{ ...DESK, current: current === 'desk' }, { ...NEWS, current: current === 'news' }]
+const OPTS = { root: 'C:/Users/slow/桌伴', recent: ['C:/Users/slow/Desktop/本周材料', 'C:/Users/slow/Desktop/三季度汇报材料', 'C:/Users/slow/Documents/年度总结材料'], preview: { path: FOLDER, count: 3 }, bots: botsOf('desk') }
+// 新闻 bot 的那一份：列表里新闻在眼前，胶囊名字是「新闻」（切换 bot 那一幕用）
+const NEWS_OPTS = { ...OPTS, bots: botsOf('news') }
+// 抽屉里的料：资料两份、定时任务空着（切过去看空状态那句）
+const SIDE_FILES = {
+  made: [{ name: '本周周报.docx', letter: 'W', path: CARD, at: Date.now() }],
+  given: [{ name: '上周周报.docx', letter: 'W', path: FOLDER + '/上周周报.docx', at: Date.now() }],
+  routines: [],
 }
-const HISTORY = [
-  { id: '20261111-102400-001', title: '帮我形成文献综述', folder: FOLDER, folderName: '本周材料', kind: 'task', updatedAt: when(0, 10, 24), fileCount: 1, count: 2 },
-  { id: '20261111-091000-002', title: '汇成本周周报', folder: 'C:/Users/slow/桌伴/任务/2026-11-10-周报', folderName: '周报', kind: 'task', updatedAt: when(0, 9, 10), fileCount: 1, count: 4 },
-  { id: '20261110-164000-003', title: '把访谈记录整理成要点', folder: 'C:/Users/slow/桌伴/任务/2026-11-09-访谈', folderName: '访谈', kind: 'task', updatedAt: when(1, 16, 40), fileCount: 1, count: 2 },
-  { id: '20261108-203100-004', title: '这段话怎么改更顺', folder: 'C:/Users/slow/桌伴/任务/2026-11-08-这段话怎么改更顺', folderName: '2026-11-08-这段话怎么改更顺', kind: 'task', updatedAt: when(3, 20, 31), fileCount: 0, count: 2 },
-  { id: '20261107-094000-005', title: '写一份客户回访提纲', folder: 'C:/Users/slow/桌伴/任务/2026-11-06-客户', folderName: '客户', kind: 'task', updatedAt: when(4, 9, 40), fileCount: 1, count: 2 },
-]
+const usage = (extra = {}) => ({ at: Date.UTC(2026, 10, 6, 12, 0, 0), inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, searches: 0, ...extra })
 
 const feed = (state, event) => reduceTask(state, event).state
 
@@ -89,6 +88,28 @@ function sceneTwo() {
   s = feed(s, { type: 'reply', taskId: 't1', text: '看完了：本周新增两条风险，累计口径按上周那版。' })
   s = feed(s, { type: 'end', taskId: 't1', status: 'done' })
   return toTaskView(s, OPTS)
+}
+
+// 两轮都做完：AI 标识只挂在最近做完那轮的最后一段回答下面，前一轮不挂字
+function sceneTwoRounds() {
+  let s = base()
+  s = feed(s, { type: 'send', text: '先看一遍材料', runId: 'a1' })
+  s = feed(s, { type: 'reply', taskId: 'a1', text: '七份材料都看过了，两份口径对不上。' })
+  s = feed(s, { type: 'end', taskId: 'a1', status: 'done' })
+  s = feed(s, { type: 'send', text: '那先按新口径写周报', runId: 'a2' })
+  s = feed(s, { type: 'reply', taskId: 'a2', text: '写好了。' })
+  s = feed(s, { type: 'reply', taskId: 'a2', text: '数字取自三季度进度周报表，口径备注附在最后。' })
+  s = feed(s, { type: 'end', taskId: 'a2', status: 'done' })
+  return toTaskView(s, OPTS)
+}
+
+// 新闻 bot 的对话：切换过去时换成这一份（胶囊名字跟着变「新闻」）
+function sceneNewsChat() {
+  let s = createTask()
+  s = feed(s, { type: 'send', text: '今天的新闻', runId: 'nw1' })
+  s = feed(s, { type: 'reply', taskId: 'nw1', text: '一期三条：模型、融资、人事，都带出处。' })
+  s = feed(s, { type: 'end', taskId: 'nw1', status: 'done' })
+  return toTaskView(s, NEWS_OPTS)
 }
 
 // 长对话：回复一多就能滚了，用来试回车发消息前后的滚动位置
@@ -147,7 +168,7 @@ function sceneInstallBad() {
   return toTaskView(s, OPTS)
 }
 
-// 装的时候连不上 GitHub：卡留着，红字「连接失败 · Si906 错误，HTTP 503」，还能再点
+// 装的时候连不上 GitHub：卡留着，红字「连接失败」（HTTP 状态只进日志），还能再点
 function sceneInstallNet() {
   let s = createTask()
   s = feed(s, { type: 'send', text: '帮我装一个抓网页标题的技能', runId: 'n1' })
@@ -213,7 +234,8 @@ function buildScenes() {
   e = feed(e, { type: 'send', text: '汇成本周周报', runId: 'e1' })
   e = feed(e, { type: 'step', taskId: 'e1', step: 'prepare' })
   e = feed(e, { type: 'step', taskId: 'e1', step: 'copy' })
-  e = feed(e, { type: 'error', taskId: 'e1', reason: 'key' })
+  // 报错原文是纯英文技术话：横幅上只给人话，码和技术原文不进界面
+  e = feed(e, { type: 'error', taskId: 'e1', reason: 'key', raw: 'HTTP 401 Unauthorized: Incorrect API key' })
   let c = createTask()
   c = feed(c, { type: 'send', text: '讲个笑话', runId: 'c1' })
   c = feed(c, { type: 'reply', taskId: 'c1', text: '改稿子最怕的两件事：别人不留底稿，和让自己留底稿。' })
@@ -228,16 +250,17 @@ function buildScenes() {
     { name: '7-只聊天', view: toTaskView(c, OPTS) },
     { name: '8-回话带格式', view: sceneFmt() },
     { name: '9-两段回答', view: sceneTwo() },
-    { name: '10-新任务', view: toTaskView(base(), OPTS) },
     { name: '问装不装', view: sceneInstall() },
     { name: '装好了', view: sceneInstalled() },
-    { name: '历史下拉', view: toTaskView(base(), RECENT_OPTS) },
-    { name: '全部对话', view: toTaskView(base(), OPTS) },
-    { name: '16-新闻', view: newsScene(OPTS) },
+    { name: '16-新闻', view: newsScene(NEWS_OPTS) },
     { name: '20-干活中插一句', view: sceneSteer() },
     { name: '18-模型忙等一等', view: sceneWait() },
     { name: '19-停在这儿', view: scenePaused() },
     { name: '23-原件被改了', view: sceneNotice() },
+    { name: '24-切换bot', view: toTaskView(base(), OPTS) },
+    { name: '25-抽屉', view: toTaskView(base(), OPTS) },
+    { name: '26-两轮做完', view: sceneTwoRounds() },
+    { name: '27-提问卡', view: askScene(OPTS) },
   ]
 }
 
@@ -264,7 +287,18 @@ function sceneSteer() {
 
 // 每种画面截完图后真点一遍的脚本；返回的值记进 checks
 const CLICKS = {
-  '1-空的': `(() => { document.querySelector('#input').value = '讲个笑话'; return true })()`,
+  '1-空的': `(() => {
+    // 空的伙伴对话（12-08 定稿）：正中一个大头像、它的名字，加三个例子；点一个例子只填进输入框，不替用户发
+    const intro = document.querySelector('.starter .sintro')
+    const items = [...document.querySelectorAll('.starter .sitem')]
+    if (items.length) items[0].click()
+    return {
+      starterName: intro && intro.querySelector('.sname') ? intro.querySelector('.sname').textContent : '',
+      starterAva: Boolean(intro && intro.querySelector('.rava.big')),
+      starterItems: items.map((one) => one.textContent),
+      starterFilled: document.querySelector('#input').value,
+    }
+  })()`,
   '2-带了文件还没开始': `(() => {
     const input = document.querySelector('#input')
     const key = (extra) => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, ...extra }))
@@ -278,13 +312,7 @@ const CLICKS = {
     tags[0].click()
     const items = [...document.querySelectorAll('#tagmenu button')].map((one) => one.textContent)
     document.querySelectorAll('#tagmenu button')[0].click()
-    document.querySelector('#previewbtn').click()
-    document.querySelector('#where-btn').click()
-    return new Promise((resolve) => setTimeout(() => {
-      const row = document.querySelector('#histmenu .hrow[data-id]')
-      if (row) row.click()
-      resolve({ held, cleared: input.value === '', items })
-    }, 250))
+    return { held, cleared: input.value === '', items }
   })()`,
   '3-干活中': `(() => {
     const input = document.querySelector('#input')
@@ -309,30 +337,49 @@ const CLICKS = {
     }
   })()`,
   '5-做完了': `(() => {
+    // 0.5 成品卡：整张点一下就是预览；右边的下载钮另存一份出去（点它不算点卡）；右键交给主进程弹菜单（系统菜单，页面只发路径）
     const card = [...document.querySelectorAll('.card')].find((el) => el.dataset.path === ${JSON.stringify(OUT + '/本周周报.docx')})
-    for (const btn of card.querySelectorAll('.btns button')) btn.click()
-    return true
+    if (!card) return { cardDown: null }
+    card.click()
+    const down = card.querySelector('.cdown')
+    if (down) down.click()
+    card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
+    return { cardDown: down ? { title: down.title, label: down.getAttribute('aria-label') } : null }
   })()`,
   '6-没干成': `(() => {
     for (const btn of document.querySelectorAll('#banner button')) btn.click()
     return true
   })()`,
   '9-两段回答': `(() => ({ replies: document.querySelectorAll('#flow .reply').length }))()`,
-  '10-新任务': `(() => { document.querySelector('#newtask').click(); return true })()`,
   '问装不装': `(() => {
     const btns = [...document.querySelectorAll('.install .ibtns button')]
     for (const btn of btns) btn.click()
     return true
   })()`,
-  '历史下拉': `(() => new Promise((resolve) => {
-    document.querySelector('#where-btn').click()
+  // 换伙伴（12-08 B 方案）：左边一排头像是桌伴、新闻和一个虚线空位「新建伙伴」；点新闻切过去（顶上名字变），再点桌伴切回来；
+  // 测试环境里没有浏览器宿主，顶栏那个浏览器小图标平时不露
+  '24-切换bot': `(() => new Promise((resolve) => {
+    const out = {}
+    out.rows = [...document.querySelectorAll('#rail .rcell')].map((one) => one.getAttribute('aria-label'))
+    out.browserHidden = document.querySelector('#browserbtn').hidden
+    const news = document.querySelector('#rail .rcell[data-id="news"]')
+    if (news) news.click()
     setTimeout(() => {
-      const row = document.querySelector('#histmenu .hrow[data-id]')
-      if (row) row.click()
-      resolve(true)
-    }, 250)
+      out.after = document.querySelector('#where-name').textContent
+      const desk = document.querySelector('#rail .rcell[data-id="desk"]')
+      if (desk) desk.click()
+      setTimeout(() => {
+        out.back = document.querySelector('#where-name').textContent
+        resolve({ botSwitch: out })
+      }, 300)
+    }, 300)
   }))()`,
-  '全部对话': `(() => { document.querySelector('#allpage .apback').click(); return true })()`,
+  '26-两轮做完': `(() => ({
+    // AI 标识只挂一处：最近做完那轮的最后一段回答下面
+    aiLabels: [...document.querySelectorAll('#flow .ailabel')].map((one) => one.textContent.trim()).filter(Boolean),
+  }))()`,
+  // 提问卡：点第二个选项，等于用户发了这句话
+  '27-提问卡': ASK_CLICK,
 }
 
 // 拖着文件进窗：整窗一块
@@ -349,12 +396,13 @@ const DRAG = `(() => {
   return { zones: zones.length, on, lit, words, hidden: document.querySelector('#dropmask').hidden }
 })()`
 
-// 不带 preload 的窗里点一遍、拖一遍：console 里不该有 error
+// 不带 preload 的窗里点一遍、拖一遍：console 里不该有 error（0.5 顶栏的钮都点一遍）
 const NOBRIDGE = `(() => {
   document.querySelector('#send').click()
-  document.querySelector('#previewbtn').click()
   document.querySelector('#where-btn').click()
-  document.querySelector('#newtask').click()
+  document.querySelector('#rail .radd') && document.querySelector('#rail .radd').click()
+  document.querySelector('#sidebtn').click()
+  document.querySelector('#browserbtn').click()
   document.querySelector('#addfile').click()
   const input = document.querySelector('#input')
   input.value = 'abc'
@@ -391,9 +439,10 @@ const DESIGN = `(() => {
     tail: tail ? tail.textContent : '',
     tailColor: tail ? getComputedStyle(tail).color : '',
     err: err ? err.querySelector('.btext').textContent : '',
+    errAll: err ? err.textContent : '',
     errColor: err ? getComputedStyle(err).color : '',
     md: md ? { h: md.querySelectorAll('h3,h4,h5,h6').length, ul: md.querySelectorAll('ul').length, table: md.querySelectorAll('table').length, stars: md.textContent.includes('*') } : null,
-    card: card ? { icon: !!card.querySelector('svg'), buttons: card.querySelectorAll('.btns button').length, line: card.querySelector('.sub').textContent, name: card.querySelector('.nm').textContent } : null,
+    card: card ? { badge: card.querySelector('.cbadge') ? card.querySelector('.cbadge').textContent : '', buttons: card.querySelectorAll('.btns button').length, down: card.querySelectorAll('.cdown').length, line: card.querySelector('.sub').textContent, name: card.querySelector('.nm').textContent } : null,
   }
 })()`
 
@@ -487,6 +536,10 @@ async function main() {
   const layout = {}
   const checks = { overlap: {}, menu: {}, flow: {}, sizes: {}, design: {}, install: {}, hits: {} }
   let sendReply = null // 主进程收到「发送」后回的那个视图
+  let botViews = null // 切 bot 那一幕：按 id 换回去的视图
+  const side = { open: false, tab: 'activity' } // 侧栏开着没、在哪一页（12-08 起一打开是「动态」）
+  let drawerOn = false // 抽屉那一幕进行中：side 动作用它的状态重建视图
+  const drawerState = base()
   ipcMain.handle('task:ready', () => { readyCount += 1; readyResolve(); return current ? current.view : null })
   ipcMain.on('task:act', (_event, action) => {
     acts.push({ scene: current ? current.name : '', action })
@@ -494,26 +547,28 @@ async function main() {
       current = { name: current ? current.name : '', view: sendReply }
       win.webContents.send('task:view', sendReply)
     }
+    // 切 bot：按 id 换一份视图回去（胶囊名字、小脑袋颜色跟着换）
+    if (action.type === 'bot' && botViews && botViews[action.id]) {
+      current = { name: current ? current.name : '', view: botViews[action.id] }
+      win.webContents.send('task:view', botViews[action.id])
+    }
+    // 抽屉：开、关、换页都发 side 动作过来；壳照 app/task/run.mjs 的路子换视图，照 shell.mjs 把窗子撑宽 / 收窄
+    if (action.type === 'side' && drawerOn) {
+      if (action.open !== undefined) side.open = action.open === true
+      if (typeof action.tab === 'string' && action.tab) side.tab = action.tab
+      const next = toTaskView(drawerState, side.open ? { ...OPTS, side: { ...side, ...SIDE_FILES, bot: 'desk' } } : OPTS)
+      current = { name: current ? current.name : '', view: next }
+      win.setBounds({ width: WIN_W + (side.open ? SIDE_W : 0) })
+      win.webContents.send('task:view', next)
+    }
   })
   ipcMain.on('task:drop', (_event, payload) => { acts.push({ scene: current ? current.name : '', action: { type: 'drop', ...payload } }) })
-  // 历史下拉和「全部对话」页：样例数据，搜和筛照真逻辑走一遍
-  ipcMain.handle('task:history-list', (_event, payload) => {
-    const want = listParams(payload || {})
-    const q = want.query.toLowerCase()
-    const items = HISTORY.filter((one) =>
-      (want.kind ? one.kind === want.kind : true)
-      && (q ? one.title.toLowerCase().includes(q) || String(one.folderName).toLowerCase().includes(q) : true))
-    items.sort((a, b) => b.updatedAt - a.updatedAt)
-    return { items, groups: groupByDay(items) }
-  })
-  // 点开一条时记下 id：测试好断言主进程真收到了 task:history-open
-  ipcMain.handle('task:history-open', (_event, payload) => {
-    checks.historyOpen = payload && payload.id ? payload.id : ''
-    return { ok: true, message: '' }
-  })
+  // 成品卡上点右键：页面只发路径，菜单由主进程弹（app/task/shell.mjs）；这里记成一条 card-menu
+  ipcMain.on('task:card-menu', (_event, payload) => { acts.push({ scene: current ? current.name : '', action: { type: 'card-menu', ...payload } }) })
 
   const win = new BrowserWindow({
-    width: 484, height: 718, show: false,
+    // 跟产品一个样子：不带系统边框，窗里才是整 WIN_W 宽（带边框会少十几像素，量出来的溢出不对）
+    width: WIN_W, height: 718, show: false, frame: false, resizable: false,
     webPreferences: { preload: join(root, 'app', 'task', 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   })
   await win.loadFile(join(root, 'app', 'task', 'task.html'))
@@ -540,23 +595,21 @@ async function main() {
   const show = async (name, view) => {
     const stale = (await w.capturePage()).toPNG()
     await push(name, view)
-    // 历史下拉：点「▾」弹开，拿到列表再截；截完收起来，别压着后面的画面
-    if (name === '历史下拉') {
-      await w.executeJavaScript('document.querySelector("#where-btn").click()')
+    // 侧栏那一幕：点面板图标开侧栏（窗子跟着变宽），量页签、看「动态」里定时任务的空状态，再切到「资料」截图；截完关掉
+    if (name === '25-抽屉') {
+      drawerOn = true
+      checks.drawer = { widthBefore: await w.executeJavaScript('innerWidth') }
+      await w.executeJavaScript('document.querySelector("#sidebtn").click()')
+      await sleep(400)
+      Object.assign(checks.drawer, await w.executeJavaScript(`(() => ({
+        open: !document.querySelector('#side').hidden,
+        tabs: [...document.querySelectorAll('#side .stab')].map((one) => one.textContent),
+        width: innerWidth,
+      }))()`))
+      checks.drawer.routines = await w.executeJavaScript(`document.querySelector('#side .sbody') ? document.querySelector('#side .sbody').textContent : ''`)
+      await w.executeJavaScript(`(() => { const tab = [...document.querySelectorAll('#side .stab')].find((one) => one.textContent === ${JSON.stringify(t('side.files'))}); if (tab) tab.click(); return true })()`)
       await sleep(300)
-    }
-    // 全部对话：点开下拉再点「看全部…」，整页换出来截；截完退回对话
-    if (name === '全部对话') {
-      const openAll = `(() => new Promise((resolve) => {
-        document.querySelector("#where-btn").click()
-        setTimeout(() => {
-          const all = document.querySelector("#histmenu .hall")
-          if (all) all.click()
-          resolve(true)
-        }, 250)
-      }))()`
-      await w.executeJavaScript(openAll)
-      await sleep(350)
+      checks.drawer.files = await w.executeJavaScript(`[...document.querySelectorAll('#side .sfile')].map((one) => one.title)`)
     }
     if (PRE[name]) await w.executeJavaScript(PRE[name])
     layout[name] = await w.executeJavaScript(overflow)
@@ -565,36 +618,16 @@ async function main() {
     checks.blank[name] = await w.executeJavaScript(`(() => {
       const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
       const vars = (document.body.innerText.match(/\\{[A-Za-z][A-Za-z0-9]*\\}/g) || [])
-      const empty = [...document.querySelectorAll('button')].filter((b) => shown(b) && !b.textContent.trim() && !b.querySelector('svg, img') && !b.title).map((b) => b.id || b.className)
+      const empty = [...document.querySelectorAll('button')].filter((b) => shown(b) && !b.textContent.trim() && !b.querySelector('svg, img') && !b.title && !b.getAttribute('aria-label')).map((b) => b.id || b.className)
       return { vars, empty }
     })()`)
     writeFileSync(join(shots, `${name}.png`), await shot(stale))
-    if (name === '历史下拉') await w.executeJavaScript('document.querySelector("#where-btn").click()')
-    // 全部对话：没有「所有文件夹 ▾」，分段和搜索还在；搜文件夹名能搜到那条
-    if (name === '全部对话') {
-      checks.allpage = await w.executeJavaScript(`(() => {
-        const seg = document.querySelector('#allpage .apseg')
-        const search = document.querySelector('#allpage .apsearch')
-        const sr = seg.getBoundingClientRect(), qr = search.getBoundingClientRect()
-        return {
-          folderFilter: document.querySelectorAll('#allpage .apfolder, #allpage .appop').length,
-          segCount: document.querySelectorAll('#allpage .apseg button').length,
-          placeholder: document.querySelector('#allpage .apsearch input').placeholder,
-          segLeft: Math.round(sr.left), segWidth: Math.round(sr.width),
-          searchLeft: Math.round(qr.left), searchWidth: Math.round(qr.width),
-        }
-      })()`)
-      await w.executeJavaScript(`(() => {
-        const input = document.querySelector('#allpage .apsearch input')
-        input.value = '本周材料'
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-        return true
-      })()`)
-      await sleep(500)
-      checks.allpage.folderSearchRows = await w.executeJavaScript(`document.querySelectorAll('#allpage .aplist .hrow').length`)
-      checks.allpage.folderSearchTitles = await w.executeJavaScript(`[...document.querySelectorAll('#allpage .aplist .hrow .htitle')].map((one) => one.textContent)`)
+    // 抽屉截完关掉：窗子收窄回去，后面几幕才不会被撑宽的窗影响
+    if (name === '25-抽屉') {
+      await w.executeJavaScript('document.querySelector("#side .sclose") ? document.querySelector("#side .sclose").click() : true')
+      await sleep(300)
+      drawerOn = false
     }
-    if (name === '全部对话') await w.executeJavaScript('document.querySelector("#allpage .apback").click()')
   }
 
   if (only10) {
@@ -610,7 +643,7 @@ async function main() {
   for (const one of scenes) await show(one.name, one.view)
 
   // 新闻那一页：标题解成粗体、条间细线、来源小字（料和重置的脚本在 window-news.mjs）
-  await push('样子-新闻', newsScene(OPTS))
+  await push('样子-新闻', newsScene(NEWS_OPTS))
   checks.news = await w.executeJavaScript(NEWS_METER)
 
   // 贴图片和长文字：剪贴板放 PNG 和 3000 字，在输入框上贴（料和量的脚本在 window-paste.mjs）
@@ -634,9 +667,9 @@ async function main() {
   await settle()
   layout[SCENE11] = await w.executeJavaScript(overflow)
   writeFileSync(join(shots, `${SCENE11}.png`), await shot(stale11))
-  checks.overlap['484x718-send'] = await w.executeJavaScript(overlapJS('#send'))
+  checks.overlap[`${SIZE}-send`] = await w.executeJavaScript(overlapJS('#send'))
   await push(SCENE11, working)
-  checks.overlap['484x718-stop'] = await w.executeJavaScript(overlapJS('#stop'))
+  checks.overlap[`${SIZE}-stop`] = await w.executeJavaScript(overlapJS('#stop'))
 
   // 第 2 条：顶栏 48、小签行 38；输入胶囊收起 42、展开 ≥ 100。下面的过渡要真渲染才走得到，先把窗抬到顶上，免得被别的窗遮住、渲染器挂起重看旧帧
   win.moveTop()
@@ -678,22 +711,19 @@ async function main() {
   await sleep(300)
   checks.inputAnim.fold2 = await w.executeJavaScript(boxShape)
 
-  // 第 3 条 a：「▾」开着时来新视图不收；干活中「看全部…」也能点（那条在后台接着跑），下拉还开着
-  const menuHidden = () => w.executeJavaScript('document.querySelector("#histmenu").hidden')
-  const seeAllDisabled = () => w.executeJavaScript('document.querySelector("#histmenu .hall").disabled')
+  // 第 3 条 a：左边「＋」弹出的新建伙伴开着时来新视图不收
+  const menuHidden = () => w.executeJavaScript('document.querySelector(".raddmenu").hidden')
   await push('菜单-留开', ready)
-  await w.executeJavaScript('document.querySelector("#where-btn").click()')
+  await w.executeJavaScript('document.querySelector("#rail .radd").click()')
   await sleep(300)
   checks.menu.opened = await menuHidden()
-  checks.menu.seeAll = await seeAllDisabled()
   await push('菜单-留开', ready)
   checks.menu.same = await menuHidden()
   await push('菜单-留开', moreView())
   checks.menu.extra = await menuHidden()
   await push('菜单-留开', working)
-  checks.menu.busy = await seeAllDisabled()
   checks.menu.stillOpen = await menuHidden()
-  await w.executeJavaScript('document.querySelector("#where-btn").click()')
+  await w.executeJavaScript('document.querySelector("#rail .radd").click()')
 
   // 第 3 条 b：每 50 ms 连推同一个视图，真按鼠标只该收到一条动作
   const centerOf = (expr) => w.executeJavaScript(`(() => { const r = (${expr}).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })()`)
@@ -710,11 +740,11 @@ async function main() {
     await settle()
     return acts.slice(before).map((one) => one.action)
   }
-  const openBtn = `document.querySelector(${JSON.stringify(`.card[data-path="${CARD}"] .btns button:last-child`)})` // 卡上第二个钮「另存为」（第一个是预览）
+  const openBtn = `document.querySelector(${JSON.stringify(`.card[data-path="${CARD}"]`)})` // 0.5 成品卡不带按钮：整张点一下就是预览
   checks.openClicks = await pushClick('连推-做完了', scene5(), openBtn)
   checks.stopClicks = await pushClick('连推-干活中', working, 'document.querySelector("#stop")')
 
-  // 点击区域（真鼠标）：胶囊整块（左缘内 4px、正中、右缘内 4px）都弹历史下拉、都不发 preview-folder；右边「预览」的小图标才发 preview-folder；搜框上缘内 2px 点进输入、右键小签弹出菜单
+  // 点击区域（真鼠标）：左边「＋」整块（左缘内 4px、正中、右缘内 4px）都弹新建伙伴、不发动作；头像格子 44×36、五点都落在格子自己身上；右键小签弹出菜单
   const ptAt = (expr, fx, fy) => w.executeJavaScript(`(() => { const r = (${expr}).getBoundingClientRect(); return { x: Math.round(r.left + (${fx})), y: Math.round(r.top + (${fy})) } })()`)
   const realClick = async (pt, button = 'left') => {
     w.sendInputEvent({ type: 'mouseDown', x: pt.x, y: pt.y, button, clickCount: 1 })
@@ -726,46 +756,29 @@ async function main() {
     await w.executeJavaScript('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))'); await sleep(150)
   }
   await push('点击区', ready)
-  // 胶囊整块：三个位置都弹历史下拉，都不发 preview-folder
-  checks.hits.capsule = {}
+  checks.hits.add = {}
   for (const [name, fx] of [['left', 4], ['mid', 'r.width / 2'], ['right', 'r.width - 4']]) {
     await closeMenu()
     const before = acts.length
-    await realClick(await ptAt('document.querySelector("#where-btn")', fx, 16))
-    checks.hits.capsule[name] = {
-      menu: await w.executeJavaScript('document.querySelector("#histmenu").hidden'),
+    await realClick(await ptAt('document.querySelector("#rail .radd")', fx, 18))
+    checks.hits.add[name] = {
+      menu: await w.executeJavaScript('document.querySelector(".raddmenu").hidden'),
       acts: acts.slice(before).map((one) => one.action),
-      shadow: await w.executeJavaScript('getComputedStyle(document.querySelector("#where-btn")).boxShadow'),
     }
   }
   await closeMenu()
-  // 右边的小图标才发 preview-folder
-  const openBefore = acts.length
-  await realClick(await ptAt('document.querySelector("#previewbtn")', 'r.width / 2', 'r.height / 2'))
-  checks.hits.previewbtn = acts.slice(openBefore).map((one) => one.action)
-  // 胶囊的样子：宽 ≥ 120、高 32；五点打点都落在按钮自己身上
-  const CAPSULE_BOX = `(() => { const r = document.querySelector('#where-btn').getBoundingClientRect()
-    const c = document.querySelector('#where-caret').getBoundingClientRect()
-    return { w: Math.round(r.width), h: Math.round(r.height), caretW: Math.round(c.width), caretRight: Math.round(c.right), right: Math.round(r.right) } })()`
-  const HIT_POINTS = (sel) => `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect()
+  const CELL_BOX = `(() => { const r = document.querySelector('#rail .rcell').getBoundingClientRect()
+    return { w: Math.round(r.width), h: Math.round(r.height) } })()`
+  const HIT_POINTS = (sel) => `(() => { const cell = document.querySelector(${JSON.stringify(sel)}); const r = cell.getBoundingClientRect()
     const pts = [[r.left + r.width / 2, r.top + r.height / 2], [r.left + 3, r.top + 3], [r.right - 3, r.top + 3], [r.left + 3, r.bottom - 3], [r.right - 3, r.bottom - 3]]
-    return pts.map(([x, y]) => { const hit = document.elementFromPoint(Math.round(x), Math.round(y)); return hit ? (hit.id || hit.tagName) : '' }) })()`
-  checks.hits.capsuleBox = await w.executeJavaScript(CAPSULE_BOX)
-  checks.hits.capsuleHit = await w.executeJavaScript(HIT_POINTS('#where-btn'))
-  checks.hits.openHit = await w.executeJavaScript(HIT_POINTS('#previewbtn'))
-  // 很长的文件夹名：胶囊不超 240，▾ 还在
-  const longView = JSON.parse(JSON.stringify(scene5()))
-  longView.top.path = { text: LONG_FOLDER, title: LONG_FOLDER, open: LONG_FOLDER }
-  await push('长名字', longView)
-  checks.hits.longBox = await w.executeJavaScript(CAPSULE_BOX)
-  await push('点击区', ready)
-  await realClick(await ptAt('document.querySelector("#where-btn")', 'r.width - 4', 16))
-  checks.hits.menuOpen = await w.executeJavaScript('document.querySelector("#histmenu").hidden')
-  // 点搜框上缘前先把焦点搁在 body 上，不然开下拉时自动聚的焦点会让这条测了个寂寞
-  await w.executeJavaScript('document.activeElement.blur()')
-  await realClick(await ptAt('document.querySelector("#histmenu .hsearch")', 153, 2))
-  checks.hits.searchFocus = await w.executeJavaScript('(() => { const box = document.querySelector("#histmenu .hsearch"); return box.contains(document.activeElement) })()')
-  await w.executeJavaScript('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))')
+    return pts.map(([x, y]) => { const hit = document.elementFromPoint(Math.round(x), Math.round(y)); return Boolean(hit) && (hit === cell || cell.contains(hit)) }) })()`
+  checks.hits.cellBox = await w.executeJavaScript(CELL_BOX)
+  checks.hits.cellHit = await w.executeJavaScript(HIT_POINTS('#rail .rcell[data-id="news"]'))
+  // 真点新闻那一格：发一条换伙伴（点哪都算）
+  const beforeNews = acts.length
+  await realClick(await ptAt('document.querySelector(\'#rail .rcell[data-id="news"]\')', 'r.width - 4', 'r.height - 4'))
+  checks.hits.newsActs = acts.slice(beforeNews).map((one) => one.action)
+  await closeMenu()
   await realClick(await ptAt('document.querySelector("#tags .tag")', 24, 12), 'right')
   checks.hits.tagMenu = await w.executeJavaScript('document.querySelector("#tagmenu").hidden')
   await w.executeJavaScript('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))')
@@ -811,7 +824,7 @@ async function main() {
     await push('流末', scene5())
     return w.executeJavaScript('(() => { const f = document.querySelector("#flow"); return { gap: window.__gap, scroll: f.scrollHeight > f.clientHeight } })()')
   }
-  checks.flow['484x718'] = await frameAt()
+  checks.flow[SIZE] = await frameAt()
 
   // 第 5 条：拖着文件进窗，整窗分两块
   await push('拖着文件进窗', ready)
@@ -861,6 +874,12 @@ async function main() {
   await push('样子-装好了', sceneInstalled())
   checks.install.installed = await w.executeJavaScript(INSTALLED)
 
+  // 提问卡：还没答的样子；答过了（点了第二个）的样子（料和量的脚本在 window-ask.mjs）
+  await push('样子-提问卡', askScene(OPTS))
+  checks.ask = { open: await w.executeJavaScript(ASK_METER) }
+  await push('样子-提问卡答过', answeredScene(OPTS))
+  checks.ask.answered = await w.executeJavaScript(ASK_METER)
+
   // 第 7 条：回车发消息 → 滚到底；用户自己往上翻着看 → 来了新内容不硬拽
   const scrollJS = '(() => { const f = document.querySelector("#flow"); return { top: Math.round(f.scrollTop), height: f.scrollHeight, client: f.clientHeight } })()'
   const grab = async (name) => {
@@ -903,7 +922,8 @@ async function main() {
   await grab('15-往上翻来新内容')
   checks.scrollKeep = { before: keptBefore, after: keptAfter, label }
 
-  // 每种画面点一遍，收到的动作连同画面名记下来
+  // 每种画面点一遍，收到的动作连同画面名记下来。切 bot 那一幕点列表里的行会发 bot 动作过来：按 id 换视图回去
+  botViews = { news: sceneNewsChat(), desk: scenes.find((one) => one.name === '24-切换bot').view }
   const clickChecks = {}
   for (const one of scenes) {
     const script = CLICKS[one.name]
@@ -913,10 +933,11 @@ async function main() {
     if (back && typeof back === 'object') Object.assign(clickChecks, back)
     await sleep(120)
   }
+  botViews = null
 
   // 第 6 条：不带 preload 的窗里点一遍、拖一遍，console 里 0 条 error
   const logs = []
-  const bare = new BrowserWindow({ width: 484, height: 718, show: false, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } })
+  const bare = new BrowserWindow({ width: WIN_W, height: 718, show: false, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } })
   bare.webContents.on('console-message', (_event, level, message) => { logs.push({ level, message }) })
   await bare.loadFile(join(root, 'app', 'task', 'task.html'))
   await bare.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))')

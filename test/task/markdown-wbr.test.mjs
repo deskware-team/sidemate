@@ -53,5 +53,6 @@ test('markdownEl 里放字的地方都走 breakableText（任务窗回话）；�
   assert.match(VIEW, /a\.append\(breakableText\(show\)\)/)
   assert.equal(/document\.createTextNode\(one\.text\)/.test(VIEW), false)
   assert.match(PREVIEW, /pre\.append\(breakableText\(text\)\)/)
-  assert.match(PREVIEW, /el\.append\(breakableText\(value\)\)/)
+  // CSV 格子里的字包在一层 .cv 里（定宽窄），也走 breakableText
+  assert.match(PREVIEW, /box\.append\(breakableText\(value\)\)/)
 })

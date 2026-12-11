@@ -3,14 +3,17 @@
 
 import { breakableText, markdownEl } from './markdown-view.js'
 import { getChartTarget, svgToPng } from './chart-export.js'
-import { quietLabel } from './timing.mjs'
 import { countdownText } from './wait.mjs'
-import { scrollDecision } from './scroll.mjs'
+import { keepAtBottom, scrollDecision } from './scroll.mjs'
+import { createDrafts } from './draft.mjs'
 import { animStep } from './anim.mjs'
 import { createTick } from './tick.mjs'
 import { createInputAnim } from './input-anim.mjs'
 import { SHADOW_BOTTOM, SHADOW_TOP } from './window.mjs'
 import { createHistoryView } from './history-view.js'
+import { avatarEl, createRail } from './rail-view.js'
+import { createSidePanel } from './side-panel.js'
+import { createAsks } from './asks.js'
 import { createTagRow } from './tagrow.mjs'
 import { createChipRow } from './chips-view.js'
 import { createPasteInput } from './paste-input.mjs'
@@ -18,8 +21,12 @@ import { splitDropped } from './dropped.mjs'
 import { escapeAction } from './escape.mjs'
 import { installEl as installCardEl } from './install-card.mjs'
 import { permissionEl } from './permission-card.mjs'
-import { isLong, markedReplies } from './flow-marks.mjs'
-import { codeTail } from '../copy/line.mjs'
+import { isLong, latestMark, markedReplies } from './flow-marks.mjs'
+import { dayEl, starterEl } from './starter-view.js'
+import { webCardEl } from './web-card.js'
+import { askCardEl } from './ask-card.js'
+import { nameEl, olderEl } from './name-view.js'
+import { errorTail } from '../copy/line.mjs'
 import { paint, t } from '../copy/copy.mjs'
 import { previewShown } from '../preview/model.mjs'
 
@@ -29,7 +36,7 @@ paint(document)
 const $ = (sel) => document.querySelector(sel)
 const els = {
   top: $('#top'),
-  wherebtn: $('#where-btn'), wherename: $('#where-name'), previewbtn: $('#previewbtn'), newtask: $('#newtask'),
+  wherebtn: $('#where-btn'), wherename: $('#where-name'), wheredot: $('#where-dot'), browserbtn: $('#browserbtn'), previewbtn: $('#previewbtn'), newtask: $('#newtask'), sidebtn: $('#sidebtn'),
   flow: $('#flow'), latest: $('#latest'), tagrow: $('#tagrow'), tags: $('#tags'), notes: $('#notes'), banner: $('#banner'),
   addfile: $('#addfile'), inputwrap: $('#inputwrap'), input: $('#input'),
   send: $('#send'), sendtext: $('#sendtext'), stop: $('#stop'), chiprow: $('#chiprow'), handlebar: $('#handlebar'),
@@ -84,6 +91,13 @@ const historyView = createHistoryView({
 })
 // 右键新闻订阅里点「更多」：主进程叫开「全部对话」整页，筛到新闻、只看那个主题
 if (bridge && typeof bridge.onHistoryPage === 'function') bridge.onHistoryPage((page) => historyView.openPage(page))
+// 0.5 B 方案：左边一排伙伴的头像，点谁跟谁说（视图里带伙伴列表时）；没有伙伴还是顶栏胶囊点开历史下拉
+const rail = createRail({ host: $('#rail'), panel, act })
+const hasBots = () => Boolean(view && Array.isArray(view.top.bots))
+// 右边那块侧栏（0.5 起，只有伙伴有）：齿轮（改名字和颜色）、动态（定时任务、工具）、资料；预览也在这个位置
+const sidePanel = createSidePanel({ root: $('#side'), act })
+// 伙伴这一轮做完给的：对话最后的「要登录」卡
+const asks = createAsks({ act })
 
 // 小签行：文件、贴的图、贴的长文字都变成小签（画法和菜单在 ./tagrow.mjs）。
 // 「改回文字」取回的字放进输入框：已有字就另起一行，展开胶囊接着打。
@@ -96,9 +110,12 @@ const tagRow = createTagRow({
   view: () => view,
   onRestore: (text) => {
     els.input.value = els.input.value ? `${els.input.value}\n${text}` : text
+    drafts.save()
     setInputOpen(true, true)
   },
 })
+// 输入框里没发的字：一个伙伴一份，切走时记下、切回来放回去，重启以后还在（./draft.mjs）
+const drafts = createDrafts({ input: els.input })
 
 // 输入框里贴东西的分流（图 / 长字 / 短字 / 文件）在 ./paste-input.mjs
 if (bridge) createPasteInput({ input: els.input, bridge })
@@ -234,14 +251,16 @@ function waitEl(block) {
 // 字走 breakableText：一长串中文标点（「。。。」「））））」）原来会把排版卡死好几秒
 const unfolded = new Set()
 function bubbleText(tx, block) {
+  // 别的伙伴（定时任务）来的信跟回答一样排版、链接能点；用户说的话原样摆
+  const textOf = () => (block.from ? markdownEl(block.text, bridge) : breakableText(block.text))
   if (!isLong(block.text)) {
-    tx.append(breakableText(block.text))
+    tx.append(textOf())
     return
   }
   const id = `${block.kind}:${block.round}:${block.text.length}:${block.text.slice(0, 24)}`
   const body = document.createElement('div')
   body.className = 'body'
-  body.append(breakableText(block.text))
+  body.append(textOf())
   const btn = document.createElement('button')
   btn.type = 'button'
   btn.className = 'unfold'
@@ -262,7 +281,14 @@ function bubbleText(tx, block) {
 // 我说的：右边纸色气泡，带了的文件在气泡里摆成小块（图片带缩略图，点一下能打开）
 function userEl(block) {
   const el = document.createElement('div')
-  el.className = 'user'
+  el.className = block.from ? 'user mail' : 'user'
+  // 别的 bot 来的信：气泡上面一行灰字「来自「新闻」的信」（不是用户说的）
+  if (block.from) {
+    const from = document.createElement('div')
+    from.className = 'from'
+    from.textContent = block.from
+    el.append(from)
+  }
   const tx = document.createElement('div')
   tx.className = 'tx'
   bubbleText(tx, block)
@@ -298,53 +324,64 @@ function steerNote(status) {
   return view && status ? view.labels.steer : ''
 }
 
-// 干活中：对话流最下面一行浅字，前面一个小转圈（看得出还在干），只说在干什么，不带计时。
-// 静了好一会儿：状态在「还需要更长时间」「等待模型响应」之间每 30 秒换一次，自己换。已经出字了只留转圈（text 空）
+// 干活中：对话流最下面一行浅字，前面一个会动的小脑袋（伙伴的颜色，眼睛来回扫；0.4 那种任务还是小转圈），
+// 只说四类里的一类，不带计时（没具体在干的时候是「思考中」，一直有字）
 function workingEl(block) {
   const el = document.createElement('div')
   el.className = 'working'
-  const spin = document.createElement('i')
-  spin.className = 'spin'
+  const bot = view.top.bot
+  const spin = bot ? avatarEl(bot.color, 'rava run') : document.createElement('i')
+  if (!bot) spin.className = 'spin'
   spin.setAttribute('aria-hidden', 'true')
   el.append(spin)
-  if (!block.text && !block.quiet) return el
+  if (!block.text) return el
   const label = document.createElement('span')
   label.textContent = block.text
-  if (block.quiet) {
-    label.className = 'quiet'
-    label.dataset.at = String(block.quiet)
-    label.textContent = quietLabel(block.quiet)
-  }
   el.append(label)
   return el
 }
 
-// 产出卡：文档图标 · 文件名 · 一行说明 · 预览 / 另存为（这张卡能拖出去，右键有系统菜单）
+// 产出卡：文档图标 · 文件名 · 一行「点击预览」（这张卡能拖出去，右键有系统菜单）
 function cardEl(block) {
   const card = block.card
   const el = document.createElement('article')
   el.className = 'card'
   el.dataset.path = card.path || ''
-  const head = document.createElement('div')
-  head.className = 'head'
-  const icon = els.docicon.cloneNode(true)
-  icon.removeAttribute('hidden')
-  const nm = document.createElement('span')
-  nm.className = 'nm'
-  nm.textContent = card.label
-  head.append(icon, nm)
+  // 0.5 成品卡（12-08 定稿）：跟内容一样宽；左边一页纸的样子（颜色照文件类型），右边文件名和「点击预览」；
+  // 不带按钮，整张点一下就预览，另存为在右键里
+  const badge = document.createElement('span')
+  badge.className = 'cbadge'
+  badge.dataset.kind = card.letter || ''
+  badge.textContent = card.letter || ''
+  const words = document.createElement('div')
+  words.className = 'cwords'
   const sub = document.createElement('div')
   sub.className = 'sub'
-  sub.textContent = card.line
-  sub.title = card.name
-  const btns = document.createElement('div')
-  btns.className = 'btns'
-  // 预览放前面，是这张卡的主按钮（跟横幅上「继续」一样的主次写法）
-  const preview = buttonEl(t('output.preview'), { type: 'preview', path: card.path }, 'preview')
-  preview.classList.add('primary')
-  btns.append(preview)
-  btns.append(buttonEl(view.labels.saveAs, { type: 'save-as', path: card.path }, 'save-as'))
-  el.append(head, sub, btns)
+  sub.textContent = card.sub
+  if (card.older) sub.append(olderEl(card.older))
+  words.append(nameEl(card.name), sub)
+  // 右边的下载钮（12-10 照 Grok Bot）：点它另存一份出去（系统另存为框）；点卡片别处还是预览
+  const down = document.createElement('button')
+  down.type = 'button'
+  down.className = 'cdown'
+  down.title = view.labels.download
+  down.setAttribute('aria-label', `${view.labels.download} ${card.name || ''}`.trim())
+  const icon = document.createElement('img')
+  icon.src = 'icons/download.svg'
+  icon.alt = ''
+  down.append(icon)
+  // 按在钮上不算拖卡、不算点卡
+  down.addEventListener('pointerdown', (event) => event.stopPropagation())
+  down.addEventListener('click', (event) => { event.stopPropagation(); act({ type: 'save-as', path: card.path }) })
+  el.append(badge, words, ...(card.gone ? [] : [down]))
+  // 按下以后挪过（在拖文件）就不算点
+  let downAt = null
+  el.addEventListener('pointerdown', (event) => { downAt = event.button === 0 ? { x: event.clientX, y: event.clientY } : null })
+  el.addEventListener('click', (event) => {
+    const moved = downAt && Math.hypot(event.clientX - downAt.x, event.clientY - downAt.y) > 4
+    downAt = null
+    if (!moved) act({ type: 'preview', path: card.path })
+  })
   // 右键这张卡：弹系统原生菜单（预览 / 打开 / 在文件夹里显示 / 另存为），主进程那边弹
   el.addEventListener('contextmenu', (event) => {
     event.preventDefault()
@@ -371,10 +408,12 @@ function blockEl(block) {
   if (block.kind === 'working') return workingEl(block)
   if (block.kind === 'wait') return waitEl(block)
   if (block.kind === 'card') return cardEl(block)
+  if (block.kind === 'web') return webCardEl(block, act)
+  if (block.kind === 'ask') return askCardEl(block, act)
   if (block.kind === 'install') return installCardEl(block, view.labels, act)
   if (block.kind === 'permission') return permissionEl(block, view.labels, act)
   const el = document.createElement('div')
-  el.className = block.kind === 'reply' ? 'reply' : 'note'
+  el.className = block.kind === 'reply' ? 'reply' : block.quiet ? 'note quiet' : 'note'
   if (block.kind === 'reply') {
     el.append(markdownEl(block.text, bridge))
     return el
@@ -395,19 +434,41 @@ function blockEl(block) {
 function renderFlow() {
   const el = els.flow
   const distance = el.scrollHeight - el.scrollTop - el.clientHeight
-  const decision = scrollDecision({ distance, force: forceBottom })
+  // 原本贴着底的（stick）接着到底：横幅、小签行先撑开、对话区一下矮了 96px 也不算用户往上翻（12-10 回归）
+  const decision = scrollDecision({ distance, force: forceBottom || stick })
   const back = el.scrollTop
   const sig = JSON.stringify(view.blocks)
   el.textContent = ''
   let group = null
   let marked = false
-  // AI 生成的标识：一轮做完了，只加在这一轮最后一段回答那一组的最后（插话切出来的前几组不加，./flow-marks.mjs）
+  // AI 生成的标识：一轮做完了，只加在这一轮最后一段回答那一组的最后（插话切出来的前几组不加，./flow-marks.mjs）；
+  // 那句话只挂在最近做完的那段下面，前几轮只留「记住了」「问了谁」的小图标
   const marks = markedReplies(view.blocks, view.phase)
+  const latest = latestMark(marks)
+  let markedRound = null
+  let markedIndex = -1
   const close = () => {
-    if (group && marked) {
+    const notes = (view.roundNotes || {})[markedRound]
+    const icons = [['remembered', 'icons/remembered.svg']].filter(([key]) => notes && notes[key])
+    if (group && marked && (markedIndex === latest || icons.length)) {
       const mark = document.createElement('div')
       mark.className = 'ailabel'
-      mark.textContent = view.labels.aiLabel
+      if (markedIndex === latest) {
+        const text = document.createElement('span')
+        text.textContent = view.labels.aiLabel
+        mark.append(text)
+      }
+      // bot 这一轮问了谁、记下了什么：灰字右边两个小图标，停上去看（只有用到了才挂）
+      for (const [key, src] of icons) {
+        const icon = document.createElement('img')
+        icon.className = 'anote'
+        icon.src = src
+        icon.width = 14
+        icon.height = 14
+        icon.alt = notes[key]
+        icon.title = notes[key]
+        mark.append(icon)
+      }
       group.lastChild.append(mark)
     }
     group = null
@@ -416,24 +477,31 @@ function renderFlow() {
   for (const [index, block] of view.blocks.entries()) {
     if (block.kind === 'user' || block.kind === 'steer') {
       close()
+      if (block.day) el.append(dayEl(block.day)) // 每天第一句上面一条细线写哪天
       el.append(blockEl(block))
       continue
     }
     if (!group) {
       group = document.createElement('div')
       group.className = 'them'
-      const ava = document.createElement('span')
-      ava.className = 'ava'
       const body = document.createElement('div')
       body.className = 'tbody'
-      group.append(ava, body)
+      // 0.4 那种任务：它说的话前面一个小岛头像；伙伴的头像在左边那一排，对话里不再挂
+      if (!hasBots()) {
+        const ava = document.createElement('span')
+        ava.className = 'ava'
+        group.append(ava)
+      }
+      group.append(body)
       el.append(group)
     }
-    if (marks.has(index)) marked = true
+    if (marks.has(index)) { marked = true; markedRound = block.round; markedIndex = index }
     group.lastChild.append(blockEl(block))
   }
   close()
-  if (view.starter) el.append(starterEl(view.starter))
+  const login = asks.loginCard(view.asks)
+  if (login) el.append(login)
+  if (view.starter) el.append(starterEl(view.starter, pickStarter, avatarEl))
   if (decision === 'bottom') {
     el.scrollTop = el.scrollHeight
     stick = true
@@ -447,27 +515,12 @@ function renderFlow() {
 }
 
 // 新用户第一次打开、对话还空着：「试试这样说」几个例子，点了把那句话填进输入框（光标放最后，不替用户发）
-function starterEl(starter) {
-  const box = document.createElement('div')
-  box.className = 'starter'
-  const title = document.createElement('div')
-  title.className = 'stitle'
-  title.textContent = starter.title
-  box.append(title)
-  for (const text of starter.items) {
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.className = 'sitem'
-    btn.textContent = text
-    btn.addEventListener('click', () => {
-      els.input.value = text
-      setInputOpen(true, true)
-      els.input.setSelectionRange(text.length, text.length)
-      els.input.dispatchEvent(new Event('input'))
-    })
-    box.append(btn)
-  }
-  return box
+// 点了空对话里的例子：那句话填进输入框（光标放最后，不替用户发）。画在 ./starter-view.js
+function pickStarter(text) {
+  els.input.value = text
+  setInputOpen(true, true)
+  els.input.setSelectionRange(text.length, text.length)
+  els.input.dispatchEvent(new Event('input'))
 }
 
 // 右下角那个小按钮「回到最新」：往上翻着看的时候露出来
@@ -477,8 +530,7 @@ function updateLatest() {
   els.latest.textContent = view.labels.latest
 }
 
-// 输入框上方那一条：报错是红色横幅（停工那句 · Si 码 错误，下面一排按钮）；
-// 提示是灰色一行，右边一个 ×（点了收起，发下一句也收起）
+// 输入框上方那一条：报错是红色横幅（停工那句，下面一排按钮）；提示是灰色一行，右边一个 ×（点了收起，发下一句也收起）
 function renderBanner() {
   const one = view.banner
   els.banner.textContent = ''
@@ -488,11 +540,12 @@ function renderBanner() {
   const text = document.createElement('div')
   text.className = 'btext'
   text.textContent = one.text
-  // 后面一截灰色小字：「· Si429 错误，原文」，查日志时对得上
-  if (one.code) {
+  // 后面一截灰色小字：服务商回的人话原话（带汉字那句）才挂，没有就不挂。码不进界面（查日志时对得上）
+  const tail = errorTail(one.raw)
+  if (tail) {
     const tag = document.createElement('span')
     tag.className = 'code'
-    tag.textContent = codeTail(one.code, one.raw)
+    tag.textContent = tail
     text.append(tag)
   }
   els.banner.append(text)
@@ -537,14 +590,34 @@ function render(next) {
   view = next
   document.title = view.title
   els.wherename.textContent = folderLabel(view.top.path)
-  // 名字长了胶囊里是省略号：停上去看全名
+  // 名字长了是省略号：停上去看全名（别的伙伴有新消息，左边它的头像自己挂红点）
   els.wherebtn.title = els.wherename.textContent
   // 「预览」的小图标：这次对话有成品或材料才露出来
   const preview = view.top.preview
   els.previewbtn.hidden = !previewShown(preview)
   if (!els.previewbtn.hidden) els.previewbtn.title = t('output.preview')
-  // 干活中也能点：这一条留在后台接着跑，另开一条新的
+  // 干活中也能点：这一条留在后台接着跑，另开一条新的（只有 0.4 那种任务有；伙伴的对话不清空）
   els.newtask.textContent = view.top.newTask
+  // bot：胶囊上名字前是它的小脑袋（跟小岛一个样子，它的颜色），对话里它说的话旁边也是；切换下拉照列表画
+  const bot = view.top.bot
+  els.wheredot.hidden = !bot
+  document.body.classList.toggle('with-bot', Boolean(bot))
+  if (bot) document.body.style.setProperty('--bot-ink', bot.color)
+  else document.body.style.removeProperty('--bot-ink')
+  // 换了伙伴：输入框换上它那份草稿（有字就展开胶囊；没字的下面照旧收回）
+  if (drafts.show(bot ? bot.id : '') && els.input.value) setInputOpen(true, false)
+  $('#rail').hidden = !hasBots()
+  if (hasBots()) rail.setBots(view.top.bots)
+  // bot：顶栏右边是面板图标（资料、例行、浏览器都在面板里），不再单开预览
+  els.sidebtn.hidden = !bot
+  els.sidebtn.title = view.top.sideTip || ''
+  // 它的浏览器：起着才露，它在干活时点亮；点了单开浏览器窗口
+  els.browserbtn.hidden = !view.top.browser
+  els.browserbtn.classList.toggle('busy', view.top.browser?.busy === true)
+  els.browserbtn.title = view.top.browser?.tip || ''
+  if (bot) els.previewbtn.hidden = true
+  sidePanel.setView(view.side, view.top)
+  els.newtask.hidden = Boolean(bot)
   // 历史下拉跟着视图走：当前那条换了重描一遍
   historyView.setView({ currentId: view.top.historyId, statusSig: view.statusSig })
   renderTags()
@@ -593,6 +666,7 @@ function trySend() {
   forceBottom = true // 发完滚到底，别跳顶
   act({ type: view.phase === 'working' ? 'steer' : 'send', text })
   els.input.value = ''
+  drafts.save()
   syncSendStop()
   setInputOpen(false) // 发完收回胶囊
 }
@@ -603,8 +677,11 @@ function hideDrop() {
 }
 
 function bind() {
-  // 胶囊整块一个按钮：点哪都是开关「历史记录」下拉
-  els.wherebtn.addEventListener('click', () => historyView.toggle())
+  // 胶囊整块一个按钮：点哪都是开关「历史记录」下拉（有伙伴时顶上只是名字，换伙伴在左边一排）
+  // 伙伴的对话：点名字开关右边侧栏（大头像、名字、动态和资料，跟 Grok Bot 点名字看资料一样）；原来点了没反应，鼠标停上去却有底色（12-11 r10）
+  els.wherebtn.addEventListener('click', () => { if (!hasBots()) historyView.toggle(); else els.sidebtn.click() })
+  els.sidebtn.addEventListener('click', () => act({ type: 'side', open: !(view && view.side) }))
+  els.browserbtn.addEventListener('click', () => act({ type: 'browser-open' }))
   // 「预览」的小图标：打开预览窗看这次对话（选中最新的一份成品）
   els.previewbtn.addEventListener('click', () => {
     const preview = view && view.top.preview
@@ -618,6 +695,7 @@ function bind() {
   })
   els.input.addEventListener('input', () => {
     if (!inputOpen && els.input.value) setInputOpen(true, false)
+    drafts.save()
     syncSendStop()
   })
   // 胶囊里文字框以外的地方（放小签那一排、边上的空白）：按下鼠标别把焦点从文字框拿走，
@@ -638,11 +716,15 @@ function bind() {
   addEventListener('pointerdown', (event) => {
     // 点胶囊自己不算「点外面」：下拉的开关交给胶囊的点击处理
     if (!els.wherebtn.contains(event.target)) historyView.outside(event.target)
+    rail.outside(event.target)
+    sidePanel.outside(event.target)
     if (!els.tagmenu.hidden && !els.tagmenu.contains(event.target)) els.tagmenu.hidden = true
   }, true)
   addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return
-    // 弹层、下拉、菜单开着先关它们；都没开就把任务窗收起来（输入框里有字也收，字留着）
+    // 「＋」弹出来的新建伙伴开着：先收它
+    if (rail.isOpen()) { rail.close(); return }
+    // 弹层、下拉、菜单开着先关它们；再是侧栏；都没开就把任务窗收起来（输入框里有字也收，字留着）
     const what = escapeAction({
       history: historyView.isOpen() || historyView.isPageOpen(),
       tag: !els.tagmenu.hidden,
@@ -651,6 +733,8 @@ function bind() {
     })
     if (what === 'history') { historyView.onEscape(); return }
     if (what === 'tag') { els.tagmenu.hidden = true; return }
+    // 侧栏开着：依次收删除问句、齿轮框、预览、侧栏本身（side-panel.js 的 onEscape）
+    if (sidePanel.isOpen() && sidePanel.onEscape()) return
     if (what === 'input') { setInputOpen(false); return }
     if (bridge && typeof bridge.hide === 'function') bridge.hide()
   })
@@ -668,10 +752,18 @@ function bind() {
     if (!view) return
     act({ type: 'stop' })
   })
+  // 到底了就贴底；只有真往上滚了（用户翻看）才松开。对话区自己变矮时，程序滚到底的那次 scroll 晚一帧到，
+  // 那时又矮了一截、不在底，不能当成用户往上翻（12-10 回归：刚启动点输入框，最后一条被切 53px）
+  let lastTop = 0
   els.flow.addEventListener('scroll', () => {
-    stick = atBottom()
+    const top = els.flow.scrollTop
+    if (atBottom()) stick = true
+    else if (top < lastTop - 1) stick = false
+    lastTop = top
     updateLatest()
   })
+  // 对话区变矮（横幅、输入框长高）时原本贴底的接着贴底，往上翻着的不动（./scroll.mjs）
+  keepAtBottom(els.flow, () => stick)
   // 任务窗收起来（页面藏起来）的时候秒表停；露出来再接着走
   document.addEventListener('visibilitychange', () => tick.sync())
   els.latest.addEventListener('click', () => {

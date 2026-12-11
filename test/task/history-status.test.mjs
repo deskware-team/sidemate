@@ -25,13 +25,15 @@ test.after(() => {
 test('状态：在跑的是 running，在后台跑完还没回来看的是 unread，正看着的算看过', () => {
   const map = statusMap([
     { id: 'a', running: true, shown: true },
-    { id: 'b', running: false, shown: false },
-    { id: 'c', running: false, shown: true },
+    { id: 'b', running: false, shown: false, unread: true },
+    { id: 'c', running: false, shown: true, unread: true },
+    { id: 'd', running: false, shown: false },
     { id: '', running: true, shown: false },
   ])
   assert.equal(map.a, 'running', '在跑的（前台后台都算）')
   assert.equal(map.b, 'unread', '后台跑完了还没回来看')
   assert.equal(map.c, '', '正看着的：用户已经看到了')
+  assert.equal(map.d, '', '只是切走了（0.5 的 bot 对话一直留着）、后台没做完过什么：不算新消息')
   assert.equal(map[''], undefined, '没记上哪条对话的不算')
   assert.deepEqual(statusMap(null), {}, '乱七八糟的输入也不炸')
 })

@@ -9,6 +9,8 @@ import { join } from 'node:path'
 import test, { after } from 'node:test'
 import { createRunner } from '../../app/task/run.mjs'
 import { createHistory } from '../../app/task/history.mjs'
+import { restoreState } from '../../app/task/history-open.mjs'
+import { reduceTask, toTaskView } from '../../app/task/state.mjs'
 import { t } from '../../app/copy/copy.mjs'
 
 const roots = []
@@ -60,7 +62,7 @@ function harness() {
       return handle
     },
   })
-  return { runner, seen, root, ws }
+  return { runner, seen, root, ws, history }
 }
 
 // 交稿的那份文件：写在任务文件夹根目录里
@@ -221,6 +223,31 @@ test('同名覆盖：旧卡片指着当时那一版（拷在 .sidemate\\versions
   // 拷下的那版被清掉了（收拾临时文件）：旧卡退回根上那份，不指着不在的文件
   rmSync(join(h.ws, '.sidemate', 'versions', '1'), { recursive: true, force: true })
   assert.equal(cardsOf(h)[0].path, root)
+})
+
+test('重启以后（12-09 测试）：每张卡挂回出它的那一轮、开的还是当时那一版，被后来同名新版盖过的标「历史版本」；接着再改一轮，老卡也不变成新内容', async () => {
+  const h = harness()
+  const root = await round(h, 1, '做个汇报 PPT', '长的那版')
+  await round(h, 2, '改成蓝色', '蓝色那版', { present: false })
+  await round(h, 3, '压到 3 页', '3 页那版')
+  // 重启：从对话记录重开（每张卡记了哪一版、挂在第几句话后面）
+  const record = h.history.get(h.ws)
+  assert.deepEqual(record.cards.map((one) => [one.after, one.keep ? 'keep' : '']), [[1, 'keep'], [2, 'keep'], [3, 'keep']])
+  let s = restoreState(record)
+  const lines = (state) => toTaskView(state, { exists: existsSync }).blocks
+    .filter((one) => one.kind === 'user' || one.kind === 'card')
+    .map((one) => (one.kind === 'user' ? one.text : `${readFileSync(one.card.path, 'utf8')}${one.card.older ? '·历史版本' : ''}`))
+  assert.deepEqual(lines(s), ['做个汇报 PPT', '长的那版·历史版本', '改成蓝色', '蓝色那版·历史版本', '压到 3 页', '3 页那版'])
+  const old = toTaskView(s, { exists: existsSync }).bottom.cards.find((one) => one.round === 1)
+  assert.deepEqual(old.older, { text: t('output.older'), tip: t('output.olderTip') })
+  // 重启后再改一轮、同一个文件：留下的老卡还开当时那一版，不变成新内容
+  s = reduceTask(s, { type: 'send', text: '把文号填上', runId: 'r9' }).state
+  writeFileSync(root, '填了文号那版')
+  s = reduceTask(s, { type: 'output', taskId: 'r9', name: '第三季度工作汇报.pptx', to: root }).state
+  assert.deepEqual(lines(s), ['做个汇报 PPT', '长的那版·历史版本', '改成蓝色', '蓝色那版·历史版本', '压到 3 页', '3 页那版·历史版本', '把文号填上', '填了文号那版'])
+  // 老记录（只有 files、没记每张卡）：照旧排在最后那轮后面，不炸
+  const legacy = restoreState({ ...record, cards: undefined })
+  assert.deepEqual(legacy.cards.map((one) => one.round), [3])
 })
 
 test('停下时的半成品也留一版：接着做完覆盖了，「没做完」那张还是当时那半份', async () => {

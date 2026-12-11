@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { addCustom, defaults, normalizeEntry, saveCatalog } from '../../app/models/catalog.mjs'
 import { globalPatchTexts } from '../../app/models/global.mjs'
 import { envName } from '../../app/models/keys.mjs'
@@ -90,6 +91,42 @@ test('调网关都带上是哪台电脑：搜索地址里写设备号；配置�
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+// dsh 0.2.2-rc.4 起：对话走 DeepSeek 官方线路时，搜索默认改用 DeepSeek 服务端的 Messages 搜索（web-search-deepseek），
+// 它只读 DEEPSEEK_API_KEY、默认发 api.deepseek.com。规矩是钥匙不跨线路：通行证的钥匙永远不能接到这个插件上，
+// 桌伴也不给它改地址。通行证的搜索只走 web-deepseek-api 那一行（网关）。
+test('通行证的钥匙不接到 DeepSeek 自家的搜索上：全局配置不碰 web-search-deepseek，也不钉搜索走哪家', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sidepass-'))
+  try {
+    const files = { catalog: join(dir, 'model.json') }
+    saveCatalog(files.catalog, withPass())
+    const passOnly = { has: (id) => id === 'sidepass', read: (id) => (id === 'sidepass' ? 'sk-test' : ''), env: () => ({}), list: () => ['sidepass'] }
+    const both = { has: () => true, read: (id) => `sk-${id}`, env: () => ({}), list: () => ['deepseek', 'sidepass'] }
+    for (const keyring of [passOnly, both]) {
+      const texts = globalPatchTexts({ files, keyring })
+      const all = texts.join('\n')
+      assert.doesNotMatch(all, /web-search-deepseek/, '不改 DeepSeek 自家搜索那一行（钥匙、地址都用它自己的默认）')
+      assert.doesNotMatch(all, /searchProvider|DSH_WEB_SEARCH_PROVIDER/, '不钉搜索走哪家：让 dsh 按对话的线路挑')
+      assert.doesNotMatch(all, /DEEPSEEK_SEARCH_BASE_URL/)
+      // 通行证那把钥匙的名字只出现在走网关的那几行里
+      for (const text of texts.filter((one) => one.includes(envName('sidepass')))) assert.match(text, /api\.deskware\.cn/, text)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// 上面那条靠的是 dsh 自己的默认：web-search-deepseek 读的是 DEEPSEEK_API_KEY。dsh 哪天改了这个默认，这里要报出来。
+test('dsh 的基础配置里，DeepSeek 自家搜索读的是 DEEPSEEK_API_KEY、不另配地址', (t) => {
+  const base = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'payload', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-base', 'cordis.patch.yml')
+  if (!existsSync(base)) return t.skip('没打 payload')
+  const text = readFileSync(base, 'utf8')
+  const at = text.indexOf('id: web-search-deepseek')
+  assert.ok(at > 0, '基础配置里应该有 web-search-deepseek 这一行')
+  const block = text.slice(at, text.indexOf('\n    - id:', at + 1))
+  assert.match(block, /apiKeyEnv: DEEPSEEK_API_KEY/)
+  assert.doesNotMatch(block, /baseURL/)
 })
 
 test('码前后的空格去掉，没带 sk- 的补上', () => {

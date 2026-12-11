@@ -11,9 +11,10 @@ import { createPulse } from './pulse.mjs'
 import { readTokenUsage, sleep, usageCaughtUp } from './usage.mjs'
 import { readTitle } from './title.mjs'
 import { runtimeCarrier } from './proc.mjs'
-import { RETRY_FILE_ENV, writeRetryPlugin } from './retry-plugin.mjs'
-import { STREAM_FILE_ENV, createLiveReplies, writeStreamPlugin } from './stream-plugin.mjs'
-import { MODE_METHOD, QUIET_TITLE_METHOD, STEER_METHOD, plainLogText, writeSteerPlugin } from './steer-plugin.mjs'
+import { RETRY_FILE_ENV } from './retry-plugin.mjs'
+import { STREAM_FILE_ENV, createLiveReplies } from './stream-plugin.mjs'
+import { MODE_METHOD, QUIET_TITLE_METHOD, STEER_METHOD, plainLogText } from './steer-plugin.mjs'
+import { writeOwnPlugins } from './own-plugins.mjs'
 import { createFileWatcher } from './artifacts.mjs'
 import { docxTargets, fixDocxFonts } from './docx-fonts.mjs'
 import { previewInDaemon } from './preview.mjs'
@@ -230,19 +231,8 @@ export function dshLaunch(options) {
   // 插件行的模型：桌伴自己那条规则算出来的那一个（能看图的第一个；没有就默认模型）。
   // 算不出来就用原来那行。
   const acp = acpRoute() ?? { provider: options.steerProvider, model: options.steerModel }
-  const steer = writeSteerPlugin({
-    home,
-    payloadRoot: layout.root,
-    config: { provider: acp?.provider, model: acp?.model },
-  })
-  // 重试播报的插件：源码现在生成，写进用户目录下的 patches/，跟插话插件一个路子。
-  // 写不动就当没有播报：这一轮照常跑，等待行只是不出。
-  const retry = writeRetryPlugin({ home })
-  const stream = writeStreamPlugin({ home })
-  const patches = []
-  if (steer) patches.push(writeOne(home, 'sidemate-steer.patch.yml', steer.patchText))
-  if (retry) patches.push(writeOne(home, 'sidemate-retry.patch.yml', retry.patchText))
-  if (stream) patches.push(writeOne(home, 'sidemate-stream.patch.yml', stream.patchText))
+  // 桌伴自己的几个小插件（插话、重试播报、逐字流、bot 范围）：写进用户目录下的 patches/，见 ./own-plugins.mjs
+  const { steer, retry, patches } = writeOwnPlugins({ home, payloadRoot: layout.root, steerConfig: { provider: acp?.provider, model: acp?.model } })
   return {
     command: options.node || layout.node,
     args: [layout.dsh, '--profile', 'acp', ...patchFiles().flatMap(file => ['--patch', file]), ...patches.flatMap(file => ['--patch', file])],
@@ -265,13 +255,6 @@ export function dshLaunch(options) {
 // dsh 的热加载盯着那个文件，改了整份重写。
 
 // 一份补丁写成一个文件（名字固定：常驻进程只装一次）
-function writeOne(home, name, text) {
-  mkdirSync(join(home, 'patches'), { recursive: true })
-  const path = join(home, 'patches', name)
-  writeFileSync(path, text, 'utf8')
-  return path
-}
-
 // 起一轮 dsh。起来时那次收拾还没完就先等它（最多 SWEEP_WAIT_MS），免得新起的 dsh 的东西赶上被收拾；
 // handle 先交出去：等的这一会儿点停下照样管用，插话照样排队。
   // options.patchTexts（这一轮带来的模型路线那些）不写全局配置：那份文件只有设置那边写，
@@ -419,7 +402,6 @@ function startRun(options = {}) {
   // 权限申请那张桌：申请收下，用户点了再回（逻辑在 ./permission.mjs）
   const perms = createPermissionDesk({
     send,
-    request,
     writeLog,
     workspace: options.workspace,
     news,
@@ -550,6 +532,8 @@ function startRun(options = {}) {
     if (update.sessionUpdate === 'usage_update') {
       // 这里不回话：这段话到收住（tool_call）或收场时才发
       writeLog(`usage_update ${JSON.stringify({ used: update.used, size: update.size, cost: update.cost ?? null })}`)
+      // 上下文用了多少、窗口多大：壳拿去算快不快要压缩了（app/dsh/compaction-watch.mjs）
+      emit({ type: 'context', used: Number(update.used) || 0, size: Number(update.size) || 0 })
       // 模型每说完一段看一眼名字起好没有：长任务不用等到收尾才换上
       if (!titled) emitTitle()
       return
@@ -594,6 +578,7 @@ function startRun(options = {}) {
       tool: one?.name || '',
       target: permissionTarget(one?.input),
       justification: permissionReason(one?.input),
+      workdir: typeof one?.input?.workdir === 'string' ? one.input.workdir : '',
     })
   }
 
@@ -750,9 +735,18 @@ function startRun(options = {}) {
       const images = daemon.images === true
       if (images) writeLog('images on')
       if (settled) return
-      const opened = await daemon.open({ sessionId: options.sessionId, cwd: options.workspace, mcpServers: options.mcpServers })
-      // 外部工具服务的配置 dsh 不认：这一轮没带它，照常跑，任务窗里说一句
-      if (opened.mcpDropped) emit({ type: 'mcp-config-failed' })
+      // 要接的老会话是在别的目录开的（0.5 把 bot 的工作目录挪进了 files\）：dsh 不许一个会话换目录，换一个新会话接着干
+      const openIn = (id) => daemon.open({ sessionId: id, cwd: options.workspace, mcpServers: options.mcpServers })
+      const opened = await openIn(options.sessionId).catch((error) => {
+        if (!options.sessionId || !/session cwd does not match/i.test(String(error?.message || ''))) throw error
+        writeLog('session cwd moved, new session')
+        return openIn(undefined)
+      })
+      // 工具服务没开成：去掉的那几个这一轮不带，照常跑，任务窗里说一句；dsh 的报错原文打码记日志（12-10 r6：原来一个字没记，查不了）
+      if (opened.mcpDropped) {
+        writeLog(`mcp dropped ${[].concat(opened.mcpDropped).join(',')}: ${redact(String(opened.mcpError || ''), secrets).slice(0, 400)}`)
+        emit({ type: 'mcp-config-failed', dropped: [].concat(opened.mcpDropped) })
+      }
       sessionId = opened.sessionId
       handle.sessionId = sessionId
       if (settled) return
@@ -779,12 +773,14 @@ function startRun(options = {}) {
           writeLog(`quiet title failed ${plainLogText(error?.message)}`)
         }
       }
-      // 主题的自动配置权限选了「允许」：这个会话切成完全访问（跟权限卡「这条对话都允许」同一条路），
-      // 切完不来权限申请。切不动就照旧：权限申请还是一律拒绝。
-      if (options.fullAccess === true) {
+      // 主题的自动配置权限选了「允许」：这个会话切成完全访问，切完不来权限申请（切不动照旧一律拒绝）。
+      // 别的接回来的老会话一律切回工作区可写：以前点过「这条对话都允许」的那种完全访问作废（12-10 起）。
+      // 新开的会话本来就是工作区可写，不用切。切不动只记日志
+      const mode = options.fullAccess === true ? 'danger-full-access' : options.sessionId ? 'workspace-write' : ''
+      if (mode) {
         try {
-          await request(MODE_METHOD, { sessionId, mode: 'danger-full-access' })
-          writeLog('sandbox full access')
+          await request(MODE_METHOD, { sessionId, mode })
+          writeLog(mode === 'workspace-write' ? 'sandbox workspace write' : 'sandbox full access')
         } catch (error) {
           writeLog(`sandbox switch failed ${plainLogText(error?.message)}`)
         }
@@ -824,8 +820,8 @@ function startRun(options = {}) {
         const detail = error?.message || ''
         // 这一轮最后那次失败：dsh 的码、HTTP 状态、原文（插件从 turn/end 事件带来的）
         const failure = await waitFailure()
-        // 400 Content Exists Risk、以及 dsh 没给 stopReason 的拒答（通行证用过工具后抛「The model refused…」，自己的密钥抛「unsupported stop reason refusal」）：都当拒答
-        if (/Content Exists Risk|model refused to complete|stop reason refusal/i.test(`${failure?.message || ''} ${failure?.raw || ''} ${detail}`)) return finish('done', null, 'refusal')
+        // 400 Content Exists Risk、dsh 没给 stopReason 的拒答（通行证用过工具后抛「The model refused…」）、发 DeepSeek 官方被内容安全审查拦下（CONTENT_REFUSED，不重试）：都当拒答
+        if (failure?.code === 'CONTENT_REFUSED' || /Content Exists Risk|model refused to complete|stop reason refusal|refused to answer under its content safety review/i.test(`${failure?.message || ''} ${failure?.raw || ''} ${detail}`)) return finish('done', null, 'refusal')
         // dsh 给了码就照码分（app/task/codes.mjs 的 reasonForDsh）；
         // 没给（没等到 turn/end 那条）就当模型请求自己挂了
         const reason = failure ? reasonForDsh(failure.code) : 'server'

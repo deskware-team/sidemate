@@ -112,7 +112,7 @@ test('坏回复：模型响应无效（Si305），给「重来」和「换个模
   assert.equal(state.phase, 'error')
   const line = state.flow[state.flow.length - 1]
   assert.equal(line.text, t('stops.invalid'))
-  assert.equal(line.text, '模型响应无效，已保存执行进度')
+  assert.equal(line.text, '模型回的内容不完整，已保存执行进度')
   assert.equal(line.code, 'Si305')
   assert.equal(line.raw, 'stream ended without finish_reason')
   assert.deepEqual(line.buttons.map((one) => one.action), ['retry', 'settings'])

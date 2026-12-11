@@ -2,7 +2,7 @@
 :root {
   --ink: #22201c;
   --ink-soft: #5f5a52;
-  --ink-faint: #9a9284;
+  --ink-faint: #736c5f; /* 跟任务窗一样：小字也看得清 */
   --paper: #f5f1e8;
   --card: #ffffff;
   --line: #e3ded3;

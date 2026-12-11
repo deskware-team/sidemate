@@ -1,0 +1,111 @@
+/* 0.5 B 方案：任务窗左边一排伙伴的头像（./rail-view.js 画）。
+   宽 56，跟对话拼成一个面板：app/task/window.mjs 的 WIDTH 516 = 56 + 对话 460。
+   动的只有 transform 和 opacity；点的地方一格 44×36；系统开了「减少动态效果」不眨、不扫、不跟。 */
+body.with-bot #panel { padding-left: 56px; }
+#rail {
+  position: absolute; left: 0; top: 0; bottom: 0; z-index: 3; width: 56px;
+  /* 上下留白：头一个头像跟顶栏名字、最下面的「＋」跟一行高的输入框中线对齐（12-11 r10 量的差 4px、5px） */
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0 17px;
+  background: var(--card);
+}
+#rail .rlist { display: flex; flex-direction: column; align-items: center; gap: 6px; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+#rail .rlist::-webkit-scrollbar { display: none; }
+/* 伙伴多了一屏放不下（12-09 u4 P1-2）：那头还有就那一边淡出 14px（./rail-view.js 照滚动位置挂 up / down） */
+#rail .rlist.down { -webkit-mask-image: linear-gradient(to top, transparent, #000 14px); mask-image: linear-gradient(to top, transparent, #000 14px); }
+#rail .rlist.up { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px); mask-image: linear-gradient(to bottom, transparent, #000 14px); }
+#rail .rlist.up.down {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+}
+#rail .rgap { flex: 1; }
+.rcell {
+  position: relative; flex: none; width: 44px; height: 36px; display: flex; align-items: center; justify-content: center;
+  border-radius: var(--radius); transition: background-color 160ms ease;
+}
+.rcell:hover, .rcell.on, .rcell.radd.on { background: var(--paper); }
+.rcell:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: -2px; }
+
+/* 小脑袋 30×18（小岛的缩小版）：底色是这个伙伴的颜色；外层跟鼠标（--ex/--ey 由 rail-view.js 写）、中间扫、里面眨 */
+.rava { position: relative; flex: none; width: 30px; height: 18px; border-radius: 9px; background: var(--c, var(--ava-ink)); pointer-events: none; }
+.rava .look { position: absolute; inset: 0; transform: translate(var(--ex, 0px), var(--ey, 0px)); }
+.rava .scan { position: absolute; inset: 0; transition: transform 200ms ease; }
+.rava i {
+  position: absolute; top: 6px; width: 5px; height: 5px; border-radius: 50%; background: var(--ava-eye);
+  animation: rblink var(--blink, 5.2s) var(--blink-at, 0s) infinite;
+}
+.rava i:first-child { left: 9px; }
+.rava i:last-child { left: 16px; }
+@keyframes rblink { 0%, 95%, 100% { transform: scaleY(1); } 97.5% { transform: scaleY(0.15); } }
+/* 在干活：眼睛压扁一点，来回扫（照官网「干活眼扫」，1.8 秒一个来回）；对话最下面状态行那个小脑袋也是这样 */
+.rcell.run .rava .scan, .rava.run .scan { animation: rscan 1800ms ease-in-out infinite; }
+.rcell.run .rava i, .rava.run i { top: 7.5px; height: 3.5px; border-radius: 2px; animation: none; }
+/* 状态行里的小脑袋：缩到 24×14，跟一行 12 号字一样高 */
+.working .rava { transform: scale(.8); margin: -2px -3px; }
+/* 空对话正中的大头像：放大 2 倍，外边距补上放大出来的那一圈 */
+.rava.big { transform: scale(2); margin: 9px 15px; }
+/* 伙伴的对话里没有小岛头像那一列：「要登录」卡顶到左边 */
+body.with-bot .logincard { margin-left: 0; }
+@keyframes rscan { 0%, 100% { transform: translateX(-2.5px); } 50% { transform: translateX(2.5px); } }
+/* 后台做完了没回来看：眼睛往上看，右上角挂个红点 */
+.rcell.unread .rava .scan { transform: translateY(-2px); }
+/* 后台出错了没回来看（12-09 u3 P1-1，Figma 的出错神情）：眼睛往下看，也挂红点；点进去看了就回原样。减少动态时只是不挪过去的那一下 */
+.rcell.error .rava .scan { transform: translateY(2px); }
+.rcell.error .rava::after,
+.rcell.unread .rava::after {
+  content: ""; position: absolute; top: -2px; right: -3px; width: 7px; height: 7px; border-radius: 50%;
+  background: #e0573c; box-shadow: 0 0 0 1.5px var(--card);
+}
+/* 虚线空位：中间一个加号 */
+.rslot { position: relative; width: 30px; height: 18px; border-radius: 9px; border: 1px dashed var(--ink-faint); pointer-events: none; }
+.rslot::before, .rslot::after { content: ""; position: absolute; left: 50%; top: 50%; border-radius: 1px; background: var(--ink-faint); translate: -50% -50%; }
+.rslot::before { width: 9px; height: 1.5px; }
+.rslot::after { width: 1.5px; height: 9px; }
+.radd:hover .rslot, .radd.on .rslot { border-color: var(--ink-soft); }
+
+/* 冒出来的那一句：白气泡，左边一个小尖角指着头像；3–5 秒收掉 */
+.rpop {
+  position: absolute; left: 54px; z-index: 40; padding: 5px 10px; border-radius: var(--radius);
+  background: var(--card); color: var(--ink); font-size: 12px; line-height: 18px; white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(34, 32, 28, .16); pointer-events: none;
+  opacity: 0; transform: translate(-4px, -50%); transition: opacity 160ms ease, transform 160ms var(--curve-out);
+}
+.rpop.on { opacity: 1; transform: translate(0, -50%); }
+.rpop::before {
+  content: ""; position: absolute; left: -5px; top: 50%; border: 5px solid transparent; border-left: 0;
+  border-right-color: var(--card); translate: 0 -50%;
+}
+
+/* 「＋」弹出来的（现成伙伴 12-10 去掉了）：样子照侧栏齿轮那个小框（./side.css 的 .sedit）——
+   宽 272、白卡、标题下面起名字的框、16 个色点一行 8 个、右下取消 / 建好。
+   贴着面板底边往上长，在左边那一排右边，不盖头像；面板矮了也不出窗（最高到面板上下各留 12，再多就滚） */
+.raddmenu {
+  position: absolute; left: 60px; bottom: 12px; z-index: 40; width: 272px; max-height: calc(100% - 24px); overflow-y: auto; padding: 10px;
+  display: flex; flex-direction: column; gap: 6px;
+  background: var(--card); border-radius: var(--radius-win); box-shadow: var(--shadow-pop);
+}
+.raddmenu .rtitle { font-size: 12px; line-height: 18px; color: var(--ink-faint); }
+.raddmenu .rform { display: flex; flex-direction: column; gap: 10px; }
+.raddmenu .rform input {
+  width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-sm);
+  background: var(--paper); font: 14px/20px var(--font); color: var(--ink); outline: none;
+}
+.raddmenu .rform input:focus { box-shadow: inset 0 0 0 1px var(--ink); }
+.raddmenu .rswatches { display: grid; grid-template-columns: repeat(8, 28px); gap: 4px; }
+.raddmenu .rswatch { width: 28px; height: 28px; border-radius: 50%; border: 5px solid var(--card); background-clip: padding-box; }
+.raddmenu .rswatch.on { box-shadow: 0 0 0 1.5px var(--ink); }
+.raddmenu .rswatch:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: 0; }
+.raddmenu .ractions { display: flex; justify-content: flex-end; gap: 6px; }
+.raddmenu .ractions button { height: 30px; padding: 0 12px; border-radius: var(--radius-sm); font-size: 12px; }
+.raddmenu .rok { background: var(--ink); color: var(--card); }
+.raddmenu .rcancel { color: var(--ink-soft); }
+.raddmenu .rcancel:hover { background: var(--paper); }
+
+/* 有伙伴时顶上只写现在这个伙伴的名字：不是按钮的样子，不要箭头和小脑袋（小脑袋在左边那一排） */
+body.with-bot #where-btn { cursor: default; }
+body.with-bot #where-btn:hover { background: none; }
+body.with-bot #where-caret, body.with-bot #where-dot { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rava i, .rcell.run .rava .scan, .rava.run .scan { animation: none; }
+  .rpop, .rava .scan, .rcell { transition: none; }
+}

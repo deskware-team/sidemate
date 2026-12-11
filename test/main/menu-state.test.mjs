@@ -39,10 +39,12 @@ test('任务窗、小岛往前提之前先看菜单开没开；小岛菜单和�
   assert.match(preload, /composing: \(on\) => ipcRenderer\.send\('task:composing', Boolean\(on\)\)/)
   assert.match(task, /function raiseAbove\(\) \{\s*if \(!win \|\| win\.isDestroyed\(\) \|\| menuOpen\(\)\) return false/)
   const pet = readFileSync(new URL('../../app/pet/shell.mjs', import.meta.url), 'utf8')
-  assert.match(pet, /trackMenu\(Menu\.buildFromTemplate\(petMenuTemplate\(/)
-  // 弹菜单前先把小岛叫到前台：Windows 上所属窗口不是前台时菜单弹不出来
-  // 不传坐标（popup 的 x、y 是相对窗口的，传屏幕坐标会弹到屏幕外），弹在鼠标那儿
-  assert.match(pet, /popupPetMenu\(\{ window: pet, menu, user32: readyUser32\(\), before: lastFrontWindow\(\), keep: \(\) => menuOpened \}\)/)
+  // 小岛的右键菜单是自己画的小窗（app/pet/menu/shell.mjs）：开、收也登记，开着时任务窗别往前提
+  const petMenu = readFileSync(new URL('../../app/pet/menu/shell.mjs', import.meta.url), 'utf8')
+  assert.match(petMenu, /const tracker = trackMenu\(new EventEmitter\(\)\)/)
+  assert.match(petMenu, /tracker\.emit\(on \? 'menu-will-show' : 'menu-will-close'\)/)
+  // 弹出来要拿焦点（接键盘），收起时前台交回原来那个窗口：壳把盯前台记下的那个交进去
+  assert.match(pet, /user32: readyUser32,\s*before: lastFrontWindow,/)
   assert.match(pet, /raiseWindow: \(\) => \{ if \(!menuOpen\(\)\) pet\.moveTop\(\) \}/)
   const edit = readFileSync(new URL('../../app/main/edit-menu.mjs', import.meta.url), 'utf8')
   assert.match(edit, /trackMenu\(api\.Menu\.buildFromTemplate\(menu\)\)/)

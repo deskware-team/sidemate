@@ -166,7 +166,7 @@ test('a 404 list with no model asks for manual add and sends nothing else', asyn
     models: [],
     kind: 'nomodels',
     code: 'Si108',
-    message: '模型列表获取失败 · Si108 错误',
+    message: '模型列表获取失败',
   })
   assert.equal(f.calls.length, 1)
 })
@@ -186,12 +186,12 @@ test('a 401 list is a bad key and stops right there', async () => {
     code: 'Si401',
     raw: '{"error":"bad key ***"}',
     // 第一眼只摆人话：英文原文留在 raw 里（设置和首次运行收进「详情」）
-    message: '密钥不对，看看是不是复制全了 · Si401 错误',
+    message: '密钥不对，看看是不是复制全了',
   })
   assert.equal(f.calls.length, 1)
 })
 
-test('a 402 chat：照 HTTP 码报，厂商原话原样摆出来', async () => {
+test('a 402 chat：照 HTTP 码报（码只进日志），英文原话不摆出来', async () => {
   const f = fake([respond(200, OPENAI_LIST), respond(402, '{"error":{"message":"no balance"}}')])
   const result = await probeEndpoint({
     protocol: 'openai',
@@ -200,7 +200,7 @@ test('a 402 chat：照 HTTP 码报，厂商原话原样摆出来', async () => {
     fetchImpl: f.fetchImpl,
   })
   seen.push(result)
-  assert.deepEqual(result, { ok: false, kind: 'other', code: 'Si402', raw: '{"error":{"message":"no balance"}}', message: '测试失败 · Si402 错误' })
+  assert.deepEqual(result, { ok: false, kind: 'other', code: 'Si402', raw: '{"error":{"message":"no balance"}}', message: '测试失败' })
 })
 
 test('a 429 是忙：只看状态码，回包里写什么都不改', async () => {
@@ -212,7 +212,7 @@ test('a 429 是忙：只看状态码，回包里写什么都不改', async () =>
     fetchImpl: short.fetchImpl,
   })
   seen.push(quota)
-  assert.deepEqual(quota, { ok: false, kind: 'busy', code: 'Si429', raw: '余额不足，请充值后再试', message: '服务繁忙 · Si429 错误，余额不足，请充值后再试' })
+  assert.deepEqual(quota, { ok: false, kind: 'busy', code: 'Si429', raw: '余额不足，请充值后再试', message: '服务繁忙：余额不足，请充值后再试' })
 
   const plain = fake([respond(200, OPENAI_LIST), respond(429, 'rate limited, retry later')])
   const busy = await probeEndpoint({
@@ -227,7 +227,7 @@ test('a 429 是忙：只看状态码，回包里写什么都不改', async () =>
     kind: 'busy',
     code: 'Si429',
     raw: 'rate limited, retry later',
-    message: '服务繁忙 · Si429 错误',
+    message: '服务繁忙',
   })
 })
 
@@ -245,7 +245,7 @@ test('a 404 chat means wrong address or model name', async () => {
     kind: 'address',
     code: 'Si404',
     raw: '{"error":{"message":"model not found"}}',
-    message: '地址或模型名错误 · Si404 错误',
+    message: '地址或模型名错误',
   })
 })
 
@@ -258,20 +258,20 @@ test('那边回了 HTTP 码，码就是它回的那个（400、403、500）', as
     kind: 'address',
     code: 'Si400',
     raw: '{"error":{"message":"bad request"}}',
-    message: '地址或模型名错误 · Si400 错误',
+    message: '地址或模型名错误',
   })
   const forbidden = fake([respond(200, OPENAI_LIST), respond(403, 'no access')])
   const two = await probeEndpoint({ protocol: 'openai', baseUrl: 'https://api.side.example/v1', key: KEY, fetchImpl: forbidden.fetchImpl })
   seen.push(two)
   assert.equal(two.kind, 'key')
   assert.equal(two.code, 'Si403')
-  assert.match(two.message, /^密钥不对，看看是不是复制全了 · Si403 错误/)
+  assert.match(two.message, /^密钥不对，看看是不是复制全了$/)
   const broken = fake([respond(200, OPENAI_LIST), respond(500, 'oops')])
   const three = await probeEndpoint({ protocol: 'openai', baseUrl: 'https://api.side.example/v1', key: KEY, fetchImpl: broken.fetchImpl })
   seen.push(three)
   assert.equal(three.kind, 'busy')
   assert.equal(three.code, 'Si500')
-  assert.match(three.message, /^服务繁忙 · Si500 错误/)
+  assert.match(three.message, /^服务繁忙$/)
 })
 
 test('a thrown fetch is a network miss, even when the list call also threw', async () => {
@@ -284,7 +284,7 @@ test('a thrown fetch is a network miss, even when the list call also threw', asy
     fetchImpl: both.fetchImpl,
   })
   seen.push(result)
-  assert.deepEqual(result, { ok: false, kind: 'network', code: 'Si601', raw: '', message: '连接失败 · Si601 错误' })
+  assert.deepEqual(result, { ok: false, kind: 'network', code: 'Si601', raw: '', message: '连接失败' })
   assert.equal(both.calls.length, 2)
 
   const chatOnly = fake([respond(200, OPENAI_LIST), throwNet()])
@@ -295,7 +295,7 @@ test('a thrown fetch is a network miss, even when the list call also threw', asy
     fetchImpl: chatOnly.fetchImpl,
   })
   seen.push(again)
-  assert.deepEqual(again, { ok: false, kind: 'network', code: 'Si601', raw: '', message: '连接失败 · Si601 错误' })
+  assert.deepEqual(again, { ok: false, kind: 'network', code: 'Si601', raw: '', message: '连接失败' })
 })
 
 test('no key means no Authorization header anywhere', async () => {
@@ -415,7 +415,7 @@ test('跳到 https 就说要 https，不跟着跳', async () => {
     fetchImpl: f.fetchImpl,
   })
   seen.push(result)
-  assert.deepEqual(result, { ok: false, kind: 'https', code: 'Si105', raw: '', message: '地址无效 · Si105 错误' })
+  assert.deepEqual(result, { ok: false, kind: 'https', code: 'Si105', raw: '', message: '地址无效' })
   assert.equal(f.calls.length, 1)
 })
 
@@ -429,7 +429,7 @@ test('跳到别的机器上去也不去', async () => {
     fetchImpl: f.fetchImpl,
   })
   seen.push(result)
-  assert.deepEqual(result, { ok: false, kind: 'redirect', code: 'Si106', raw: '', message: '地址无效 · Si106 错误' })
+  assert.deepEqual(result, { ok: false, kind: 'redirect', code: 'Si106', raw: '', message: '地址无效' })
   assert.equal(f.calls.length, 2)
 })
 
@@ -456,7 +456,7 @@ test('DeepSeek 密钥框空着点「测试并保存」：一个请求都不发�
     assert.equal(f.calls.length, 0, '不连 DeepSeek')
     assert.equal(result.ok, false)
     assert.equal(result.code, 'Si101')
-    assert.equal(result.message, '密钥未填写 · Si101 错误')
+    assert.equal(result.message, '密钥未填写')
   }
 })
 
@@ -488,7 +488,7 @@ test('DeepSeek 回 401：第一眼说「密钥不对，看看是不是复制全�
   const f = fake([respond(401, said)])
   const result = await probeDeepseek({ key: KEY, fetchImpl: f.fetchImpl })
   seen.push(result)
-  assert.equal(result.message, '密钥不对，看看是不是复制全了 · Si401 错误')
+  assert.equal(result.message, '密钥不对，看看是不是复制全了')
   assert.match(result.raw, /Authentication Fails/)
   assert.match(result.raw, /fe55f8b1/)
 })
@@ -497,6 +497,6 @@ test('服务商说的是中文：第一眼照摆，request_id 去掉', async () 
   const f = fake([respond(200, OPENAI_LIST), respond(429, '{"error":{"message":"该模型当前访问量过大 (request_id: 0b909ecd-30aa)"}}')])
   const result = await probeEndpoint({ protocol: 'openai', baseUrl: 'https://api.side.example/v1', key: KEY, fetchImpl: f.fetchImpl })
   seen.push(result)
-  assert.equal(result.message, '服务繁忙 · Si429 错误，该模型当前访问量过大')
+  assert.equal(result.message, '服务繁忙：该模型当前访问量过大')
   assert.match(result.raw, /0b909ecd/)
 })

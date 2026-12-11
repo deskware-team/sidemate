@@ -45,17 +45,6 @@ contextBridge.exposeInMainWorld('settings', {
   probe: (form) => ipcRenderer.invoke('settings:probe', form),
   saveCustom: (form, options) => ipcRenderer.invoke('settings:save-custom', form, options),
   customForm: (id, options) => ipcRenderer.invoke('settings:custom-form', id, options),
-  newsList: () => ipcRenderer.invoke('settings:news-list'),
-  newsSave: (form) => ipcRenderer.invoke('settings:news-save', form),
-  newsToggle: (id, enabled) => ipcRenderer.invoke('settings:news-toggle', id, enabled),
-  newsPermission: (allowed) => ipcRenderer.invoke('settings:news-permission', allowed),
-  newsGenerate: (id) => ipcRenderer.invoke('settings:news-generate', id),
-  newsRemove: (id) => ipcRenderer.invoke('settings:news-remove', id),
-  newsLook: (id, date) => ipcRenderer.invoke('settings:news-look', id, date),
-  // 新闻那一页要重画（开始生成、排队、跑完、名字起好了）：主进程推过来
-  onNewsChanged: (fn) => ipcRenderer.on('settings:news-changed', (_event, payload) => fn(payload)),
-  newsPrefs: () => ipcRenderer.invoke('settings:news-prefs'),
-  newsSavePrefs: (prefs) => ipcRenderer.invoke('settings:news-prefs', prefs),
   abilitiesList: () => ipcRenderer.invoke('settings:abilities-list'),
   abilitiesSkillToggle: (source, id, on) => ipcRenderer.invoke('settings:abilities-skill-toggle', source, id, on),
   abilitiesImport: () => ipcRenderer.invoke('settings:abilities-import'),
@@ -69,6 +58,9 @@ contextBridge.exposeInMainWorld('settings', {
   abilitiesMcpSave: (form, test) => ipcRenderer.invoke('settings:abilities-mcp-save', form, test),
   abilitiesMcpRemove: (id) => ipcRenderer.invoke('settings:abilities-mcp-remove', id),
   abilitiesOpenRepo: (url) => ipcRenderer.invoke('settings:abilities-open-repo', url),
+  // 能力 · 权限：kind 是 revoke（收回）/ keep（改成始终允许）/ forget（删除记录），bot 是伙伴编号
+  perms: () => ipcRenderer.invoke('settings:perms'),
+  permsAct: (kind, bot, id) => ipcRenderer.invoke('settings:perms-act', kind, bot, id),
   zoom: () => ipcRenderer.invoke('settings:zoom'),
   zoomSet: (kind, value) => ipcRenderer.invoke('settings:zoom-set', kind, value),
   // 切到哪一页告诉主进程（下次右键「设置」开这一页）；主进程点名要切页时推过来

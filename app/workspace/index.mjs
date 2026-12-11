@@ -1,6 +1,7 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs'
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { appRoot, appPaths, taskFolderName, taskLayout } from '../paths.mjs'
+import { BOT_OWN, ROUTINE_OUT, WORK_DIR, botIdOf, botWorkDir } from '../bots/index.mjs'
 
 // 工作区和原件。每个任务在 %LOCALAPPDATA%\sidemate\tasks 下自己一个文件夹（名字是 14 位数字），
 // dsh 只在那里干活，绝不把用户的文件夹当工作区。
@@ -38,8 +39,17 @@ function makeTaskDir(parent, now, random) {
   throw new Error('too many tasks in one minute')
 }
 
+// 桌伴自己建的工作区：tasks\ 下一层的任务文件夹，或者 bots\ 下一层的 bot 文件夹（0.5 起）
+// bot 干活的地方：bots\<编号>\资料\
+function isBotWork(target, root) {
+  return basename(target) === WORK_DIR && Boolean(botIdOf(root, resolve(target, '..')))
+}
+
 export function isDeskWorkspace(dir, root = appRoot()) {
   const target = resolve(dir)
+  // bot 干活的地方：bots\<编号>\资料\（老记录里记的是 bot 文件夹本身，也认）
+  if (botIdOf(root, target)) return true
+  if (isBotWork(target, root)) return true
   const rel = relative(resolve(appPaths(root).tasks), target)
   return rel.length > 0 && rel !== '..' && !rel.includes('/') && !rel.includes('\\') && !isAbsolute(rel)
 }
@@ -208,6 +218,23 @@ export function prepareTask(input = {}) {
   }
 }
 
+// 一个 bot 的一轮（0.5 起）：工作区就是这个 bot 的文件夹，不另建；拖进来的照旧拷进它的 received\，留在资料里。
+// 跟 prepareTask 同一套规矩（wrong-type、too-big、link、子文件夹只数不拷）
+export function prepareBot(input = {}) {
+  const root = resolve(input.root ?? appRoot())
+  // 在 bot 的 files\ 里干（界面上叫「资料」）：成品、拖进来的材料都在这里；bot 自己的规矩、记忆在上一层，不跟成品混
+  const workspace = botWorkDir(root, input.botId)
+  const paths = (input.paths ?? []).map((path) => resolve(path))
+  const kind = classify(paths)
+  const sourceDir = kind === 'folder' ? paths[0] : undefined
+  if (sourceDir && resolve(sourceDir) === resolve(workspace)) throw originalsFolderError()
+  mkdirSync(workspace, { recursive: true })
+  const received = taskLayout(workspace).received
+  mkdirSync(received, { recursive: true })
+  const brought = copyIn(sourceList(kind, paths), received, limitsOf(input), kind === 'files')
+  return { kind, workspace, sourceDir, ...brought, snapshot: snapshotWorkspace(workspace) }
+}
+
 // 走一遍目录里的文件：点开头的、锁文件、快捷方式都不算。
 // onFile 拿到绝对路径和相对 root 的路径。
 function eachFile(dir, root, onFile) {
@@ -223,6 +250,8 @@ function eachFile(dir, root, onFile) {
     if (name.startsWith('.')) continue
     if (name === RECEIVED_NAME) continue
     if (isTempName(name)) continue
+    // bot 文件夹根上它自己的那几样（规矩、记忆、每天的记录…）、「资料」里定时任务每期的产出，不算这一轮的产出
+    if (dir === root && (BOT_OWN.includes(name) || name === ROUTINE_OUT)) continue
     const path = join(dir, name)
     let st
     try {
@@ -277,6 +306,8 @@ function removeTree(path) {
 export function clearWorkspace(dir, root = appRoot()) {
   const target = resolve(dir)
   const base = resolve(root)
+  // bot 的文件夹、它的「资料」一律不清：记忆（memory\）、拖进来的材料（received\）都要留着
+  if (botIdOf(base, target) || isBotWork(target, base)) return
   if (!isDeskWorkspace(target, base)) throw new Error('can only clear desk workspaces')
   if (!existsSync(target)) return
   const layout = taskLayout(target)

@@ -25,8 +25,6 @@ test('没有要倒数的东西就不走秒表', () => {
   assert.equal(needsTick({}, 1000), false)
   assert.equal(needsTick({ untils: [0, 500] }, 1000), false)
   assert.equal(needsTick({ untils: [1500] }, 1000), true)
-  // 干活中那两句：静默时刻有值就一直走着
-  assert.equal(needsTick({ quietAt: 10 }, 1000), true)
 })
 
 test('秒表：按需开停，不是挂上去就一直走', () => {

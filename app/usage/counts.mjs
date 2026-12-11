@@ -11,8 +11,11 @@ const ROUTES = ['sidepass', 'deepseek', 'custom', 'unknown']
 const OUTCOMES = ['done', 'error', 'refused', 'stopped']
 // 出错分这几类：网络、密钥不对（401/403）、限流（429）、模型服务出错（5xx）、超时、其他
 export const ERROR_KINDS = ['net', 'key', 'rate', 'server', 'timeout', 'other']
-// 功能：做出的 Word / 表格 / PPT / 图，新闻生成几次、成了几次，拖进来几次文件，调了几次技能、外部工具
-export const FEATURES = ['doc', 'sheet', 'slides', 'chart', 'news', 'newsOk', 'drop', 'skill', 'mcp']
+// 功能：做出的 Word / 表格 / PPT / 图，新闻生成几次、成了几次，拖进来几次文件，调了几次技能、外部工具。
+// 0.5 起：用了浏览器的轮数、要用户登录、人接管浏览器、例行跑了一次、bot 给别的 bot 发了一封信、点了下一步按钮、
+// 建了一个 bot。原来还有照哪个现成的建（preset.<key>），「＋」里的现成伙伴 12-10 去掉了，不再记也不再发
+export const FEATURES = ['doc', 'sheet', 'slides', 'chart', 'news', 'newsOk', 'drop', 'skill', 'mcp',
+  'browser', 'login', 'takeover', 'routine', 'mail', 'next', 'botNew']
 // 稳定性：任务窗崩溃重开几次、程序卡住几次
 export const STABILITY = ['crash', 'hang']
 

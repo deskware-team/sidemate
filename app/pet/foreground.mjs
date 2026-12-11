@@ -12,11 +12,20 @@ export function isDesktopClass(name) {
   return DESKTOP_CLASSES.includes(String(name || '').trim())
 }
 
+// Windows 自己临时盖满整屏的界面：截图工具的取景层、开始菜单和搜索、Alt+Tab、任务视图。也不算全屏程序，
+// 小岛别收（12-10：截个图小岛就成了一条细线、两个不动的点，看着像坏了）。只收真全屏的：放 PPT、看视频、F11、游戏
+export const SYSTEM_OVERLAY_CLASSES = ['XamlWindow', 'Windows.UI.Core.CoreWindow', 'XamlExplorerHostIslandWindow', 'MultitaskingViewFrame', 'TaskSwitcherWnd', 'TaskSwitcherOverlayWnd', 'ForegroundStaging', 'Shell_SecondaryTrayWnd']
+
+export function isSystemOverlayClass(name) {
+  return SYSTEM_OVERLAY_CLASSES.includes(String(name || '').trim())
+}
+
 // 前台窗口把整块屏都盖住了（放 PPT、看视频那种）
 export function coversDisplay(rect, display, tolerance = 2) {
   if (!rect || !display) return false
   // 点一下桌面时前台窗口就是桌面本身，它的矩形正好是整块屏，不算全屏
   if (isDesktopClass(rect.className)) return false
+  if (isSystemOverlayClass(rect.className)) return false
   // 最大化的普通窗口不算：任务栏设成自动隐藏、或者在没有任务栏的副屏上，最大化的浏览器、Word 也铺满整块屏
   //（自动隐藏时 Windows 只在任务栏那边留 1–2 像素，落在上面的误差里），原来会被当成全屏、小岛收成细线。
   // 放 PPT、全屏视频、浏览器按 F11 的窗口是普通状态铺满整屏，照旧算
@@ -45,6 +54,7 @@ export function createUser32(koffi) {
   const isWindowVisible = user32.func('int IsWindowVisible(void* hwnd)')
   const getWindowLong = user32.func('int GetWindowLongW(void* hwnd, int index)')
   const getDpiForWindow = user32.func('uint GetDpiForWindow(void* hwnd)')
+  const getAsyncKeyState = user32.func('short GetAsyncKeyState(int key)')
   // 桌伴这个进程是按显示器缩放着的（Electron 那样），GetWindowRect 给的是物理像素；
   // 桌伴比的是逻辑坐标（跟缩放无关）。临时把这个线程改成「不感知缩放」，
   // 拿回来的就是逻辑坐标——跟从前用 PowerShell 问（它也不感知缩放）一个样。
@@ -102,6 +112,10 @@ export function createUser32(koffi) {
       // 藏起来的窗不还（比如刚点小岛收起的任务窗：激活它，键盘就打进看不见的输入框了）；关掉的窗这里也是 0
       return Boolean(handle) && isWindowVisible(handle) !== 0 && setForegroundWindow(handle) !== 0
     },
+    // 鼠标左、右、中键现在有没有按着（不管哪个窗口有焦点都问得到）：右键菜单没拿到前台时靠它认「点了外面」
+    mouseDown() {
+      return [0x01, 0x02, 0x04].some((key) => (getAsyncKeyState(key) & 0x8000) !== 0)
+    },
     // 窗口句柄的数值：跟 Electron 的 getNativeWindowHandle() 比是不是小岛自己
     addressOf(handle) {
       return handle ? koffi.address(handle) : 0n
@@ -120,10 +134,20 @@ export const readyUser32 = () => user32Loaded
 // 弹菜单时再问前台问到的是小岛自己，所以菜单收起来要还给这个
 let lastFront = null
 let islandAddress = null
+// 桌伴自己的小窗（右键菜单窗）：跟小岛一样不算「原来在前台的那个」
+const ownAddresses = new Set()
 export const lastFrontWindow = () => lastFront
+const addressOfHandle = (handle) => {
+  try { return Buffer.isBuffer(handle) && handle.length >= 8 ? handle.readBigUInt64LE(0) : null } catch { return null }
+}
 // handle：小岛窗口的 getNativeWindowHandle()（Buffer）
 export function setIslandWindow(handle) {
-  try { islandAddress = Buffer.isBuffer(handle) && handle.length >= 8 ? handle.readBigUInt64LE(0) : null } catch { islandAddress = null }
+  islandAddress = addressOfHandle(handle)
+}
+// handle：右键菜单窗的 getNativeWindowHandle()
+export function setOwnWindow(handle) {
+  const address = addressOfHandle(handle)
+  if (address !== null) ownAddresses.add(address)
 }
 
 export async function loadUser32() {
@@ -161,7 +185,10 @@ export function readForeground(api) {
   if (!api) return null
   const handle = api.getForegroundWindow()
   if (!handle) return null
-  if (typeof api.addressOf === 'function' && api.addressOf(handle) !== islandAddress) lastFront = handle
+  if (typeof api.addressOf === 'function') {
+    const address = api.addressOf(handle)
+    if (address !== islandAddress && !ownAddresses.has(address)) lastFront = handle
+  }
   const rect = api.getWindowRect(handle)
   if (!rect) return null
   return {

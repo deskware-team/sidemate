@@ -64,14 +64,18 @@ test('a dsh 来问权限：对话流里出一张卡，一句话说清是什么�
   const block = permBlock(s)
   assert.ok(block, '没有权限卡')
   assert.equal(block.permission.id, 'perm-1')
-  assert.equal(block.permission.text, `要写入任务文件夹外的 ${OUTSIDE}`)
-  // 三个按钮的字；「这条对话都允许」会把整条对话切成完全访问，卡上另有一行小字说清
+  assert.equal(block.permission.text, `要写入「资料」外面的 ${OUTSIDE}`)
+  // 按钮的字；「以后这类都允许」只有伙伴对话里能长期放行的卡上才有（主进程带来 grant，test/task/grants.test.mjs），
+  // 下面那行小字跟着卡走。没带 grant 的（不是伙伴的对话）：只有允许一次、拒绝
   const labels = toTaskView(s).labels
   assert.equal(labels.permTitle, '要申请权限')
   assert.equal(labels.permOnce, '允许一次')
-  assert.equal(labels.permAlways, '这条对话都允许')
+  assert.equal(labels.permKeep, '以后这类都允许')
   assert.equal(labels.permReject, '拒绝')
-  assert.equal(labels.permAlwaysNote, '选「这条对话都允许」：这条对话里以后改文件、跑命令都不再问你')
+  assert.equal('permAlways' in labels, false, '旧的「这条对话都允许」不用了')
+  assert.equal(block.permission.keep, null)
+  s = feed(s, { type: 'permission', taskId: 'r1', id: 'perm-2', tool: 'write', target: OUTSIDE, outside: true, grant: { act: 'change', folder: 'D:\\成品' } })
+  assert.deepEqual(permById(s, 'perm-2').keep, { note: '以后往「成品」里改文件不再问你，可以在右边「动态」里收回', full: 'D:\\成品' })
   // 写文件的卡上没有命令那一块
   assert.equal(block.permission.command, '')
 })
@@ -80,7 +84,7 @@ test('b 任务文件夹里的文件不用问：卡上那句话不一样', () => 
   let s = createTask()
   s = feed(s, { type: 'send', text: '写个稿子', runId: 'r1' })
   s = feed(s, { type: 'permission', taskId: 'r1', id: 'perm-1', tool: 'edit', target: 'C:\\任务\\稿子.md', outside: false })
-  assert.equal(permBlock(s).permission.text, '要修改任务文件夹里的 C:\\任务\\稿子.md')
+  assert.equal(permBlock(s).permission.text, '要修改「资料」里的 C:\\任务\\稿子.md')
 })
 
 test('c 用户点了：卡收掉', () => {
@@ -100,16 +104,17 @@ test('d 这一轮收场了：还没点的卡收掉', () => {
   assert.equal(permBlock(s), undefined)
 })
 
-test('e 任务窗上的三个钮：点了回给 dsh（允许一次 / 本任务都允许 / 拒绝）', async () => {
-  for (const decision of ['once', 'always', 'reject']) {
+test('e 任务窗上的钮：点了回给 dsh（允许一次 / 拒绝）；不是伙伴的对话没有「以后这类都允许」，硬点过来也只当允许一次', async () => {
+  for (const [decision, sent] of [['once', 'once'], ['always', 'once'], ['reject', 'reject']]) {
     const { runner, seen } = harness()
     runner.act({ type: 'send', text: '做完放到 D:\\成品' })
     await until(() => runner.view().blocks.some((one) => one.kind === 'permission'))
     const block = runner.view().blocks.find((one) => one.kind === 'permission')
-    assert.equal(block.permission.text, `要写入任务文件夹外的 ${OUTSIDE}`)
+    assert.equal(block.permission.text, `要写入「资料」外面的 ${OUTSIDE}`)
+    assert.equal(block.permission.keep, null, '不是伙伴的对话：不给长期放行')
     runner.act({ type: 'permission', id: block.permission.id, decision })
     await until(() => seen.answered.length > 0)
-    assert.deepEqual(seen.answered, [['perm-1', decision]])
+    assert.deepEqual(seen.answered, [['perm-1', sent]])
     // 点了以后卡收掉
     await until(() => !runner.view().blocks.some((one) => one.kind === 'permission'))
   }
@@ -164,7 +169,7 @@ test('j 卡上先写人话：删任务文件夹外的文件写「删除 路径�
   s = feed(s, { type: 'permission', taskId: 'r1', id: 'perm-6', tool: 'pwsh', target: command, act: 'delete', files: [decoy] })
   let perm = permById(s, 'perm-6')
   // 路径太长从中间省，头和文件名留着；原文在命令那一块里
-  assert.equal(perm.text, '删除 C:\\ … \\要删的文件.txt')
+  assert.equal(perm.text, '删除 C:\\ … \\flow\\fixtures\\outside\\要删的文件.txt')
   assert.equal(perm.command, command)
   const install = ['$ws = (Get-Location).Path', "Start-Process -FilePath $out -ArgumentList '/quiet' -Wait", '"ok"'].join('\r\n')
   s = feed(s, { type: 'permission', taskId: 'r1', id: 'perm-7', tool: 'pwsh', target: install, act: 'run', files: ['python-3.13.17-amd64.exe'], justification: '安装 Python 3.13' })
@@ -180,7 +185,7 @@ test('j 卡上先写人话：删任务文件夹外的文件写「删除 路径�
   assert.equal(permById(s, 'perm-9').text, '要执行命令')
 })
 
-test('k 卡的画法：命令收在 details 里（摘要写共几行），展开后的那块限高、自己滚，长命令撑不爆任务窗；「这条对话都允许」下面一行小字', () => {
+test('k 卡的画法：命令收在 details 里（摘要写共几行），展开后的那块限高、自己滚，长命令撑不爆任务窗；能长期放行的才有第二个钮和下面一行小字（悬停看全路径）', () => {
   const card = readFileSync(new URL('../../app/task/permission-card.mjs', import.meta.url), 'utf8')
   const css = readFileSync(new URL('../../app/task/task.css', import.meta.url), 'utf8')
   assert.match(card, /createElement\('details'\)/)
@@ -188,7 +193,12 @@ test('k 卡的画法：命令收在 details 里（摘要写共几行），展开
   assert.match(card, /summary\.textContent = one\.more/)
   assert.match(card, /createElement\('pre'\)/)
   assert.match(card, /pre\.textContent = one\.command/)
-  assert.match(card, /labels\.permAlwaysNote/)
+  assert.match(card, /if \(one\.keep\) add\(labels\.permKeep, 'always', 'always'\)/)
+  assert.match(card, /note\.textContent = one\.keep\.note/)
+  assert.match(card, /note\.title = one\.keep\.full/)
+  assert.doesNotMatch(card, /permAlways/)
+  // 照放行过的自动放行了：对话里那行很淡的小字
+  assert.match(css, /\.note\.quiet \{ font-size: 12px; line-height: 18px; color: var\(--ink-faint\); \}/)
   const pre = /\.perm pre \{([^}]*)\}/.exec(css)
   assert.ok(pre, '权限卡里的命令块没有样式')
   assert.match(pre[1], /max-height:/)
@@ -201,9 +211,9 @@ test('i 改文件的工具：apply_patch 归到「要修改」，说清在任务
   let s = createTask()
   s = feed(s, { type: 'send', text: '改一下稿子', runId: 'r1' })
   s = feed(s, { type: 'permission', taskId: 'r1', id: 'perm-4', tool: 'apply_patch', target: '稿子.md', outside: false })
-  assert.equal(permById(s, 'perm-4').text, '要修改任务文件夹里的 稿子.md')
+  assert.equal(permById(s, 'perm-4').text, '要修改「资料」里的 稿子.md')
   s = feed(s, { type: 'permission', taskId: 'r1', id: 'perm-5', tool: 'str_replace_editor', target: OUTSIDE, outside: true })
-  assert.equal(permById(s, 'perm-5').text, `要修改任务文件夹外的 ${OUTSIDE}`)
+  assert.equal(permById(s, 'perm-5').text, `要修改「资料」外面的 ${OUTSIDE}`)
 })
 
 test('l 主进程那头：dsh 报来的人话（做什么、哪几个文件）一路带到卡上', async () => {

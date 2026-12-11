@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { t } from '../copy/copy.mjs'
+import { listenLocal } from '../net/local-port.mjs'
 import { hasKeyOf } from '../models/resolve.mjs'
 import { SIDEPASS_BASE_URL, SIDEPASS_ENTRY_ID, isSidepass } from '../models/sidepass.mjs'
 
@@ -74,16 +75,13 @@ const rounds = new Map()
 const tokens = new Map()
 
 function startServer() {
-  listening = new Promise((resolve, reject) => {
-    const one = createServer((req, res) => { void onRequest(req, res) })
-    one.once('error', reject)
-    one.listen(0, '127.0.0.1', () => {
-      // 起来以后连接坏了之类不再当启动失败：别让一个 socket 的错把进程带倒
-      one.removeListener('error', reject)
-      one.on('error', () => {})
-      server = one
-      resolve(one.address().port)
-    })
+  // 随机口避开 fetch 的坏端口名单（../net/local-port.mjs：dsh 用 fetch 连，撞上了整个进程连不上，12-10 r8）
+  const one = createServer((req, res) => { void onRequest(req, res) })
+  listening = listenLocal(one).then((port) => {
+    // 起来以后连接坏了之类不再当启动失败：别让一个 socket 的错把进程带倒
+    one.on('error', () => {})
+    server = one
+    return port
   })
   return listening
 }

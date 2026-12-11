@@ -83,21 +83,30 @@ test('换走以后、新那份还没开始要之前，上一份的批次回来�
   assert.deepEqual(got, [2])
 })
 
-test('要页失败（回包不对、或者直接抛错）：这一份后面的不要了，下一份照常', async () => {
+test('要页失败（回包不对、或者直接抛错）：那一页交给 onFail（写「没加载出来」给重试），后面的页照常往后要', async () => {
   const { calls, fetchPages } = fakeFetch()
+  const got = []
+  const failed = []
   const pager = createPager(fetchPages)
-  void pager.start('C:/t/甲.pdf', [[2], [3]], () => {})
+  void pager.start('C:/t/甲.pdf', [[2], [3], [4]], (list) => got.push(...list.map((one) => one.page)), (batch) => failed.push(...batch))
   calls[0].resolve({ ok: false, code: 'failed' })
   await tick()
-  assert.equal(calls.length, 1)
-  void pager.start('C:/t/乙.pdf', [[2], [3]], () => {})
-  calls[1].reject(new Error('窗口关了'))
+  assert.deepEqual(failed, [2], '第 2 页没出来：交给 onFail')
+  assert.equal(calls.length, 2, '接着要第 3 页（原来整份就停了）')
+  assert.deepEqual(calls[1].pages, [3])
+  calls[1].reject(new Error('套件那边出错'))
   await tick()
-  assert.equal(calls.length, 2)
-  // 抛过错也不会一直占着「正在要」
-  void pager.start('C:/t/丙.pdf', [[2]], () => {})
-  assert.equal(calls.length, 3)
-  assert.equal(calls[2].path, 'C:/t/丙.pdf')
+  assert.deepEqual(failed, [2, 3], '抛错也一样')
+  assert.deepEqual(calls[2].pages, [4])
+  calls[2].resolve(images([4]))
+  await tick()
+  assert.deepEqual(got, [4])
+  // 没给 onFail（Excel 大表那一路）也不报错，照常往后
+  void pager.start('C:/t/乙.pdf', [[2], [3]], () => {})
+  calls[3].resolve({ ok: false })
+  await tick()
+  assert.equal(calls.length, 5)
+  assert.equal(calls[4].path, 'C:/t/乙.pdf')
 })
 
 test('页面：换一份看和收摆设时都 stop，分页文档用 pager.start 往后要', () => {
@@ -106,7 +115,11 @@ test('页面：换一份看和收摆设时都 stop，分页文档用 pager.start
   const reset = PAGE.slice(PAGE.indexOf('function resetView('), PAGE.indexOf('function render('))
   assert.match(reset, /pager\.stop\(\)/)
   assert.match(reset, /sheetPager\.stop\(\)/)
-  assert.match(PAGE, /pager\.start\(current\.path, pageBatches\(total\)\.slice\(1\)/)
+  assert.match(PAGE, /const batches = pageBatches\(total\)\.slice\(1\)/)
+  assert.match(PAGE, /pager\.start\(current\.path, batches,/)
+  // 后面的页先摆占位卡（带转圈），渲好一页换一页；渲不出来的那一页给重试
+  assert.match(PAGE, /for \(const page of batches\.flat\(\)\) els\.content\.append\(placeholderCard\(page, size\)\)/)
+  assert.match(PAGE, /\(batch\) => \{ for \(const page of batch\) pageFailed\(page\) \}/)
   // 老的那套（一个全局的 loadingBatch，过期的回包直接 return）不留
   assert.equal(/loadingBatch/.test(PAGE), false)
 })

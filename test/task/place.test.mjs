@@ -64,3 +64,27 @@ test('小岛在副屏上：拿那块屏的工作区算，缝还是 0', () => {
   assert.equal(bounds.y + SHADOW_TOP, 100 + 36 + GAP)
   assert.ok(bounds.x >= second.x && bounds.x + bounds.width <= second.x + second.width)
 })
+
+test('右边面板开着：窗子往右长出 600，对话那块还跟小岛居中；右边放不下就整体往左挪', async () => {
+  const { SIDE_W } = await import('../../app/task/window.mjs')
+  const closed = place(520).bounds
+  const open = placeTaskWindow({ island, workArea, panel: 520, maxPanel: maxHeightFor(workArea.height), clamp: clampHeight, side: true }).bounds
+  assert.equal(open.width, WIN_W + SIDE_W)
+  assert.equal(open.x, closed.x, '对话那块不动')
+  assert.equal(open.height, closed.height)
+  // 小岛靠右边：放不下就往左挪，窗子整个还在工作区里
+  const right = { ...island, x: workArea.width - 200 }
+  const shifted = placeTaskWindow({ island: right, workArea, panel: 520, maxPanel: maxHeightFor(workArea.height), clamp: clampHeight, side: true }).bounds
+  assert.equal(shifted.x + shifted.width, workArea.x + workArea.width)
+})
+
+test('字号特大时开预览：窗最宽到工作区那么宽，不出屏（12-10 李老师：1482 宽，比 1440 的屏还宽、右上角 × 被切）', () => {
+  const area = { x: 0, y: 0, width: 1440, height: 860 }
+  const box = { x: 664, y: 0, width: 112, height: 36 }
+  const big = placeTaskWindow({ island: box, workArea: area, panel: 520, maxPanel: maxHeightFor(area.height), clamp: clampHeight, scale: 1.4, side: 'preview' })
+  assert.ok(big.bounds.width <= area.width, JSON.stringify(big.bounds))
+  assert.ok(big.bounds.x >= area.x && big.bounds.x + big.bounds.width <= area.x + area.width, JSON.stringify(big.bounds))
+  // 平常字号、大屏：照旧是对话 + 预览的全宽
+  const normal = placeTaskWindow({ island, workArea, panel: 520, maxPanel: maxHeightFor(workArea.height), clamp: clampHeight, side: 'preview' })
+  assert.ok(normal.bounds.width > WIN_W, JSON.stringify(normal.bounds))
+})

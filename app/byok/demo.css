@@ -1,0 +1,129 @@
+/* 首次运行第三屏的小动画（播放器见 demo.js）。
+   画面按 800×420 画、字照窗口里一样用 14 / 12 号，整块缩到 0.62 倍放进 496 宽的框（窗口内容区那么宽）。
+   动的只有 transform 和 opacity（不改宽高、不改位置），跳步时挂 .is-instant 把过渡都关掉。 */
+.dm-box {
+  position: relative; width: 496px; height: 260px; flex: none; overflow: hidden;
+  border-radius: 14px; background: #ebe5d8;
+}
+.dm {
+  position: absolute; left: 0; top: 0; width: 800px; height: 420px;
+  transform: scale(0.62); transform-origin: 0 0;
+  font-size: 14px; line-height: 22px; color: #22201c;
+}
+.dm.is-instant, .dm.is-instant * { transition: none !important; }
+/* 一步里才露出来的东西：没轮到时看不见、不挡鼠标 */
+.dm [data-in] { opacity: 0; visibility: hidden; transform: translateY(6px); transition: opacity 240ms ease, transform 240ms cubic-bezier(0.23, 1, 0.32, 1), visibility 0s linear 240ms; }
+.dm [data-in].is-on { opacity: 1; visibility: visible; transform: none; transition: opacity 240ms ease, transform 240ms cubic-bezier(0.23, 1, 0.32, 1), visibility 0s; }
+
+/* 桌面上一份文档：只是个背景，告诉人「你在忙别的」 */
+.dm > .dm-sheet { position: absolute; left: 470px; top: 120px; width: 260px; height: 270px; border-radius: 8px; background: #fffdf8; box-shadow: 0 6px 18px rgba(34, 32, 28, 0.08); }
+.dm-sheet { display: flex; flex-direction: column; gap: 14px; padding: 28px 26px; box-sizing: border-box; }
+.dm-sheet i { display: block; height: 8px; border-radius: 4px; background: #e3ded3; }
+.dm-sheet i:nth-child(3n) { width: 70%; }
+
+/* 屏幕顶上的小岛：墨色小条加一双眼睛；放大 1.3 倍好认 */
+.dm-island {
+  position: absolute; left: 344px; top: 10px; width: 112px; height: 30px; border-radius: 15px;
+  background: #1f1d1a; transform: scale(1.3); transform-origin: 50% 0;
+  transition: background-color 320ms ease;
+}
+.dm-island.news { background: #3f7f6a; }
+.dm-eyes { display: block; width: 112px; height: 30px; }
+.dm-eyes circle, .dm-eyes rect { fill: #f5f1e8; }
+.dm-eyes path { fill: none; stroke: #f5f1e8; stroke-width: 3; stroke-linecap: round; }
+.dm-eyes .e-dot { fill: #e0573c; opacity: 0; transition: opacity 200ms ease; }
+.dm-eyes > g > g { opacity: 0; transition: opacity 180ms ease; }
+.dm-island .e-round { opacity: 1; animation: dm-blink 4.6s infinite; transform-origin: 56px 15px; }
+.dm-island.drop .e-round, .dm-island.work .e-round, .dm-island.done .e-round { opacity: 0; animation: none; }
+.dm-island.drop .e-wide { opacity: 1; }
+.dm-island.work .e-down { opacity: 1; animation: dm-scan 1800ms linear infinite; }
+.dm-island.done .e-arc, .dm-island.done .e-dot { opacity: 1; }
+.dm-island .e-shift { animation: dm-glance 7s infinite; }
+.dm-island.work .e-shift, .dm-island.done .e-shift { animation: none; }
+@keyframes dm-blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.12); } }
+@keyframes dm-glance { 0%, 30%, 64%, 100% { transform: translateX(0); } 36%, 46% { transform: translateX(-5px); } 52%, 58% { transform: translateX(5px); } }
+@keyframes dm-scan { 0%, 100% { transform: translateX(-6px); } 50% { transform: translateX(6px); } }
+
+/* 鼠标停在小岛上冒的那一行 */
+.dm-hover { position: absolute; left: 400px; top: 62px; translate: -50% 0; padding: 4px 12px; border-radius: 8px; background: #22201c; color: #f5f1e8; font-size: 12px; line-height: 18px; white-space: nowrap; }
+
+/* 被拖过去的那份文件 */
+.dm-dfile {
+  position: absolute; left: 70px; top: 350px; display: flex; align-items: center; gap: 8px;
+  padding: 8px 14px 8px 10px; border-radius: 10px; background: #ffffff; box-shadow: 0 4px 14px rgba(34, 32, 28, 0.12);
+}
+.dm-dfile.lift { transition: transform 1000ms cubic-bezier(0.77, 0, 0.175, 1), opacity 240ms ease; box-shadow: 0 10px 24px rgba(34, 32, 28, 0.18); }
+.dm-doc { flex: none; display: inline-block; width: 12px; height: 15px; border-radius: 2px; background: #2b579a; }
+.dm-doc.big { width: 24px; height: 30px; border-radius: 3px; }
+
+/* 任务窗：左边一排头像，右边对话；平时收着，.open / .back 时垂下来 */
+.dm-win {
+  position: absolute; left: 60px; top: 70px; width: 500px; height: 330px; display: flex; overflow: hidden;
+  border-radius: 12px; background: #f5f1e8; box-shadow: 0 10px 28px rgba(34, 32, 28, 0.14), 0 1px 3px rgba(34, 32, 28, 0.08);
+  opacity: 0; transform: translateY(-14px) scale(0.98); transform-origin: 50% 0;
+  transition: opacity 240ms ease, transform 260ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.dm-win.open, .dm-win.back { opacity: 1; transform: none; }
+.dm-rail { flex: none; width: 56px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0 12px; background: #ffffff; }
+.dm-gap { flex: 1; }
+.dm-cell { width: 44px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 8px; transition: background-color 200ms ease; }
+.dm-cell.on { background: #f5f1e8; }
+.dm-ava { position: relative; width: 30px; height: 18px; border-radius: 9px; background: #1f1d1a; }
+.dm-ava.news { background: #3f7f6a; }
+.dm-ava::before, .dm-ava::after { content: ""; position: absolute; top: 6px; width: 5px; height: 5px; border-radius: 50%; background: #f5f1e8; }
+.dm-ava::before { left: 9px; } .dm-ava::after { left: 16px; }
+.dm-ava.slot { background: none; border: 1px dashed #8f887d; box-sizing: border-box; }
+.dm-ava.slot::before { left: 50%; top: 50%; width: 9px; height: 1.5px; border-radius: 1px; background: #8f887d; translate: -50% -50%; }
+.dm-ava.slot::after { left: 50%; top: 50%; width: 1.5px; height: 9px; border-radius: 1px; background: #8f887d; translate: -50% -50%; }
+.dm-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.dm-top { position: relative; height: 46px; flex: none; display: flex; align-items: center; padding: 0 16px; font-weight: 500; }
+.dm-top b { position: absolute; left: 16px; font-weight: 500; }
+.dm-panel { position: absolute; right: 16px; top: 15px; width: 14px; height: 14px; border: 1.5px solid #5f5a52; border-radius: 3px; box-sizing: border-box; }
+.dm-flow { position: relative; flex: 1; }
+.dm-page { position: absolute; inset: 4px 16px 8px; display: flex; flex-direction: column; gap: 10px; }
+.dm-user { align-self: flex-end; max-width: 300px; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-radius: 12px; background: #e3ded3; }
+.dm-bub { align-self: flex-start; max-width: 300px; padding: 8px 12px; border-radius: 12px; background: #ffffff; }
+.dm-chip { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 2px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.7); font-size: 12px; line-height: 18px; }
+.dm-card { align-self: flex-start; display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 12px; border-radius: 12px; background: #ffffff; border: 1px solid #e3ded3; }
+.dm-card > span { display: flex; flex-direction: column; }
+.dm-card b { font-weight: 400; }
+.dm-card em { font-style: normal; font-size: 12px; line-height: 18px; color: #8f887d; }
+.dm-input {
+  flex: none; margin: 0 16px 14px; min-height: 44px; box-sizing: border-box; display: flex; align-items: center; gap: 8px;
+  padding: 8px 8px 8px 12px; border-radius: 12px; background: #ffffff; border: 1px solid #e3ded3;
+  transition: border-color 200ms ease;
+}
+.dm-input.open { border-color: #8f887d; }
+.dm-input > .dm-chip { background: #f5f1e8; }
+.dm-cap { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; }
+.dm-ph { color: #8f887d; }
+.dm-typed:not(:empty) + .dm-ph { display: none; }
+.dm-typed.is-typing::after { content: ""; display: inline-block; width: 1.5px; height: 16px; margin-left: 1px; vertical-align: -3px; background: #22201c; }
+.dm-send { flex: none; width: 28px; height: 28px; border-radius: 50%; background: #22201c; }
+
+/* 点成品卡：右边换成这份文件的预览 */
+.dm-preview {
+  position: absolute; left: 566px; top: 70px; width: 196px; height: 330px; box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; background: #ffffff;
+  box-shadow: 0 10px 28px rgba(34, 32, 28, 0.14);
+}
+.dm-preview b { font-weight: 500; font-size: 12px; line-height: 18px; }
+.dm-preview .dm-sheet { flex: 1; padding: 18px 14px; gap: 10px; background: #f5f1e8; border-radius: 6px; }
+.dm .dm-preview[data-in] { transform: translateX(16px); }
+.dm .dm-preview[data-in].is-on { transform: none; }
+
+/* 鼠标：滑过去、到了按一下 */
+.dm-cursor {
+  position: absolute; left: 0; top: 0; z-index: 5; width: 22px; height: 30px; opacity: 0; pointer-events: none;
+  transition: transform 800ms cubic-bezier(0.77, 0, 0.175, 1), opacity 200ms ease; will-change: transform;
+}
+.dm-cursor.on { opacity: 1; }
+.dm-cursor svg { display: block; width: 22px; height: 30px; fill: #ffffff; stroke: #22201c; stroke-width: 1.2; stroke-linejoin: round; }
+.dm-cursor.press svg { animation: dm-press 260ms ease; transform-origin: 2px 2px; }
+@keyframes dm-press { 50% { transform: scale(0.86); } }
+
+/* 系统开了「减少动态效果」：眼睛不眨不扫，进场不带位移 */
+@media (prefers-reduced-motion: reduce) {
+  .dm-island .e-round, .dm-island .e-shift, .dm-island.work .e-down { animation: none; }
+  .dm [data-in], .dm-win, .dm-cursor, .dm-dfile.lift { transition: none; transform: none; }
+}

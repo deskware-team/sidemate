@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { t } from '../copy/copy.mjs'
 import { ON_TOP_LEVEL } from '../pet/on-top.mjs'
 import { STEPS, CARD_WIDTH, advance, cardOf, placeCard } from './steps.mjs'
+import { replayIntro } from '../byok/shell.mjs'
 
 const dir = dirname(fileURLToPath(import.meta.url))
 const FOLLOW_MS = 400 // 小岛被拖走、任务窗开合时卡跟着挪
@@ -69,7 +70,7 @@ export function createGuide({ anchor, trayBounds, taskBounds, tucked = () => fal
     win.loadFile(join(dir, 'page.html'))
   }
 
-  // 从第 1 步开始（新用户小岛出场以后，或者关于页「再看一遍」）
+  // 从第 1 步开始（关于页「再看一遍」；0.5 起小岛出场以后不再自己开）
   function start() {
     index = 0
     sent = ''
@@ -115,8 +116,8 @@ export function createGuide({ anchor, trayBounds, taskBounds, tucked = () => fal
   })
   ipcMain.on('guide:next', (event) => { if (mine(event)) go('next') })
   ipcMain.on('guide:skip', (event) => { if (mine(event)) stop('skip') })
-  // 关于页「再看一遍新手引导」
-  ipcMain.on('guide:replay', () => start())
+  // 关于页「再看一遍新手引导」：12-11 起放首次运行第三屏「快速使用」那段动画（跟新用户看到的同一套），不再放这四步卡
+  ipcMain.on('guide:replay', () => replayIntro())
 
   return { start, saw: go, stop }
 }

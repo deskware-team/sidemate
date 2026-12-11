@@ -1,0 +1,12 @@
+# 0.5 起一个 bot 一个文件夹（%LOCALAPPDATA%\sidemate\bots\<botId>\），dsh 会话的工作目录就是它。
+# 让 dsh 自带的说明加载插件（agent-instructions）读 bot 的几份文件和所有 bot 共用的 USER.md，桌伴不自己拼提示词：
+# - 项目根认 sidemate 根目录下的 .sidemate-root\（空目录，app/bots 建）。别认 .git、别叫 .sidemate：
+#   bot 文件夹里会冒出这两个目录，冒出来根就落到 bot 自己那层，共用的 USER.md 就读不到了。
+# - 从根一路读到会话目录：根上的 USER.md，加 bot 自己的 AGENTS.md、IDENTITY.md、MEMORY.md、BOOTSTRAP.md。
+# - 同一个目录里排在后面的更「窄」，预算不够时最后才砍：规矩（AGENTS.md）放最后。
+# - dsh 每次发请求前都会重查这几份文件：别的 bot 改了 USER.md，正在跑的会话下一轮就看得到。
+- id: agent-instructions
+  config:
+    maxBytes: 65536
+    projectRootMarkers: ['.sidemate-root']
+    instructionFileCandidates: ['MEMORY.md', 'IDENTITY.md', 'BOOTSTRAP.md', 'USER.md', 'AGENTS.md']

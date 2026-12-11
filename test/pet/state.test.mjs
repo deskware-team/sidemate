@@ -34,7 +34,7 @@ test('做完了：笑眼，一直保持到点开小岛', () => {
   assert.equal(done.state.mode, 'done')
   assert.equal(done.hold, true)
   // 通知正文跟小岛悬停那行同一句（状态码 St705）
-  assert.equal(done.state.notice, '做完了！')
+  assert.equal(done.state.notice, '有新消息')
   const cancelled = reduce(done.state, { type: 'end', taskId: 't1', at, status: 'cancelled' })
   assert.equal(cancelled.state.mode, 'idle')
   assert.equal(cancelled.hold, false)
@@ -66,11 +66,11 @@ test('做完时没在看（任务窗在后台）、之后直接在那条对话�
   assert.equal(reduce(held, { type: 'seen', taskId: 'other' }).state, held)
 })
 
-test('停下了：回待命，悬停那行说「停下了，点我接着做」；新一轮来了照常干活', () => {
+test('停下了：回到平时，悬停那行说平时那几句（0.5 起不再单说「停下了」）；新一轮来了照常干活', () => {
   let state = reduce(createState(), { type: 'progress', taskId: 'run1', text: '在写' }).state
   state = reduce(state, { type: 'end', status: 'cancelled', taskId: 'run1' }).state
   assert.equal(state.mode, 'idle')
-  assert.equal(bubbleOf(state).text, t('St709'))
+  assert.equal(bubbleOf(state).text, t('St707'))
   state = reduce(state, { type: 'progress', taskId: 'run2', text: '在读' }).state
   assert.equal(state.mode, 'work')
   assert.equal(state.stopped, undefined)
@@ -121,6 +121,10 @@ test('开任务窗：做完了、要你看一眼、没干成都收回去，干�
   assert.equal(clearHeld(look).mode, 'idle')
   const working = reduce(createState(), { type: 'progress', taskId: 't1', at, text: '在写' }).state
   assert.equal(clearHeld(working), working)
+  // 等你确认：开了窗也还在等用户点那张卡，不收（12-10 回归 r4：一开窗就变回「执行中 · N 秒」）
+  const confirm = reduce(createState(), { type: 'confirm', taskId: 't1', at, message: t('perm.wait') }).state
+  assert.equal(confirm.mode, 'confirm')
+  assert.equal(clearHeld(confirm), confirm)
 })
 
 test('换个任务号也算开工了', () => {
@@ -164,4 +168,39 @@ test('点小岛交给任务窗的：停在做完了 / 要你看一眼 / 没干�
   assert.equal(heldTask(reduce(createState(), { type: 'progress', taskId: 'd', at, text: '' }).state), undefined)
   assert.equal(heldTask(createState()), undefined)
   assert.equal(heldTask(clearHeld(done)), undefined)
+})
+
+test('任务窗开着（open: true，12-10）：做完了、在等你回一句、没干成都不上小岛、不弹通知；跑完了照常回待命', () => {
+  const working = reduce(createState(), { type: 'progress', taskId: 'run1', text: '在写' }).state
+  for (const event of [
+    { type: 'end', status: 'done', taskId: 'run1' },
+    { type: 'ask', taskId: 'run1', message: '要不要？' },
+    { type: 'error', taskId: 'run1', message: '坏了' },
+    { type: 'end', status: 'error', taskId: 'run1' },
+  ]) {
+    const step = reduce(working, { ...event, open: true })
+    assert.equal(step.state, working, `${event.type}：小岛照旧是干活中`)
+    assert.equal(step.notify, false)
+    assert.equal(step.hold, false)
+  }
+  // 「几个在跑」随后就到：都停了回待命，眼睛又跟鼠标
+  const after = reduce(reduce(working, { type: 'end', status: 'done', taskId: 'run1', open: true }).state, { type: 'running', count: 0 })
+  assert.equal(after.state.mode, 'idle')
+  // 后台那个伙伴做完了（正看着别的）：一样不上小岛
+  assert.equal(reduce(createState(), { type: 'end', status: 'done', taskId: 'news-1', open: true }).state.mode, 'idle')
+  // 收起来以后做完的：照旧笑眼、弹通知
+  const closed = reduce(working, { type: 'end', status: 'done', taskId: 'run1' })
+  assert.equal(closed.state.mode, 'done')
+  assert.equal(closed.notify, true)
+})
+
+test('任务窗开着时「等你确认」照样上小岛（卡没点之前一直在等），只是不弹通知；挂着的确认不被开着时做完的别的伙伴顶掉', () => {
+  const step = reduce(createState(), { type: 'confirm', taskId: 'run1', message: t('perm.wait'), open: true })
+  assert.equal(step.state.mode, 'confirm')
+  assert.equal(step.notify, false)
+  const other = reduce(step.state, { type: 'end', status: 'done', taskId: 'run2', open: true })
+  assert.equal(other.state.mode, 'confirm')
+  assert.equal(other.state.taskId, 'run1')
+  // 收着时来的确认照旧弹通知
+  assert.equal(reduce(createState(), { type: 'confirm', taskId: 'run1', message: t('perm.wait') }).notify, true)
 })

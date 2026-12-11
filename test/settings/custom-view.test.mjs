@@ -260,7 +260,7 @@ test('自定义模型弹窗：「测试」只测不存，「保存」不再先�
   const saves = []
   global.window = {
     settings: {
-      probe: async (form) => { probed.push(form); return { ok: false, message: '密钥无效 · Si401 错误' } },
+      probe: async (form) => { probed.push(form); return { ok: false, message: '密钥无效' } },
       saveCustom: async (form, options) => { saves.push({ form, options }); return { ok: true, rows: [], message: options?.tested === 'failed' ? '没测通，先存下了' : '' } },
     },
   }

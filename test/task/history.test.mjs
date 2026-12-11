@@ -182,6 +182,37 @@ test('会话、模型和材料文件都能记上，同一个路径不重复加',
   }
 })
 
+test('addNote 记一行要留着的灰字（12-10 r5 P3-6）：挂在现在这句话后面、quiet 照记；不算一句话、搜不到；空的不记，坏条目读回来跳过', () => {
+  const dir = tempDir()
+  try {
+    const now = fakeClock(BASE)
+    const tasksDir = join(dir, 'tasks')
+    const history = createHistory({ tasksDir, newsDir: join(dir, 'news'), now })
+    const id = history.start({ workspace: taskDir(tasksDir, '20261111150405'), prompt: '复制到 outbox' })
+    history.say(id, 'it', '我先复制。')
+    now.advance(1000)
+    history.addNote(id, { text: '照你放行过的：往「outbox」里改文件', quiet: true })
+    history.addNote(id, { text: '   ', quiet: true })
+    history.say(id, 'it', '复制好了。')
+    history.addNote(id, { text: '你让我停下了，点「继续」接着做' })
+    const record = history.get(id)
+    assert.deepEqual(record.notes, [
+      { text: '照你放行过的：往「outbox」里改文件', quiet: true, at: BASE + 1000, after: 2 },
+      { text: '你让我停下了，点「继续」接着做', quiet: false, at: BASE + 1000, after: 3 },
+    ])
+    assert.equal(record.messages.length, 3, '灰字不算一句话')
+    assert.equal(record.updatedAt, BASE + 1000)
+    assert.deepEqual(history.list({ query: '放行' }), [], '灰字不进搜索')
+    // 坏条目读回来跳过
+    const raw = JSON.parse(readFileSync(conversationFile(id), 'utf8'))
+    raw.notes.push(null, { text: 3 }, { text: '' }, '字')
+    writeFileSync(conversationFile(id), JSON.stringify(raw))
+    assert.equal(history.get(id).notes.length, 2)
+  } finally {
+    cleanup(dir)
+  }
+})
+
 test('list 从新到旧，能搜标题、消息和文件名，能筛类型和文件夹', () => {
   const dir = tempDir()
   try {
@@ -428,6 +459,7 @@ test('存下来的文件是 JSON，字段齐全', () => {
     assert.equal(raw.kind, 'task')
     assert.equal(raw.sessionId, null)
     assert.deepEqual(raw.files, [])
+    assert.deepEqual(raw.notes, [])
     assert.equal(Array.isArray(raw.messages), true)
   } finally {
     cleanup(dir)

@@ -101,3 +101,10 @@ test('没绑文件：各处记一下什么都不做；绑了就记到那个文�
   assert.equal(saved.firstRun.step, 'opened')
   bindCounts(null)
 })
+
+test('0.5 起的次数：浏览器、登录、接管、例行、发信、下一步、建 bot；现成伙伴 12-10 去掉了，preset.<key> 一个都不认', async () => {
+  const mod = await import('../../app/usage/counts.mjs')
+  for (const key of ['browser', 'login', 'takeover', 'routine', 'mail', 'next', 'botNew']) assert.ok(mod.KEYS.has(`feature.${key}`), key)
+  assert.equal('PRESET_KEYS' in mod, false, '现成伙伴的名单删了')
+  assert.deepEqual([...mod.KEYS].filter((key) => key.includes('preset')), [])
+})

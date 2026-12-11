@@ -68,8 +68,10 @@ test('#15 Ctrl+F 用 Chromium 的页内查找；查的那一下查找条、左�
   assert.match(run, /for \(const el of lock\) el\.inert = true/)
   assert.match(run, /for \(const el of lock\) el\.inert = false/)
   assert.match(run, /input\.focus\(\)/)
-  assert.match(SHELL, /win\.webContents\.findInPage\(query, \{ forward: options\?\.forward !== false, findNext: options\?\.findNext === true \}\)/)
-  assert.match(SHELL, /win\.webContents\.stopFindInPage\('clearSelection'\)/)
+  // 在发消息的那一份里查（单开的窗，或者嵌在任务窗面板里的那份）
+  assert.match(SHELL, /contents\.findInPage\(query, \{ forward: options\?\.forward !== false, findNext: options\?\.findNext === true \}\)/)
+  assert.match(SHELL, /contents\.stopFindInPage\('clearSelection'\)/)
+  assert.match(SHELL, /find\(contentsOf\(event\), text, options\)/)
   assert.match(PRELOAD, /find: \(text, options\) => ipcRenderer\.send\('preview:find'/)
   assert.match(PRELOAD, /onFound: \(fn\) => ipcRenderer\.on\('preview:found'/)
 })

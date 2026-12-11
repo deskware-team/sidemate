@@ -107,6 +107,34 @@ describe('dsh rules', { concurrency: 1 }, () => {
     assert.equal(text.includes('.草稿\\'), false, text)
   })
 
+  test('the rules tell the model to edit the file itself, keep versions and skip the draft parts', () => {
+    const text = readFileSync(RULE_FILE, 'utf8')
+    // 用户说改就直接改成品文件，不在聊天里贴一版等确认
+    assert.ok(text.includes('用户说改，就直接改那份成品文件本身'), text)
+    assert.ok(text.includes('不要在聊天里贴一版内容等用户点头'), text)
+    // 改稿改原文件，不在根目录另起一版
+    assert.ok(text.includes('不要在任务文件夹根目录另起'), text)
+    // 照范本的格式：从范本里读出字体、字号、行距
+    assert.ok(text.includes('把字体、字号、行距照着用'), text)
+    // 中间脚本留在 .sidemate\ 里给下一轮用
+    assert.ok(text.includes('下一轮接着用'), text)
+    // 文件被占着：跟用户说，不悄悄另存成 …2
+    assert.ok(text.includes('关掉后跟我说一声我再存'), text)
+    assert.ok(text.includes('不要自己悄悄另存成'), text)
+    // 草稿 / 不要摘 / 仅供参考 的段落不进成品，回话里说一句跳过了哪几段
+    assert.ok(text.includes('不要摘'), text)
+    assert.ok(text.includes('仅供参考'), text)
+    assert.ok(text.includes('说一句跳过了哪几段'), text)
+    // 改回上一版：去 .sidemate\versions\ 里找
+    assert.ok(text.includes('.sidemate\\versions\\'), text)
+  })
+
+  test('the rules are numbered in order and keep going past 11', () => {
+    const text = readFileSync(RULE_FILE, 'utf8')
+    const nums = [...text.matchAll(/^\s{6}(\d+)\. /gm)].map((one) => Number(one[1]))
+    assert.deepEqual(nums, Array.from({ length: 18 }, (_, i) => i + 1), nums.join(','))
+  })
+
   test('the rules say the files come in as resource links', () => {
     const text = readFileSync(RULE_FILE, 'utf8')
     assert.ok(text.includes('资源链接'), text)

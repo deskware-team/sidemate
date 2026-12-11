@@ -113,7 +113,8 @@ test('通行证退出了：告诉小岛的那条报错带上 go: pass 和横幅�
   reason = 'key'
   runner.act({ type: 'retry' })
   await until(() => pets.filter((one) => one.type === 'error').length === 2)
-  assert.equal(pets.filter((one) => one.type === 'error')[1].go, undefined)
+  // 没填密钥是配置错：小岛的「去设置」打开模型页
+  assert.equal(pets.filter((one) => one.type === 'error')[1].go, 'models')
 })
 
 test('横幅上的「重新登录」打开设置的通行证页', () => {

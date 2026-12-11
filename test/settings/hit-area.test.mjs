@@ -67,10 +67,9 @@ function shoot(ws) {
   })
 }
 
-// 摆一份有东西的数据：模型、技能、MCP、新闻主题都来一条，各页才有行可量
+// 摆一份有东西的数据：模型、技能、MCP 都来一条，各页才有行可量
 async function seed(local) {
   const { addCustom, loadCatalog, saveCatalog, setDefault } = await import(pathToFileURL(path.join(root, 'app/models/catalog.mjs')).href)
-  const { saveTopics } = await import(pathToFileURL(path.join(root, 'app/news/topics.mjs')).href)
   const { mkdirSync: mk } = await import('node:fs')
   // 程序数据根：%LOCALAPPDATA%\sidemate
   const desk = path.join(local, 'sidemate')
@@ -81,7 +80,6 @@ async function seed(local) {
   const catalogFile = path.join(desk, 'model.json')
   const added = addCustom(loadCatalog(catalogFile), { preset: 'zhipu' })
   saveCatalog(catalogFile, setDefault(added.catalog, { entry: added.id, model: 'glm-4.7-flash', effort: null }).catalog)
-  saveTopics(path.join(desk, 'news.json'), [{ id: 't-ai', name: 'AI 行业', want: '大模型的新进展', at: '23:59', days: 'daily', enabled: true, createdAt: '2026-01-01T00:00:00.000Z' }])
   writeFileSync(path.join(desk, 'ability.json'), JSON.stringify({ tools: { search: true, fetch: true } }))
   writeFileSync(path.join(desk, 'mcp.json'), JSON.stringify({
     mcp: [{ id: 'mcp-demo', name: '示例搜索', url: 'https://search.example.com/mcp', auth: { kind: 'none', name: '' }, enabled: true }],
@@ -89,7 +87,7 @@ async function seed(local) {
   }))
 }
 
-const PAGES = ['models', 'caps', 'news', 'usage', 'display', 'about']
+const PAGES = ['models', 'caps', 'usage', 'display', 'about']
 
 test('设置窗每一页的点击区域：看着能点的都要点得中，点区至少 32×32', { skip: process.env.SIDEMATE_SETTINGS ? false : 'set SIDEMATE_SETTINGS=1', timeout: 240_000 }, async () => {
   const lab = mkdtempSync(path.join(tmpdir(), 'sidemate-hit-'))
@@ -133,23 +131,28 @@ test('设置窗每一页的点击区域：看着能点的都要点得中，点�
     }
     assert.ok(settings, `没找到设置窗那一页：${stderr}`)
 
-    // 六页：每页先量顶上，再滚到底量一次，两次合起来才算这一页
+    // 六页：每页从顶上一屏一屏往下量到底（每屏叠 60），几次合起来才算这一页。
+    // 能力页 12-10 加了权限那一块变长了：只量顶上和底下，中间的控件有的从没整个露出来过（半截压在标题栏底下的那下体检先不量）
     for (const page of PAGES) {
       await evaluate(settings, `document.querySelector('[data-page="${page}"]').click()`)
       await sleep(700)
-      const top = await evaluate(settings, AUDIT_SOURCE)
-      await evaluate(settings, `(() => { const c = document.querySelector('#content'); if (c) c.scrollTop = c.scrollHeight })()`)
-      await sleep(400)
-      const bottom = await evaluate(settings, AUDIT_SOURCE)
+      const span = await evaluate(settings, `(() => { const c = document.querySelector('#content'); return c ? { max: c.scrollHeight - c.clientHeight, step: Math.max(100, c.clientHeight - 60) } : { max: 0, step: 100 } })()`)
+      const results = []
+      for (let at = 0; ; at = Math.min(at + span.step, span.max)) {
+        await evaluate(settings, `(() => { const c = document.querySelector('#content'); if (c) c.scrollTop = ${at} })()`)
+        if (at > 0) await sleep(400)
+        results.push(await evaluate(settings, AUDIT_SOURCE))
+        if (at >= span.max) break
+      }
       await evaluate(settings, `(() => { const c = document.querySelector('#content'); if (c) c.scrollTop = 0 })()`)
       await sleep(300)
-      const rows = [...top.rows]
-      for (const row of bottom.rows) {
+      const rows = []
+      for (const row of results.flatMap((one) => one.rows)) {
         const same = rows.find((one) => one.el === row.el && one.text === row.text)
         if (!same) rows.push(row)
         else if (row.issues.length) same.issues = [...new Set([...same.issues, ...row.issues])]
       }
-      pages[page] = { rows, radiusNotes: [...new Set([...(top.radiusNotes || []), ...(bottom.radiusNotes || [])])] }
+      pages[page] = { rows, radiusNotes: [...new Set(results.flatMap((one) => one.radiusNotes || []))] }
       writeFileSync(path.join(shots, `设置-${page}.png`), await shoot(settings))
     }
 

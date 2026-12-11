@@ -38,7 +38,7 @@ test('一直没回：停在这儿，带 Si303', () => {
 test('回的话是坏的：带 Si305', () => {
   const { item } = errorItem('badreply', { raw: 'stream ended without finish_reason' })
   assert.equal(item.code, 'Si305')
-  assert.equal(item.text, '模型响应无效，已保存执行进度')
+  assert.equal(item.text, '模型回的内容不完整，已保存执行进度')
   assert.equal(item.raw, 'stream ended without finish_reason')
 })
 

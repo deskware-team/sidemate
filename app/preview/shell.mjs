@@ -9,8 +9,10 @@
 // 页面自己不跳转、不开新窗。能运行的程序和脚本不给打开。
 // 字号跟着设置里的档位走（同任务窗、设置窗：页面 zoom，存取在 app/main/display.mjs）。
 // 主进程这边不做同步的文件系统调用（左栏开着时隔几秒就刷一次）。
+// 0.5（12-08 定稿 ⑪）：伙伴的对话里点成品卡、点侧栏资料里的文件，不另开窗，而是在任务窗侧栏那个位置看：
+// 同一张页面、同一套消息，装在一块 WebContentsView 上（embedPreview），任务窗那头摆位置（app/task/side-preview.mjs）。
 
-import { BrowserWindow, dialog, ipcMain, screen, shell } from 'electron'
+import { BrowserWindow, WebContentsView, dialog, ipcMain, screen, shell } from 'electron'
 import { appendFileSync } from 'node:fs'
 import { access, copyFile, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -44,6 +46,9 @@ const MIN_SIZE = { width: 560, height: 420 }
 const RANGE = /^[A-Z]{1,3}[1-9]\d{0,6}:[A-Z]{1,3}[1-9]\d{0,6}$/
 
 let win = null
+// 嵌在任务窗侧栏里的那一份（没有是 null）、它点 × 时叫谁
+let view = null
+let viewClose = null
 let bound = false
 // 现在看的是哪个任务文件夹、哪个文件
 let current = { taskFolder: '', path: '' }
@@ -209,9 +214,11 @@ async function morePages(path, pages, dpi) {
   return { ok: true, images: imagesOf(back.images, back.dpi || want) }
 }
 
-// 这份文件在这里怎么显示。看不了的也回文件名和看不了的原因（太大带大小和上限、格式带扩展名、空文件、程序……）
+// 这份文件在这里怎么显示。看不了的也回文件名和看不了的原因（太大带大小和上限、格式带扩展名、空文件、程序……）。
+// 任务文件夹里的、已经不在了的（删掉了）先说「不在了」、钮灰掉：原来先过 allowed，真实路径对不上就当「看不了」（12-10 r5、r6）
 async function showFile(path) {
   const name = basename(path)
+  if (allowedPath(current.taskFolder, path) && !(await exists(path))) return { ok: false, code: 'missing', name }
   if (!(await allowed(path))) {
     log('preview-denied', { path })
     return { ok: false, code: 'unsupported', name }
@@ -277,9 +284,14 @@ function openLink(url) {
 }
 
 // 消息是不是预览窗自己发的
+const fromWin = (event) => Boolean(win) && !win.isDestroyed() && event?.sender === win.webContents
+const fromView = (event) => Boolean(view) && !view.webContents.isDestroyed() && event?.sender === view.webContents
 function mine(event) {
-  return Boolean(win) && !win.isDestroyed() && event?.sender === win.webContents
+  return fromWin(event) || fromView(event)
 }
+
+// 消息是从哪一份来的：查找要在那一份里找（单开的窗，或者嵌在侧栏里的那一份）
+const contentsOf = (event) => event?.sender || win?.webContents
 
 // 用电脑上的程序打开这份文件。能运行的程序和脚本一律不开（模型能往任务文件夹里写任何文件，
 // 被人在材料里埋了话时就可能写出一个 .cmd 再让用户去点）；文件没了、系统没打开都回个码，页面说一声
@@ -311,7 +323,8 @@ async function saveAs(path) {
   if (!(await allowed(path))) return { ok: false, code: 'unsupported' }
   if ((await gone(path)) || !(await exists(path))) return { ok: false, code: 'missing' }
   try {
-    const done = await dialog.showSaveDialog(win, { title: t('output.saveAs'), defaultPath: basename(path) })
+    const parent = win && !win.isDestroyed() ? win : undefined
+    const done = await dialog.showSaveDialog(parent, { title: t('output.saveAs'), defaultPath: basename(path) })
     if (done?.canceled || !done?.filePath) return { ok: false }
     await copyFile(path, done.filePath)
     log('preview-save-as', { path })
@@ -323,13 +336,14 @@ async function saveAs(path) {
 }
 
 // Ctrl+F：交给 Chromium 自己的页内查找（会高亮、会滚过去）；找到几个由 found-in-page 回给页面
-function find(text, options) {
+function find(contents, text, options) {
+  if (!contents || contents.isDestroyed()) return
   const query = String(text ?? '')
   if (query === '') {
-    win.webContents.stopFindInPage('clearSelection')
+    contents.stopFindInPage('clearSelection')
     return
   }
-  win.webContents.findInPage(query, { forward: options?.forward !== false, findNext: options?.findNext === true })
+  contents.findInPage(query, { forward: options?.forward !== false, findNext: options?.findNext === true })
 }
 
 // 字号档位变了：页面 zoom 跟着变，页面那边知道现在是几（分页的图、图片按它折回去，不跟字号）；
@@ -337,6 +351,10 @@ function find(text, options) {
 function applyFontScale(next) {
   const prev = fontScale
   fontScale = next
+  if (view && !view.webContents.isDestroyed() && next !== prev) {
+    applyZoomFactor(view.webContents, next)
+    view.webContents.send('preview:scale', next)
+  }
   if (!win || win.isDestroyed() || next === prev) return
   applyZoomFactor(win.webContents, next)
   win.webContents.send('preview:scale', next)
@@ -372,9 +390,10 @@ function bind() {
   ipcMain.handle('preview:save-as', (event, path) => (mine(event) ? saveAs(String(path ?? '')) : { ok: false }))
   ipcMain.handle('preview:image', (event, doc, url) => (mine(event) ? mdImage(String(doc ?? ''), String(url ?? '')) : { ok: false }))
   ipcMain.on('preview:link', (event, url) => { if (mine(event)) openLink(String(url ?? '')) })
-  ipcMain.on('preview:find', (event, text, options) => { if (mine(event)) find(text, options) })
-  ipcMain.on('preview:max', (event) => { if (mine(event)) { if (win.isMaximized()) win.unmaximize(); else win.maximize() } })
-  ipcMain.on('preview:close', (event) => { if (mine(event)) win.close() })
+  ipcMain.on('preview:find', (event, text, options) => { if (mine(event)) find(contentsOf(event), text, options) })
+  ipcMain.on('preview:max', (event) => { if (fromWin(event)) { if (win.isMaximized()) win.unmaximize(); else win.maximize() } })
+  // 关：单开的窗关窗；嵌在侧栏里的叫任务窗那头收掉（回到侧栏）
+  ipcMain.on('preview:close', (event) => { if (fromWin(event)) win.close(); else if (fromView(event)) viewClose?.() })
   // 字号档位：设置里存的那份，改了（设置页、任务窗 Ctrl 加减）开着的预览窗立刻跟着变
   fontScale = currentDisplay().fontScale
   onDisplay(({ fontScale: next }) => applyFontScale(next))
@@ -416,6 +435,48 @@ export function openPreview(path, folder = '') {
   win.on('closed', () => { win = null; void temps.clear() })
   // scale：页面一起来就知道现在是几档（往后变了走 preview:scale）
   win.loadFile(join(dir, 'page.html'), { query: { path: file, scale: String(fontScale) } })
+}
+
+// 在任务窗侧栏那个位置看这份文件（0.5 伙伴的对话）：返回那块视图（任务窗那头贴上去、摆位置），不另开窗。
+// 已经有一块了就换一份看。onClose：页面里点了 ×、按了 Esc（回到侧栏）
+export function embedPreview(path, folder = '', onClose = () => {}) {
+  const file = String(path ?? '')
+  const task = folder !== '' ? String(folder) : taskFolderOf(file)
+  if (task === '') {
+    log('preview-denied', { path: file })
+    return null
+  }
+  bind()
+  current = { taskFolder: task, path: file }
+  viewClose = onClose
+  if (view && !view.webContents.isDestroyed()) {
+    view.webContents.send('preview:pick', file)
+    return view
+  }
+  view = new WebContentsView({ webPreferences: windowOptions(fontScale).webPreferences })
+  // 透明底、视图本身不切圆角：左边贴着对话那一块，只有右边两个角是窗口的外角，圆角由页面自己画（page.css 的 body.embed）。
+  // 原来视图四个角都切圆角、白底，左上左下两个角露出底下侧栏的白（12-10 截图）
+  view.setBackgroundColor('#00000000')
+  const page = view.webContents
+  applyZoomFactor(page, fontScale)
+  page.on('will-navigate', (event) => event.preventDefault())
+  page.setWindowOpenHandler(() => ({ action: 'deny' }))
+  page.on('found-in-page', (_event, result) => {
+    if (!page.isDestroyed()) page.send('preview:found', { active: result.activeMatchOrdinal, matches: result.matches, final: result.finalUpdate === true })
+  })
+  // embed=1：页面不画自己的标题栏和左边那列文件（文件在侧栏「资料」里），× 挪到右上角
+  page.loadFile(join(dir, 'page.html'), { query: { path: file, scale: String(fontScale), embed: '1' } })
+  return view
+}
+
+// 侧栏里那一份收掉（任务窗那头先把视图摘下来再叫这个）。单开的窗没开着就顺手删渲出来的临时图
+export function dropEmbeddedPreview() {
+  const one = view
+  view = null
+  viewClose = null
+  if (!one) return
+  try { if (!one.webContents.isDestroyed()) one.webContents.close() } catch { /* 关不掉就算了 */ }
+  if (!win || win.isDestroyed()) void temps.clear()
 }
 
 // 按文件夹打开预览窗：选中最新的一份成品；没有成品就选第一份材料。

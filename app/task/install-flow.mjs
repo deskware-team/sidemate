@@ -83,7 +83,7 @@ export function createInstallFlow(options = {}) {
     } catch (error) {
       log('install-find-failed', { error: error?.message || '' })
     }
-    // 方案不在了：「安装失败 · Si906 错误」
+    // 方案不在了：「安装失败」
     if (!found || found.id !== id || found.ok !== true) {
       feed({ type: 'install-fail', id, message: errorText('Si906') })
       return
@@ -104,8 +104,8 @@ export function createInstallFlow(options = {}) {
       log('install-drop-failed', { error: error?.message || '' })
     }
     if (back?.ok === true) feed({ type: 'install-done', id, message: back.message })
-    // 没装成：「那一类 · Si906 错误」（文件过大、技能无效……）；连不上时后面接 GitHub 回的状态：
-    // 「连接失败 · Si906 错误，HTTP 503」。说不出是哪一类时前一句照码表说「安装失败」
+    // 没装成：说哪一类（文件过大、技能无效……）；说不出是哪一类时前一句照码表说「安装失败」。
+    // 码和英文原文（连不上时 GitHub 回的状态）只进日志，不进这一行
     else feed({ type: 'install-fail', id, message: errorText('Si906', back?.raw || '', back?.message || '') })
   }
 

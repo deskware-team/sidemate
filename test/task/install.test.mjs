@@ -175,10 +175,10 @@ test('f 没装上：卡留着，红字写明原因，还能再点', () => {
   s = feed(s, { type: 'send', text: '装一个', runId: 'r1' })
   s = feed(s, { type: 'install', taskId: 'r1', install: offered(PLAN()) })
   s = feed(s, { type: 'end', taskId: 'r1', status: 'done' })
-  s = feed(s, { type: 'install-fail', id: 'md2pdf-skill', message: '连接失败 · Si906 错误，HTTP 503' })
+  s = feed(s, { type: 'install-fail', id: 'md2pdf-skill', message: '连接失败' })
   const card = installBlock(s).install
   assert.ok(card, '卡没留住')
-  assert.equal(card.error, '连接失败 · Si906 错误，HTTP 503')
+  assert.equal(card.error, '连接失败')
   assert.equal(card.busy, false)
   // 没带原因的那句也有话说
   s = feed(s, { type: 'install-fail', id: 'md2pdf-skill', message: '' })
@@ -297,7 +297,7 @@ test('k 装上：按方案下载，装进 ~/桌伴/技能，收卡跟一句；�
   bad.runner.act({ type: 'install-skill', id: 'md2pdf-skill' })
   await until(() => bad.runner.view().blocks.some((one) => one.kind === 'install' && one.install.error))
   const card = bad.runner.view().blocks.find((one) => one.kind === 'install')
-  assert.equal(card.install.error, '连接失败 · Si906 错误，HTTP 503')
+  assert.equal(card.install.error, '连接失败')
   // 还能再点：按钮不灰
   assert.equal(card.install.locked, false)
   // 细节写进了日志
@@ -318,7 +318,7 @@ test('k 装上：按方案下载，装进 ~/桌伴/技能，收卡跟一句；�
   await settled(big.runner, 'done')
   big.runner.act({ type: 'install-skill', id: 'md2pdf-skill' })
   await until(() => big.runner.view().blocks.some((one) => one.kind === 'install' && one.install.error))
-  assert.equal(big.runner.view().blocks.find((one) => one.kind === 'install').install.error, '文件过大 · Si906 错误')
+  assert.equal(big.runner.view().blocks.find((one) => one.kind === 'install').install.error, '文件过大')
 })
 
 test('l 不装：删掉方案，收卡跟一句', async () => {
@@ -338,7 +338,7 @@ test('l 不装：删掉方案，收卡跟一句', async () => {
   assert.equal(replies[replies.length - 1].text, t('install.drop'))
 })
 
-test('k2 方案不在了：卡上写安装失败，带 Si906 码', async () => {
+test('k2 方案不在了：卡上写安装失败（码只进日志）', async () => {
   const h = harness()
   h.setPlan({
     id: 'md2pdf-skill',
@@ -352,6 +352,6 @@ test('k2 方案不在了：卡上写安装失败，带 Si906 码', async () => {
   h.runner.act({ type: 'install-skill', id: 'md2pdf-skill' })
   await until(() => h.runner.view().blocks.some((one) => one.kind === 'install' && one.install.error))
   const card = h.runner.view().blocks.find((one) => one.kind === 'install')
-  assert.equal(card.install.error, '安装失败 · Si906 错误')
+  assert.equal(card.install.error, '安装失败')
   assert.equal(h.seen.install.length, 0, '方案没了就不该去下载')
 })

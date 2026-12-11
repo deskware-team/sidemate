@@ -1,18 +1,17 @@
-// 错误码（Si）：这一轮停下来时，停工那句后面跟一截灰字「· Si429 错误，原文」，
+// 错误码（Si）：这一轮停下来时，界面上只有停工那句（服务商的人话原话接在后面那截灰字里），码不进界面；
 // 日志里另写一行：Si 码 + HTTP 状态码 + 原文全文（不写密钥）。
-// 码表、停工那句、显示的样子都在 app/copy/errors.mjs；这里只管「哪种停工是哪个码、说哪一句」。
+// 码表、停工那句都在 app/copy/errors.mjs；这里只管「哪种停工是哪个码、说哪一句」。
 // 拼那一行、截 80 个字只写在 app/copy/line.mjs（唯一一份），这里引它。
 // 页面（任务窗）也引这个文件：不引 node:。
 //
-// 模型请求的报错不一样：那一类的码是 dsh 给的（RATE_LIMIT 这种）加上 HTTP 状态，
-// 显示成「停下那句 · RATE_LIMIT 429，原文」（见 app/copy/line.mjs 的 dshLine）。
+// 模型请求的报错不一样：那一类的码是 dsh 给的（RATE_LIMIT 这种）加上 HTTP 状态，也只进日志和诊断。
 // 桌伴自己的报错照旧用 Si 码。
 
 import { entry, has, t } from '../copy/copy.mjs'
 import { errorLineText } from '../copy/line.mjs'
 import { maskSecrets } from '../dsh/secrets.mjs'
 
-// 模型服务回的 HTTP 状态码：码表里有的直接当 Si 码；码表里没有的（比如 418）也照样显示成 Si + 那个码
+// 模型服务回的 HTTP 状态码：码表里有的直接当 Si 码；码表里没有的（比如 418）也照样当 Si + 那个码（只进日志）
 const HTTP = /\b([45]\d{2})\b/
 
 export function isCode(code) {
@@ -157,7 +156,7 @@ export function stopKey(code, event = {}) {
   // 模型请求的错：照 dsh 的码挑停下那句
   const dsh = parseDshCode(code)
   if (dsh) return stopKeyForDsh(dsh.code)
-  // 码表里没有的 HTTP 码（比如 418）：码照样显示，停下那句说「模型请求失败」，不落 Si901
+  // 码表里没有的 HTTP 码（比如 418）：码照样记进日志，停下那句说「模型请求失败」，不落 Si901
   if (/^Si\d{3}$/.test(String(code || ''))) return 'fail'
   return 'other'
 }
@@ -174,7 +173,7 @@ export function stopText(event = {}, code = codeOf(event)) {
   return /\{[A-Za-z][A-Za-z0-9]*\}/.test(text) ? t('stops.other') : text
 }
 
-// 界面上显示的报错那一行：照码表查停下那句，拼成「那句 · Si 码 错误」（有原文就带上原文）。
+// 界面上显示的报错那一行：照码表查停下那句；服务商回的人话原话接在后面（码不进这一行）。
 // 停下那句可以自己给（比如装能力失败时要说清出了什么问题）；不给就照码表里的。
 export function errorText(code, raw = '', stop = '') {
   if (!code) return ''

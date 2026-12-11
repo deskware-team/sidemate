@@ -7,7 +7,7 @@
 :root {
   --ink: #22201c;
   --ink-soft: #5f5a52;
-  --ink-faint: #9a9284;
+  --ink-faint: #736c5f; /* 淡：12 号的小字也看得清（米色底上 4.6:1、白底上 5.2:1，原来的 #9a9284 只有 2.7:1） */
   --paper: #f5f1e8;
   --card: #ffffff;
   --line: #e3ded3;
@@ -18,7 +18,6 @@
   --ava-ink: #1f1d1a;
   --ava-eye: #f5f1e8;
   --radius-win: 14px;
-  --radius-lg: 12px;
   --radius: 8px;
   --radius-sm: 6px;
   --radius-input: 20px; /* 输入胶囊收起 / 展开共用的圆角 */
@@ -49,10 +48,28 @@ body {
    顶上不留余量（SHADOW_TOP = 0）：任务窗贴着小岛垂下来，缝是 0；留了余量，
    那圈透明的窗顶会压住小岛下半截、挡住小岛的点击。面板的顶边圆角照旧，窗外是透明的。 */
 #frame { position: absolute; inset: 0; background: rgba(34, 32, 28, .01); padding: 0 12px 26px; }
+/* 面板宽 516（app/task/window.mjs 的 WIDTH）：有伙伴时左边 56 一排头像（rail.css）、对话 460；
+   右边面板开着时窗子往右变宽，这块不跟着变 */
 #panel {
-  position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden;
+  position: relative; width: 516px; height: 100%; display: flex; flex-direction: column; overflow: hidden;
   background: var(--paper); border-radius: var(--radius-win); box-shadow: var(--shadow-win);
 }
+/* 右边那块侧栏（0.5 起，样子在 side.css）：跟对话拼成一个窗，接缝处不画阴影也不画线（两边底色不一样，已经分开了） */
+body.with-side #panel { border-radius: var(--radius-win) 0 0 var(--radius-win); }
+body.with-side #panel:not(.closed) { clip-path: inset(-30px 0 -30px -30px); }
+/* 顶栏右边那个侧栏图标：28 见方 */
+#sidebtn { flex: none; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); }
+#sidebtn:hover, body.with-side #sidebtn { background: var(--card); }
+#sidebtn img { display: block; pointer-events: none; }
+/* 它的浏览器：起着才露（灰），它在干活时点亮成它的颜色、右上角一个慢慢呼吸的小点 */
+#browserbtn { position: relative; flex: none; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); color: var(--ink-soft); }
+#browserbtn[hidden] { display: none; }
+#browserbtn:hover { background: var(--card); }
+#browserbtn svg { display: block; pointer-events: none; }
+#browserbtn.busy { color: var(--bot-ink, var(--ink)); }
+#browserbtn.busy::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--bot-ink, var(--ink)); box-shadow: 0 0 0 2px var(--paper); animation: browser-live 1.6s ease-in-out infinite; }
+@keyframes browser-live { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { #browserbtn.busy::after { animation: none; } }
 button { font: inherit; cursor: pointer; color: inherit; background: none; border: 0; padding: 0; }
 /* 几截字并排（全部对话的文件夹和时间、确认卡的仓库和版本、换模型的条目和模型）：
    各一个 span，中间不写「·」，只留一段空白；省略号照旧在外层那个元素上 */
@@ -68,16 +85,31 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 /* 胶囊整块是一个按钮：文件夹名 + ▾，点哪都是开关「历史记录」下拉。
    名字太长省略号，▾ 永远在右边不被挤掉 */
 #where-btn {
-  display: flex; align-items: center; gap: 6px;
-  height: 32px; min-width: 120px; max-width: 240px; padding: 6px 10px;
-  background: var(--card); border-radius: var(--radius);
-  font-size: 14px; font-weight: 500; line-height: 20px; color: var(--ink);
+  display: flex; align-items: center; gap: 8px;
+  height: 32px; max-width: 240px; padding: 6px 8px;
+  background: transparent; border-radius: var(--radius);
+  font-size: 14px; font-weight: 700; line-height: 20px; color: var(--ink);
   overflow: hidden; cursor: pointer;
 }
+/* 0.5 定稿：顶栏不要按钮外框，平时只有小脑袋、名字和箭头；鼠标停上去才有底 */
+#where-btn:hover { background: var(--card); }
+/* 0.4 那种任务（没有 bot）：照旧是白底胶囊，写文件夹名 */
+body:not(.with-bot) #where-btn { min-width: 120px; padding: 6px 10px; background: var(--card); font-weight: 500; }
 #where-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 #where-caret { flex: none; width: 10px; height: 10px; color: var(--ink-soft); pointer-events: none; }
 /* 下拉开着的时候胶囊描一圈深边 */
 #where:has(#histmenu:not([hidden])) #where-btn { box-shadow: inset 0 0 0 1px var(--ink); }
+/* 小脑袋：小岛的缩小版（墨色小条 + 一双眼睛）；0.4 那种任务里它说的话前面用这个（伙伴的头像见 rail.css） */
+#where-dot, .them .ava {
+  flex: none; position: relative; width: 22px; height: 12px; border-radius: 4px;
+  background: var(--bot-ink, var(--ava-ink)); pointer-events: none;
+}
+#where-dot::before, #where-dot::after, .them .ava::before, .them .ava::after {
+  content: ""; position: absolute; top: 4px; width: 4px; height: 4px; border-radius: 1px; background: var(--ava-eye);
+}
+#where-dot::before, .them .ava::before { left: 6px; }
+#where-dot::after, .them .ava::after { left: 12px; }
+#where-dot[hidden] { display: none; }
 #topright { flex: none; display: flex; align-items: center; gap: 4px; }
 /* 「预览」的小图标按钮（这次对话有成品或材料才露出来） */
 #previewbtn {
@@ -95,13 +127,13 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
    点文件夹名本身还是打开那个文件夹，不归这里 */
 #histmenu {
   position: absolute; top: 36px; left: 0; z-index: 30; width: 320px; padding: 8px 6px 6px;
-  background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-win);
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-win);
 }
 #histmenu .hsearch { display: flex; align-items: center; height: 26px; padding: 0 10px; background: var(--paper); border-radius: var(--radius-sm); }
 #histmenu .hsearch input { display: block; width: 100%; height: 100%; border: 0; background: transparent; outline: none; font: 12px/14px var(--font); color: var(--ink); }
 #histmenu .hsearch input::placeholder { color: var(--ink-soft); }
 #histmenu .hbody { max-height: 264px; overflow-y: auto; }
-#histmenu .hhint { padding: 6px 10px 2px; font-size: 11px; line-height: 16px; color: var(--ink-soft); }
+#histmenu .hhint { padding: 6px 10px 2px; font-size: 12px; line-height: 16px; color: var(--ink-soft); }
 #histmenu .hsep { height: 1px; margin-top: 6px; background: var(--line); }
 
 /* 历史的分组标题和行：下拉和「全部对话」页共用 */
@@ -114,8 +146,8 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
   width: 100%; height: 32px; padding: 0 10px; border-radius: var(--radius-sm); text-align: left;
 }
 .hrow:hover { background: var(--paper); }
-.hrow .htitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 16px; }
-.hrow .hmeta { flex: none; display: inline-flex; align-items: center; font-size: 11px; line-height: 13px; color: var(--ink-soft); }
+.hrow .htitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
+.hrow .hmeta { flex: none; display: inline-flex; align-items: center; font-size: 12px; line-height: 18px; color: var(--ink-soft); }
 /* 状态标记：在跑的是个小转圈，在后台跑完还没看的是个小绿点（都在时间左边，间距 6px） */
 .hrow .hmark { flex: none; }
 .hrow .hmark.run { width: 10px; height: 10px; border: 1.5px solid var(--ink-soft); border-top-color: transparent; border-radius: 50%; animation: hmark-spin 0.9s linear infinite; }
@@ -130,7 +162,7 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 .hrow[disabled] { cursor: default; }
 .hrow[disabled]:hover { background: none; }
 .hrow[disabled] .htitle { color: var(--ink-faint); }
-.hempty { padding: 24px 0 20px; font-size: 13px; line-height: 18px; color: var(--ink-soft); text-align: center; }
+.hempty { padding: 24px 0 20px; font-size: 14px; line-height: 18px; color: var(--ink-soft); text-align: center; }
 
 /* 全部对话：点「看全部…」任务窗整个换成这一页（不开新窗），盖在面板这一层上 */
 #allpage {
@@ -140,7 +172,7 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 #allpage .aphead { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 16px 8px; }
 #allpage .apback { flex: none; margin: -6px -6px -6px -12px; padding: 8px 14px; font-size: 16px; line-height: 19px; color: var(--ink-soft); border-radius: var(--radius-sm); }
 #allpage .apback:hover { color: var(--ink); background: var(--card); }
-#allpage .aptitle { font-size: 15px; line-height: 18px; font-weight: 500; }
+#allpage .aptitle { font-size: 14px; line-height: 20px; font-weight: 700; }
 #allpage .aptop { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 0 16px 8px; }
 #allpage .apsearch { display: flex; align-items: center; height: 32px; padding: 0 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
 #allpage .apsearch input { display: block; width: 100%; height: 100%; border: 0; background: transparent; outline: none; font: 13px/16px var(--font); color: var(--ink); }
@@ -155,13 +187,15 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 #allpage .aptopic { align-self: flex-start; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-size: 12px; line-height: 14px; color: var(--ink); }
 #allpage .aptopic:hover { border-color: var(--ink-soft); }
 #allpage .aptopic[hidden] { display: none; }
-#allpage .aphint { padding: 2px 2px 0; font-size: 11px; line-height: 16px; color: var(--red); }
+#allpage .aphint { padding: 2px 2px 0; font-size: 12px; line-height: 16px; color: var(--red); }
 #allpage .aplist { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px; }
-#allpage .apempty { padding: 36px 0; font-size: 13px; line-height: 18px; color: var(--ink-soft); text-align: center; }
+#allpage .apempty { padding: 36px 0; font-size: 14px; line-height: 18px; color: var(--ink-soft); text-align: center; }
 
 /* 对话流：中间那段，超了滚 */
 #flowwrap { flex: 1; min-height: 0; position: relative; }
-#flow { height: 100%; overflow-y: auto; padding: 8px 16px 12px; display: flex; flex-direction: column; gap: 16px; }
+/* 左右跟下面输入框的白框对齐（都在 12px 处）：右边那 12px 一直留给滚动条（stable），对话长短都不跳。
+   原来左 16、右 16 再加滚动条 12，跟输入框左差 4、右差 16（12-11 r10） */
+#flow { height: 100%; overflow-y: auto; scrollbar-gutter: stable; padding: 8px 0 12px 12px; display: flex; flex-direction: column; gap: 16px; }
 
 /* 内嵌滚动条：不贴窗边，离边空 4px；两头离开圆角和标题栏；看得见的还是那根 4px 细条，鼠标放上去深一点。
    窗里会滚的地方都用这一种：对话、历史、全部任务、展开的小签、模型菜单、代码块和公式的横向滚动。 */
@@ -187,19 +221,23 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 
 /* 我说的：右边纸色气泡，带了的材料在气泡里摆成小块 */
 .user { align-self: flex-end; max-width: 86%; }
+/* 别的 bot 来的信：不是用户说的，靠左、不填底色、细边；上面一行灰字写是谁来的 */
+.user.mail { align-self: flex-start; }
+.user.mail .from { margin: 0 0 4px 2px; font-size: 12px; line-height: 18px; color: var(--ink-soft); }
+.user.mail .tx { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
 .user .tx {
   display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
-  background: var(--card); border-radius: var(--radius-lg); padding: 8px 12px;
-  font-size: 14px; line-height: 17px; white-space: pre-wrap; word-break: break-word;
+  background: var(--card); border-radius: var(--radius); padding: 8px 12px;
+  font-size: 14px; line-height: 22px; white-space: pre-wrap; word-break: break-word;
 }
 /* 太长的话折起来：只露 8 行，底下渐淡，右下一个「展开 / 收起」 */
 .user .tx .body { max-width: 100%; }
 .user .tx .body.fold {
-  max-height: calc(17px * 8); overflow: hidden;
+  max-height: calc(22px * 8); overflow: hidden;
   -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
 }
 .user .tx .unfold {
-  border: 0; padding: 0; background: none; color: var(--ink-soft); font: inherit; font-size: 12px; line-height: 17px; cursor: pointer;
+  border: 0; padding: 0; background: none; color: var(--ink-soft); font: inherit; font-size: 12px; line-height: 22px; cursor: pointer;
 }
 .user .tx .unfold:hover { color: var(--ink); }
 /* 气泡里的小块：跟输入区的小签同一套样子，只是底色换成纸色（气泡本身是白的） */
@@ -217,13 +255,9 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 
 /* 它说的：前面一个小岛头像（CSS 画的缩小版，颜色照 app/pet），连续几段共用一个头像 */
 .them { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
-.them .ava { flex: none; position: relative; width: 22px; height: 12px; margin-top: 5px; background: var(--ava-ink); border-radius: 4px; }
-.them .ava::before, .them .ava::after {
-  content: ""; position: absolute; top: 4px; width: 4px; height: 4px; border-radius: 1px; background: var(--ava-eye);
-}
-.them .ava::before { left: 6px; }
-.them .ava::after { left: 12px; }
-.them .tbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+/* 头像跟第一个气泡的第一行字对齐（气泡上边距 8 + 行高 22 的中线） */
+.them .ava { margin-top: 13px; }
+.them .tbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 
 /* 干活中：对话流最下面一行浅字，秒数自己走 */
 .working { display: flex; align-items: center; gap: 7px; min-height: 18px; font-size: 12px; line-height: 18px; color: var(--ink-soft); }
@@ -234,19 +268,49 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 /* 干活中插进去的那句话：右对齐的气泡，下面一行 11px 灰字 */
 .steer { align-self: flex-end; max-width: 86%; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .steer .user { max-width: 100%; }
-.steer .snote { font-size: 11px; line-height: 14px; color: var(--ink-soft); }
+.steer .snote { font-size: 12px; line-height: 18px; color: var(--ink-soft); }
 
-.reply { font-size: 14px; line-height: 22px; word-break: break-word; }
-/* AI 生成的标识：每次回答做完，那一组最后一行 11px 淡字（合规要求的标识，位置不要改） */
-.ailabel { font-size: 11px; line-height: 14px; color: var(--ink-faint); }
+/* 它说的每一段都是一个靠左的白气泡（学 Grok Bot：先回一句「好的，我先……」是一个气泡，做完的回答是另一个） */
+.reply {
+  align-self: flex-start; max-width: 100%; min-width: 0; padding: 8px 12px;
+  background: var(--card); border-radius: var(--radius);
+  font-size: 14px; line-height: 22px; word-break: break-word;
+}
+/* AI 生成的标识：每次回答做完，那一组最后一行 12px 淡字（合规要求的标识，位置不要改） */
+/* 对话按天分隔：两边一条细线，中间写哪天 */
+.daysep { display: flex; align-items: center; gap: 10px; margin: 4px 0; font-size: 12px; line-height: 18px; color: var(--ink-faint); }
+.daysep::before, .daysep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+/* 左边跟气泡、成品卡的边齐（原来多缩 2px，哪个都不齐，12-11 r10） */
+.ailabel { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding-left: 0; font-size: 12px; line-height: 18px; color: var(--ink-faint); }
+.ailabel > span { flex: 1; min-width: 0; }
+/* 「记住了」「问了谁」两个小图标：停上去看是什么 */
+.ailabel .anote { flex: none; display: block; opacity: .8; cursor: default; }
+.ailabel .anote:hover { opacity: 1; }
 /* 新用户第一次打开：空对话里竖排几个例子，压在对话区下半截、靠近输入框 */
+/* 「要登录」卡（0.5 起）：对话最后，跟回答对齐（让出小岛头像那一列）；全窗只有这一处深色按钮 */
+.logincard {
+  margin-left: 32px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 14px;
+  background: var(--card); border-radius: var(--radius); box-shadow: 0 4px 12px rgba(34, 32, 28, .16);
+}
+.logincard .lline { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 22px; color: var(--ink); }
+.logincard .lline img { flex: none; display: block; }
+.logincard .lbtns { display: flex; align-items: center; gap: 12px; }
+.logincard .lgo { height: 30px; padding: 0 16px; border-radius: 8px; background: var(--ink); color: var(--paper); font-size: 14px; font-weight: 500; }
+.logincard .lskip { font-size: 14px; line-height: 22px; color: var(--ink-soft); }
+.logincard .lskip:hover { color: var(--ink); }
 .starter { margin-top: auto; display: flex; flex-direction: column; gap: var(--gap); padding: 0 4px; }
 .starter .stitle { font-size: 12px; line-height: 18px; color: var(--ink-faint); }
+/* 伙伴的空对话（12-08 定稿）：整块在对话区正中，大头像 + 名字，下面几个例子 */
+.starter.bot { margin: auto 0; padding: 0 16px; }
+.starter .sintro { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 16px; }
+.starter .sname { font-size: 14px; line-height: 22px; font-weight: 500; color: var(--ink); }
 .starter .sitem { display: flex; align-items: center; gap: var(--gap); width: 100%; padding: 8px 12px 8px 14px; border: 0; border-radius: var(--radius); background: var(--card); color: var(--ink); font: inherit; font-size: 14px; line-height: 22px; text-align: left; cursor: pointer; }
 .starter .sitem::after { content: '›'; margin-left: auto; color: var(--ink-faint); }
 .starter .sitem:hover { background: var(--line); }
 .starter .sitem:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
-.note { font-size: 13px; line-height: 20px; color: var(--ink-soft); }
+.note { font-size: 14px; line-height: 22px; color: var(--ink-soft); }
+/* 照放行过的自动放行了：很淡的一行小字（「照你放行过的：往「outbox」里改文件」） */
+.note.quiet { font-size: 12px; line-height: 18px; color: var(--ink-faint); }
 /* 等待行：模型那边忙，等一会儿自己再试。左边一段照常折行的灰字（秒数自己倒数），右边一个「停下」 */
 .wait {
   display: flex; align-items: center; gap: var(--gap);
@@ -261,23 +325,25 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
   border-radius: var(--radius-sm); background: var(--paper); color: var(--ink);
 }
 .btns button:hover, #tagmenu button:hover, .mini:hover { border-color: var(--ink-faint); }
-.btns button.primary { background: var(--ink); border: 0; color: var(--paper); font-weight: 500; padding: 3px 12px; }
+/* 深色那个也留 1px 边（同色）：跟旁边描边的按钮一样高、顶边对齐（12-11 r10 量到 24 对 26） */
+.btns button.primary { background: var(--ink); border-color: var(--ink); color: var(--paper); font-weight: 500; padding: 3px 12px; }
 
 /* 回答里的 Markdown：照排，不露星号 */
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
-.md h3, .md h4, .md h5, .md h6 { margin: 8px 0 4px; font-size: 15px; font-weight: 700; }
+/* 小标题：窗口里不出现标题字（0.5 定稿「字只用两档」），显示成 14 号粗体的一段 */
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 8px 0 2px; font-size: 14px; line-height: 22px; font-weight: 700; }
 .md p { margin: 4px 0; }
 /* 「来源：…」的段落：小号灰字，新闻页的来源行用它 */
 .md p.src { font-size: 12px; line-height: 18px; color: var(--ink-soft); }
 .md ul, .md ol { margin: 4px 0; padding-left: 20px; }
 .md li { margin: 2px 0; }
-.md code { font-family: "Noto Sans SC", "Microsoft YaHei UI", Consolas, monospace; font-size: 13px; background: var(--paper); border-radius: 4px; padding: 0 3px; }
+.md code { font-family: "Noto Sans SC", "Microsoft YaHei UI", Consolas, monospace; font-size: inherit; background: var(--paper); border-radius: 4px; padding: 0 3px; }
 .md pre { margin: 6px 0; padding: 8px; background: var(--paper); border-radius: 4px; overflow-x: auto; font-size: 12px; }
 .md blockquote { margin: 4px 0; padding-left: 8px; border-left: 2px solid var(--line); color: var(--ink-soft); }
 .md a { color: var(--red); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
 .md hr { margin: 12px 0; border: 0; border-top: 1px solid var(--line); }
-.md table { border-collapse: collapse; margin: 6px 0; font-size: 13px; width: 100%; }
+.md table { border-collapse: collapse; margin: 6px 0; font-size: 14px; width: 100%; }
 .md th, .md td { border: 1px solid var(--line); padding: 4px 6px; text-align: left; }
 .md th { background: var(--paper); }
 
@@ -295,12 +361,12 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 /* 统计图：模型在回话里给的 chart 代码块画成的图。颜色只用任务窗这几个变量，不自己造色。
    宽度跟着气泡走：SVG 用 viewBox，样式只写 class（页面 CSP 不许内联样式） */
 .ch { margin: 8px 0; }
-.ch-title { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--ink); margin-bottom: 2px; }
+.ch-title { font-size: 14px; line-height: 22px; font-weight: 500; color: var(--ink); margin-bottom: 2px; }
 .ch-svg { display: block; width: 100%; height: auto; }
-.ch-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: 11px; line-height: 16px; color: var(--ink-soft); }
+.ch-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--ink-soft); }
 .ch-item { display: inline-flex; align-items: center; gap: 5px; }
 .ch-key { flex: none; width: 10px; height: 10px; border-radius: 2px; }
-.ch-source { margin-top: 4px; font-size: 11px; line-height: 16px; color: var(--ink-faint); }
+.ch-source { margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--ink-faint); }
 /* 四套颜色：强调红、墨色、次墨、淡墨 */
 .c0 { fill: var(--red); }
 .c1 { fill: var(--ink); }
@@ -334,12 +400,70 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 .mm svg { display: block; max-width: none !important; }
 
 /* 产出卡：跟着回答下面 */
-.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; cursor: grab; }
-.card .head { display: flex; align-items: center; gap: 10px; }
-.card .head svg { flex: none; color: var(--ink); }
-.card .nm { font-size: 14px; font-weight: 500; line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card .sub { margin-top: 2px; font-size: 12px; line-height: 18px; color: var(--ink-soft); }
-.card .btns { justify-content: flex-start; margin-top: 6px; }
+/* 成品卡（0.5，12-08 定稿）：跟内容一样宽（不再撑满一行），白底细边；整张能点（预览），按住能拖走，右键有另存为。
+   左边一页纸（右上角折一个角），颜色照文件类型，上面写类型字母 */
+.card {
+  align-self: flex-start; max-width: 100%; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 12px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-win);
+  cursor: pointer; transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.card:hover { border-color: var(--ink-faint); box-shadow: 0 2px 8px rgba(34, 32, 28, .10); }
+.card .cbadge {
+  --doc: #8f887d;
+  flex: none; position: relative; width: 28px; height: 34px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 4px;
+  border-radius: 3px; background: var(--doc); clip-path: polygon(0 0, 68% 0, 100% 26%, 100% 100%, 0 100%);
+  font-size: 12px; font-weight: 700; line-height: 14px; color: #fff; letter-spacing: -0.5px;
+}
+.card .cbadge::after { content: ""; position: absolute; top: 0; right: 0; width: 32%; height: 26%; background: rgba(255, 255, 255, .45); border-bottom-left-radius: 2px; }
+.card .cbadge[data-kind="W"] { --doc: #2b579a; }
+.card .cbadge[data-kind="X"] { --doc: #217346; }
+.card .cbadge[data-kind="P"] { --doc: #c43e1c; }
+.card .cbadge[data-kind="PDF"] { --doc: #b30b00; }
+.card .cwords { min-width: 0; display: flex; flex-direction: column; }
+/* 右边的下载钮：另存一份出去（12-10，照 Grok Bot） */
+.card .cdown { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-right: -8px; border-radius: var(--radius-sm); background: none; border: 0; cursor: pointer; }
+.card .cdown:hover { background: var(--paper); }
+.card .cdown img { width: 16px; height: 16px; }
+.card .nm { font-size: 14px; font-weight: 400; line-height: 22px; }
+.card .sub { font-size: 12px; line-height: 18px; color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 「历史版本」：同一个文件后来又改过，这张卡开的是当时那一版 */
+.card .older { margin-left: 6px; padding: 0 4px; border-radius: var(--radius-sm); background: var(--paper); color: var(--ink-soft); }
+/* 文件名（小签、气泡里的小块、成品卡，./name-view.js）：放不下按宽度省掉主名的末尾，扩展名一直留着，停上去看全名 */
+.fit { display: flex; min-width: 0; overflow: hidden; white-space: nowrap; }
+.fit .stem { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fit .ext { flex: none; }
+
+/* 网页卡：这一轮用过内置浏览器、或者模型叫 show_page 的时候挂的那一张（跟成品卡一个路子） */
+.webcard {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  background: var(--card); border-radius: var(--radius); box-shadow: 0 1px 4px rgba(34, 32, 28, .08);
+  cursor: pointer;
+}
+.webcard:hover { box-shadow: 0 2px 8px rgba(34, 32, 28, .14); }
+.webcard .wcbadge {
+  flex: none; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-sm); background: #e9e3d6; color: var(--ink-soft);
+}
+.webcard .wcwords { flex: 1; min-width: 0; }
+.webcard .wctitle { font-size: 14px; font-weight: 700; line-height: 22px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.webcard .wcnote { font-size: 12px; line-height: 18px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.webcard .wcdomain, .webcard .wcmore { font-size: 12px; line-height: 18px; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.webcard .wctip { flex: none; font-size: 12px; line-height: 18px; color: var(--ink-faint); white-space: nowrap; }
+
+/* 提问卡（ask_user，./ask-card.js）：白底卡，上面一行问题（14 号深色），下面一排选项（跟对话区的按钮一个样子，能换行，点的地方不矮于 28），
+   最下面一行 12 号灰字。答过了：点的那个加深，别的灰着不能点 */
+.askcard {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px 14px;
+  background: var(--card); border-radius: var(--radius); box-shadow: 0 1px 4px rgba(34, 32, 28, .08);
+}
+.askcard .aq { font-size: 14px; line-height: 22px; color: var(--ink); word-break: break-word; }
+.askcard .btns { flex-wrap: wrap; margin-top: 0; }
+.askcard .btns button { min-height: 28px; max-width: 100%; text-align: left; word-break: break-word; cursor: pointer; }
+.askcard .btns button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.askcard .btns button[disabled] { color: var(--ink-faint); cursor: default; }
+.askcard .btns button[disabled]:hover { border-color: var(--line); }
+.askcard .btns button.picked { background: var(--ink); border-color: var(--ink); color: var(--paper); font-weight: 500; }
+.askcard .ahint { font-size: 12px; line-height: 18px; color: var(--ink-faint); }
 
 /* 装不装确认卡：白底 1px 细线圆角 8，内边距 12/14，竖向间距 8；
    四行「56 宽次色标签 + 12px 行高 19 的内容」，底下一排按钮间距 8 */
@@ -354,7 +478,7 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 .install .bad { color: var(--red); }
 .install .ibtns { display: flex; align-items: center; gap: 8px; }
 .install .ibtns .yes {
-  padding: 5px 14px; border-radius: var(--radius-sm);
+  padding: 5px 14px; border: 1px solid var(--ink); border-radius: var(--radius-sm);
   background: var(--ink); color: var(--paper); font-size: 12px; font-weight: 500; line-height: 14px;
 }
 .install .ibtns .no {
@@ -375,13 +499,13 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 .perm pre {
   margin: 6px 0 0; padding: 8px 10px; max-height: 160px; overflow: auto;
   background: var(--paper); border-radius: var(--radius-sm);
-  font: 11px/16px Consolas, "Cascadia Mono", monospace; color: var(--ink);
+  font: 12px/18px Consolas, "Cascadia Mono", monospace; color: var(--ink);
   white-space: pre-wrap; word-break: break-all;
 }
-.perm .pnote { font-size: 11px; line-height: 14px; color: var(--ink-faint); }
+.perm .pnote { font-size: 12px; line-height: 18px; color: var(--ink-faint); }
 .perm .pbtns { display: flex; align-items: center; gap: 8px; }
 .perm .pbtns .once {
-  padding: 5px 14px; border-radius: var(--radius-sm);
+  padding: 5px 14px; border: 1px solid var(--ink); border-radius: var(--radius-sm);
   background: var(--ink); color: var(--paper); font-size: 12px; font-weight: 500; line-height: 14px;
 }
 .perm .pbtns .always {
@@ -395,7 +519,7 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 
 /* 输入框上方那一条：报错是红色横幅（浅红底、红字，下面一排按钮）；
    提示是灰色一行，右边一个 ×。末尾那截灰色小字是错误码 */
-#banner { flex: none; margin: 0 12px 6px; padding: 8px 12px; border-radius: var(--radius); font-size: 13px; line-height: 18px; }
+#banner { flex: none; margin: 0 12px 6px; padding: 8px 12px; border-radius: var(--radius); font-size: 14px; line-height: 20px; }
 #banner.block { background: var(--red-soft); color: var(--red); }
 #banner.notice { display: flex; align-items: flex-start; gap: 8px; padding: 2px 4px 2px 4px; color: var(--ink-soft); }
 #banner.notice .btext { flex: 1; min-width: 0; }
@@ -419,7 +543,7 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 #tags.expanded { flex-wrap: wrap; align-content: flex-start; row-gap: 6px; overflow-x: hidden; overflow-y: auto; }
 .tag {
   display: flex; align-items: center; gap: 4px; max-width: 160px; height: 26px; padding: 0 8px;
-  background: var(--card); border: 1px solid var(--line); border-radius: 12px; font-size: 12px; line-height: 18px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); font-size: 12px; line-height: 18px;
 }
 .tag .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag:hover { border-color: var(--ink-faint); }
@@ -434,7 +558,7 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 .tag .tic svg { display: block; }
 .tag .tword { display: flex; flex-direction: column; gap: 0; min-width: 0; align-items: flex-start; }
 .tag .tword .nm { font-size: 12px; line-height: 14px; font-weight: 500; max-width: 120px; }
-.tag .tword .sub { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; line-height: 12px; color: var(--ink-soft); }
+.tag .tword .sub { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--ink-soft); }
 /* 收不下的那份（类型不认、太大）：灰着，两行小字（名字 + 原因），跟贴的长文字一样高；还能点开去掉 */
 .tag.off { opacity: .55; height: 38px; padding: 4px 10px; border-radius: var(--radius); }
 /* 「+N」和「收起」：跟小签一样的框，字是灰的；点击区至少 32×24，键盘 Tab 能到、回车空格能点 */
@@ -531,7 +655,7 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 }
 #dropmask .zone {
   flex: 1; display: flex; align-items: center; justify-content: center;
-  border: 1.5px dashed rgba(95, 90, 82, .45); border-radius: 12px; transition: border-color .12s, background-color .12s;
+  border: 1.5px dashed rgba(95, 90, 82, .45); border-radius: var(--radius); transition: border-color .12s, background-color .12s;
 }
 #dropmask .zone b {
   font-size: 14px; font-weight: 500; color: var(--ink); pointer-events: none;
@@ -546,6 +670,10 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
 #panel.closed { transform: translateY(-16px); opacity: 0; clip-path: inset(0 0 100% 0); }
 #panel.enter { animation: win-drop 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 #panel.leave { animation: win-up 180ms cubic-bezier(0.4, 0, 1, 1) both; }
+/* 右边面板跟着对话那块一起垂下来、收上去 */
+#panel.closed + #side { transform: translateY(-16px); opacity: 0; clip-path: inset(0 0 100% 0); }
+#panel.enter + #side { animation: win-drop 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+#panel.leave + #side { animation: win-up 180ms cubic-bezier(0.4, 0, 1, 1) both; }
 @keyframes win-drop {
   0% { transform: translateY(-16px); opacity: 0; clip-path: inset(0 0 100% 0); }
   46% { opacity: 1; }
@@ -557,7 +685,7 @@ button { font: inherit; cursor: pointer; color: inherit; background: none; borde
   100% { transform: translateY(-12px); opacity: 0; clip-path: inset(0 0 100% 0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  #panel.enter, #panel.leave { animation: none; }
+  #panel.enter, #panel.leave, #panel.enter + #side, #panel.leave + #side { animation: none; }
   #inputwrap.grow, #inputwrap.shrink { transition: none; }
   #inputwrap.grow #chiprow, #inputwrap.shrink #chiprow { animation: none; }
   /* 减少动画：转圈不转了，变成一个同色的小圆点 */

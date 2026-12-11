@@ -1,7 +1,8 @@
 // 这一页跑在沙箱渲染进程里，引不了带 node 模块的 first.mjs；
 // 「能不能点」这条小规矩在这里照 first.mjs 的 canSubmit 再写一份，主进程那边也会再拦一遍。
 import { paint, t } from '../copy/copy.mjs'
-import { createCodeBoxes } from '../settings/code-boxes.js'
+import { createCodeBoxes, looksLikeCode } from '../settings/code-boxes.js'
+import { createDemo } from './demo.js'
 
 // 页面里写死的字换成文案表里的那一份（窗口第一次显示前调一次）
 paint(document)
@@ -13,6 +14,8 @@ function canSubmit(key, busy) {
 }
 
 const boot = await window.byok.boot()
+// 设置 · 关于「再看一遍新手引导」开的窗：只放「快速使用」（../byok/shell.mjs 的 replayIntro）
+const REPLAY = new URLSearchParams(location.search).get('view') === 'replay'
 
 function show(id) {
   for (const section of document.querySelectorAll('#wizard > section')) section.hidden = section.id !== id
@@ -23,10 +26,11 @@ function showHint(hint) {
   document.querySelector('#hint').textContent = hint || boot.hint
 }
 
-// 任何一种选成了：去第三页「这样用就行」。小岛开场等点「开始用」再放
+// 任何一种选成了：去第三页「快速使用」，小动画从第 1 步播起。小岛开场等点「开始用」再放
 async function toIntro(message) {
   document.querySelector('#ok').textContent = message || ''
   show('intro')
+  setStep(0)
 }
 
 // 结果行下面能展开的「详情」：服务商回的原话（英文、request_id）收在里面，第一眼只看人话那句
@@ -55,7 +59,7 @@ function bindSubmit(button, input, result, run) {
     if (!canSubmit(current(), button.dataset.busy === '1')) return
     button.dataset.busy = '1'
     refresh()
-    if (result) { result.textContent = t('firstRun.testing'); showDetail(result, '') }
+    if (result) { result.classList.remove('bad'); result.textContent = t('firstRun.testing'); showDetail(result, '') }
     try {
       await run()
     } finally {
@@ -103,14 +107,42 @@ function initAbout() {
   document.querySelector('#about-privacy').addEventListener('click', () => window.byok.openPrivacy())
 }
 
+// 第二页底下那句「已配好：…」和「下一步」：照 boot 里配好了没有
+function markModel() {
+  document.querySelector('#model-done').textContent = boot.ready === true ? boot.done || '' : ''
+  document.querySelector('#model-next').disabled = boot.ready !== true
+}
+
+// 快速使用点「‹ 上一步」退回第二页：再问一遍配好了没有（刚登的通行证、测通的密钥、存好的自定义都算），
+// 配好了「下一步」能点、直接回快速使用，不用重新同意须知、重新输码；上回试错留下的红字和详情清掉
+async function backToModel() {
+  show('model')
+  const result = document.querySelector('#deepseek-result')
+  result.textContent = ''
+  showDetail(result, '')
+  const now = await window.byok.boot().catch(() => null)
+  if (now) Object.assign(boot, { ready: now.ready, done: now.done })
+  markModel()
+}
+
 // 第二步：推荐一块 + 其他方式三块
 function initModel() {
   const input = document.querySelector('#deepseek-key')
   const result = document.querySelector('#deepseek-result')
   bindSubmit(document.querySelector('#deepseek-test'), input, result, async () => {
+    // 贴进来的是体验码：不拿去当密钥试，带去通行证（须知 → 输码那屏，码替她填好）
+    if (looksLikeCode(input.value)) {
+      pendingCode = input.value
+      input.value = ''
+      result.textContent = '' // 不是在测密钥：「测试中…」别留着，从须知页返回时第二屏是干净的
+      document.querySelector('#pass-code-note').hidden = false
+      await openPass()
+      return
+    }
     const back = await window.byok.saveDeepseek(input.value)
     if (!back.ok) {
       result.textContent = back.message
+      result.classList.add('bad') // 没成：红字一句，不是灰色小字（12-10 李老师）
       showDetail(result, back.detail)
       return
     }
@@ -120,10 +152,13 @@ function initModel() {
   document.querySelector('#deepseek-guide').addEventListener('click', () => showGuide('deepseek', 'model'))
   document.querySelector('#to-pass').addEventListener('click', () => openPass())
   document.querySelector('#model-prev').addEventListener('click', () => show('about'))
-  // 已经有能用的模型（升级上来的、或者回到这一页）：「下一步」直接去第三页
-  const next = document.querySelector('#model-next')
-  next.disabled = boot.ready !== true
-  next.addEventListener('click', () => { if (boot.ready === true) void toIntro('') })
+  // 已经有能用的模型（升级上来的、或者快速使用退回来的）：说一句配好了哪个，「下一步」直接去第三页（顶上那句照旧留着）
+  markModel()
+  document.querySelector('#model-next').addEventListener('click', () => {
+    if (boot.ready !== true) return
+    show('intro')
+    setStep(0)
+  })
   // 自己配置：在这个窗口里配，不再另开窗
   document.querySelector('#to-custom').addEventListener('click', () => show('custom'))
   document.querySelector('#guide-back').addEventListener('click', (event) => {
@@ -133,6 +168,8 @@ function initModel() {
 
 // 桌伴通行证：先看须知，全文滚到底才能勾，勾了才能「同意，继续」
 let termsLoaded = false
+// 第二屏密钥框里认出来的体验码（12-10 李老师 P0）：同意须知以后不走扫码，直接进输码那屏、替她填好
+let pendingCode = ''
 async function openPass() {
   show('pass')
   if (termsLoaded) return
@@ -155,7 +192,12 @@ function checkScrolled() {
 function initPass() {
   const agree = document.querySelector('#pass-agree')
   const go = document.querySelector('#pass-continue')
-  document.querySelector('#pass-back').addEventListener('click', () => show('model'))
+  document.querySelector('#pass-back').addEventListener('click', () => {
+    // 退回第二屏：密钥框里认出来的那个码不用了，须知页顶上那句也收掉（不然下次从「其他方式」进来还挂着）
+    pendingCode = ''
+    document.querySelector('#pass-code-note').hidden = true
+    show('model')
+  })
   document.querySelector('#pass-terms').addEventListener('scroll', checkScrolled)
   agree.addEventListener('change', () => { go.disabled = !agree.checked })
   // 同意以后：服务器开关开着先微信扫码（底下能换成输码）；关着（小程序还没发布）、问不到就直接输体验码
@@ -164,6 +206,13 @@ function initPass() {
     go.disabled = true
     const cfg = await window.byok.passConfig().catch(() => null)
     go.disabled = !agree.checked
+    if (pendingCode) {
+      show('code')
+      boxes.set(pendingCode)
+      pendingCode = ''
+      boxes.focus()
+      return
+    }
     if (cfg && cfg.wechatLogin === true) openWechat()
     else { show('code'); boxes.focus() }
   })
@@ -180,6 +229,7 @@ function initPass() {
     const back = await window.byok.passLogin(input.value)
     if (!back.ok) {
       result.textContent = back.message
+      result.classList.add('bad') // 没成：红字一句，不是灰色小字（12-10 李老师）
       return
     }
     boxes.clear()
@@ -281,6 +331,7 @@ function initCustom() {
     const back = await window.byok.probeCustom(sent)
     last = { mark: JSON.stringify(sent), ok: back?.ok === true }
     result.textContent = (back && back.message) || t('probe.failFirst')
+    result.classList.add('bad') // 没成：红字一句，不是灰色小字（12-10 李老师）
     showDetail(result, back?.ok === true ? '' : back?.detail)
   })
   // 保存不测，结果行上不写「测试中…」
@@ -292,6 +343,7 @@ function initCustom() {
     const back = await window.byok.saveCustom(sent, tested)
     if (!back || !back.ok) {
       result.textContent = (back && back.message) || t('common.saveFailed')
+      result.classList.add('bad') // 没成：红字一句，不是灰色小字（12-10 李老师）
       return
     }
     document.querySelector('#c-key').value = ''
@@ -299,14 +351,57 @@ function initCustom() {
   })
 }
 
-// 「开始用」：放小岛开场（滑下来冒「你好，我是桌伴」），关窗
+// 第三页「快速使用」：一步一个小动画，一句话、一排小圆点。点「下一步」往后看，小圆点能跳；
+// 看到最后一步「开始用」才能点。「跳过」跟「开始用」一样：放小岛开场（滑下来冒「你好，我是桌伴」），关窗
+const STEP_LINES = ['firstRun.howStep1', 'firstRun.howStep2', 'firstRun.howStep3', 'firstRun.howStep4', 'firstRun.howStep5', 'firstRun.howStep6']
+let demo = null
+let seen = 0
+function setStep(g) {
+  if (!demo) return
+  seen = Math.max(seen, g)
+  document.querySelector('#step-line').textContent = t(STEP_LINES[g] || STEP_LINES[0])
+  for (const dot of document.querySelectorAll('#dots button')) {
+    if (Number(dot.dataset.g) === g) dot.setAttribute('aria-current', 'step')
+    else dot.removeAttribute('aria-current')
+  }
+  const last = demo.groups - 1
+  const next = document.querySelector('#step-next')
+  next.hidden = g >= last
+  next.dataset.g = String(g + 1)
+  if (seen >= last) document.querySelector('#done').disabled = false
+  demo.play(g)
+}
 function initIntro() {
-  document.querySelector('#login-note').hidden = boot.loginOn !== true
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  demo = createDemo(document.querySelector('#demo'), { reduced })
+  const dots = document.querySelector('#dots')
+  for (let g = 0; g < demo.groups; g++) {
+    const dot = document.createElement('button')
+    dot.type = 'button'
+    dot.dataset.g = String(g)
+    dot.setAttribute('aria-label', t('firstRun.howDot', { n: g + 1 }))
+    dot.addEventListener('click', () => setStep(g))
+    dots.append(dot)
+  }
+  document.querySelector('#step-next').addEventListener('click', (event) => setStep(Number(event.currentTarget.dataset.g) || 0))
+  document.querySelector('#intro-prev').addEventListener('click', () => { demo.stop(); void backToModel() })
   const done = document.querySelector('#done')
-  done.addEventListener('click', async () => {
+  const skip = document.querySelector('#skip')
+  // 设置 · 关于「再看一遍」打开的（../byok/shell.mjs 的 replayIntro）：只看这段动画，看完关窗，不放小岛开场
+  if (REPLAY) {
+    done.textContent = t('tour.done')
+    done.addEventListener('click', () => window.byok.close())
+    skip.addEventListener('click', () => window.byok.close())
+    return
+  }
+  const begin = async () => {
     done.disabled = true
+    skip.disabled = true
+    demo.stop()
     try { showHint(await window.byok.playIntro()) } finally { window.byok.close() }
-  })
+  }
+  done.addEventListener('click', begin)
+  skip.addEventListener('click', begin)
 }
 
 initAbout()
@@ -314,4 +409,10 @@ initModel()
 initPass()
 initCustom()
 initIntro()
-if (boot.step === 'intro') show('intro')
+if (REPLAY) {
+  // 再看一遍：没有「已配好」那句、没有「上一步」（不往选模型走）
+  document.querySelector('#ok').hidden = true
+  document.querySelector('#intro-prev').hidden = true
+  show('intro')
+  setStep(0)
+} else if (boot.step === 'intro') { show('intro'); setStep(0) }

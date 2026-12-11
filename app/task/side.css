@@ -1,0 +1,131 @@
+/* 任务窗右边那块侧栏（0.5，12-08 照 Grok Bot 的侧栏定稿，./side-panel.js 画）：
+   宽 380（app/task/window.mjs 的 SIDE_W），米色底、白卡片；顶上齿轮和 ×，大头像和名字，两个页签「动态」「资料」。
+   预览时（body.with-preview）宽 600，整块留给主进程贴上去的预览视图。
+   点的地方都不小于 28×28；动的只有颜色和 transform。字号只用 12 / 14。 */
+#side {
+  position: absolute; top: 0; left: 528px; right: 12px; bottom: 26px;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--paper); border-left: 1px solid var(--line);
+  border-radius: 0 var(--radius-win) var(--radius-win) 0; box-shadow: var(--shadow-win);
+  clip-path: inset(-30px -30px -30px 0);
+}
+/* 预览时底下这块跟预览页同一个米色：预览视图圆角的边缘半透明，底下是白的就露一圈白边（12-10） */
+#side.previewing { background: var(--paper); }
+#side.previewing .shead { display: none; }
+#side .shead { flex: none; display: flex; align-items: center; padding: 8px 10px 0; } /* 齿轮、关闭跟对话顶栏的侧栏钮同一条中线（12-11 r10） */
+#side .sspace { flex: 1; }
+#side .sicon { flex: none; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius); }
+#side .sicon:hover, #side .sgear.on { background: var(--line); }
+#side .sicon img { display: block; pointer-events: none; }
+#side .sbody { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 16px 16px; }
+
+/* 齿轮点开：改名字和颜色（挂在齿轮下面的白卡）；16 个色块一行 8 个，最下面隔一道线是「删除这个伙伴」 */
+#side .sedit {
+  position: absolute; top: 46px; left: 10px; z-index: 30; width: 272px; padding: 10px;
+  display: flex; flex-direction: column; gap: 10px;
+  background: var(--card); border-radius: var(--radius-win); box-shadow: var(--shadow-pop);
+}
+#side .sedit[hidden] { display: none; }
+#side .sedit input { width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: var(--paper); font: 14px/20px var(--font); color: var(--ink); outline: none; }
+#side .sedit input:focus { box-shadow: inset 0 0 0 1px var(--ink); }
+#side .sswatches { display: grid; grid-template-columns: repeat(8, 28px); gap: 4px; }
+#side .sswatch { width: 28px; height: 28px; border-radius: 50%; border: 5px solid var(--card); background-clip: padding-box; }
+#side .sswatch.on { box-shadow: 0 0 0 1.5px var(--ink); }
+#side .sswatch:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: 0; }
+#side .sactions { display: flex; justify-content: flex-end; gap: 6px; }
+#side .sactions button { height: 30px; padding: 0 12px; border-radius: var(--radius-sm); font-size: 12px; }
+#side .ssave { background: var(--ink); color: var(--card); }
+#side .scancel { color: var(--ink-soft); }
+#side .scancel:hover { background: var(--paper); }
+/* 删东西的那个确认钮（定时任务、伙伴）：朱色底白字，跟「保存」的墨色分开 */
+#side .sdanger { background: #b4432d; color: #fff; }
+#side .sdanger:hover { background: #9c3826; }
+#side .sdrop { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+#side .sdrop[hidden] { display: none; }
+#side .sdrop .sactions { align-self: stretch; }
+#side .sdropbtn { height: 30px; margin-left: -8px; padding: 0 8px; border-radius: var(--radius-sm); font-size: 12px; line-height: 18px; color: #b4432d; }
+#side .sdropbtn:hover:not(:disabled) { background: var(--paper); }
+#side .sdropbtn:disabled { color: var(--ink-faint); cursor: default; }
+#side .sask, #side .snote { font-size: 12px; line-height: 18px; color: var(--ink); }
+#side .snote { color: var(--ink-faint); }
+
+/* 大头像和名字 */
+#side .shero { flex: none; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 6px 0 4px; }
+#side .shero .sname { font-size: 14px; line-height: 22px; font-weight: 500; color: var(--ink); }
+/* 两个页签：选中的那个垫一块圆角底 */
+#side .stabs { flex: none; display: flex; justify-content: center; gap: 6px; padding: 10px 0 6px; }
+#side .stab { height: 30px; padding: 0 14px; border-radius: 15px; font-size: 14px; line-height: 22px; color: var(--ink-soft); transition: background-color 120ms ease, color 120ms ease; }
+#side .stab:hover { color: var(--ink); }
+#side .stab.on { background: var(--line); color: var(--ink); font-weight: 500; }
+#side .spane { display: flex; flex-direction: column; gap: 8px; }
+#side .slabel { padding: 8px 4px 0; font-size: 12px; line-height: 18px; color: var(--ink-faint); }
+#side .sempty { padding: 4px 4px 0; font-size: 12px; line-height: 18px; color: var(--ink-faint); }
+#side .scard { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: var(--radius-win); background: var(--card); text-align: left; }
+
+/* 定时任务一行：钟 · 做什么 / 什么时候做 · × · 开关 */
+#side .sclock { flex: none; display: block; }
+#side .stexts { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#side .stitle { font-size: 14px; line-height: 22px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side .swhen { font-size: 12px; line-height: 18px; color: var(--ink-faint); }
+/* × 跟开关拉开（12-09 u3：原来只隔 6px，想拨开关手一偏就点到 ×）；点了也先问，不会一下就删 */
+#side .sdel { width: 28px; height: 28px; margin-right: 14px; opacity: .55; }
+#side .sdel:hover, #side .sdel:focus-visible { opacity: 1; background: var(--paper); }
+/* 关着的：字灰下去，时间留着（「每天 07:30 · 已暂停」） */
+#side .sroutine.off .stitle { color: var(--ink-soft); }
+#side .sroutine.off .sclock { opacity: .5; }
+/* 点了 ×：原地问「删掉这个定时任务？」，下面一行灰字是哪一条，右边取消 / 删除 */
+#side .sroutine.asking { gap: 8px 12px; flex-wrap: wrap; }
+#side .sroutine.asking .stexts { flex: 1 1 0; min-width: 0; }
+#side .saskrow { display: flex; gap: 8px; flex-basis: 100%; padding-left: 28px; }
+/* 放行过的一行：做什么 / 用过几次 · 右边「收回」；点了跟定时任务一样原地问，取消 / 收回另起一行靠左（这一行没有钟，不缩进） */
+#side .sgrant.asking { gap: 8px 12px; flex-wrap: wrap; }
+#side .sgrant .saskrow { padding-left: 0; }
+#side .sbtn { flex: none; height: 30px; padding: 0 12px; border-radius: var(--radius-sm); font-size: 12px; line-height: 18px; color: var(--ink-soft); }
+#side .sbtn:hover { background: var(--paper); color: var(--ink); }
+#side .sbtn.sdanger { color: #fff; }
+#side .sbtn.sdanger:hover { background: #9c3826; color: #fff; }
+#side .swhen { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side .shint { padding-top: 0; }
+/* 开关：跟设置窗同一套（app/settings/page.css 的 .switch）：32×18 的轨条，能点的地方扩到 44×32 */
+#side .switch { position: relative; flex: none; display: inline-block; width: 44px; height: 32px; margin: -7px -6px; }
+#side .switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+#side .switch .track { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 32px; height: 18px; border-radius: 9px; background: var(--line); pointer-events: none; transition: background-color 140ms ease; }
+#side .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--card); transition: transform 140ms var(--curve-out); }
+#side .switch input:checked + .track { background: var(--ink); }
+#side .switch input:checked + .track::after { transform: translateX(14px); }
+#side .switch input:focus-visible + .track { box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--ink-soft); }
+
+/* 工具：浏览器那张卡，右边一小块缩略图（里面它的小脑袋；在用时眼睛来回扫） */
+#side .stool { cursor: pointer; }
+#side .stool .stitle { flex: 1; }
+#side .sthumb { flex: none; width: 72px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius); background: var(--line); }
+#side .stool:hover .sthumb { background: #d9d3c6; }
+
+/* 资料：搜索框、筛选、分组的白卡（一行一份：类型小纸 · 名字） */
+#side .sfindbox { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); }
+#side .sfindbox:focus-within { border-color: var(--ink-faint); }
+#side .sfindbox img { flex: none; display: block; opacity: .7; }
+#side .sfindbox input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; font: 14px/22px var(--font); color: var(--ink); outline: none; }
+#side .sfilters { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
+/* 结果那一块只是个壳（打字时只换它里面），排版照旧跟着 .spane 走 */
+#side .sresults { display: contents; }
+#side .schip { height: 28px; padding: 0 12px; border-radius: 14px; background: var(--line); font-size: 12px; line-height: 18px; color: var(--ink-soft); }
+#side .schip:hover { color: var(--ink); }
+#side .schip.on { background: var(--ink); color: var(--card); }
+#side .sfiles { flex-direction: column; align-items: stretch; gap: 0; padding: 4px; }
+#side .sfile { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 8px; border-radius: var(--radius); text-align: left; }
+#side .sfile:hover { background: var(--paper); }
+#side .sfile .sname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 22px; color: var(--ink); }
+#side .cbadge {
+  --doc: #8f887d;
+  flex: none; position: relative; width: 18px; height: 22px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 2px;
+  border-radius: 2px; background: var(--doc); clip-path: polygon(0 0, 66% 0, 100% 26%, 100% 100%, 0 100%);
+  font-size: 12px; font-weight: 700; line-height: 12px; color: #fff; letter-spacing: -1px; transform: scale(.85);
+}
+#side .cbadge[data-kind="W"] { --doc: #2b579a; }
+#side .cbadge[data-kind="X"] { --doc: #217346; }
+#side .cbadge[data-kind="P"] { --doc: #c43e1c; }
+#side .cbadge[data-kind="PDF"], #side .cbadge[data-kind="MD"], #side .cbadge[data-kind="TXT"], #side .cbadge[data-kind="IMG"] { font-size: 0; }
+#side .cbadge[data-kind="PDF"] { --doc: #b30b00; }
+#side .smore { height: 32px; font-size: 12px; line-height: 18px; color: var(--ink-soft); border-radius: var(--radius); }
+#side .smore:hover { background: var(--paper); color: var(--ink); }

@@ -15,12 +15,15 @@ import {
   deepseekChoice,
   firstStep,
   guideView,
+  modelDone,
   needFirstRun,
+  saveCustom,
   saveDeepseek,
   saveZhipu,
   zhipuChoice,
   zhipuForm,
 } from '../../app/byok/first.mjs'
+import { resolveModel } from '../../app/models/resolve.mjs'
 
 // 假钥匙不以 sk- 开头
 const DEEPSEEK_KEY = 'demo-key-deepseek-value'
@@ -67,6 +70,28 @@ test('the wizard step follows the resolved model and the played intro', () => {
   assert.equal(needFirstRun({ ready: true, introPlayed: true }), false)
   assert.equal(needFirstRun({ ready: true, introPlayed: false }), true)
   assert.equal(needFirstRun({ ready: false, introPlayed: true }), true)
+})
+
+test('快速使用退回第二屏：认得出已经配好了哪个（没配好不说；DeepSeek、自己配置的名字、通行证）', async () => {
+  assert.equal(modelDone(null), '')
+  assert.equal(modelDone({ ok: false, code: 'Si101' }), '')
+  assert.equal(modelDone({ ok: true, route: 'sidepass', vendor: '桌伴通行证' }), '已配好：桌伴通行证')
+  const one = stage()
+  try {
+    assert.equal(modelDone(resolveModel({ files: one.files, keyring: one.keyring })), '', '新装的：DeepSeek 没填密钥')
+    await saveDeepseek({ files: one.files, keyring: one.keyring, key: DEEPSEEK_KEY, probe: async () => ({ ok: true, message: '通了。' }) })
+    assert.equal(modelDone(resolveModel({ files: one.files, keyring: one.keyring })), '已配好：DeepSeek 密钥')
+    const input = { name: '我的 Qwen', protocol: 'openai', baseUrl: 'https://x.example/v1', key: 'demo-key-qwen-value', modelId: 'qwen-max', contextWindow: '128000', maxOutput: '8192' }
+    assert.equal((await saveCustom({ files: one.files, keyring: one.keyring, input })).ok, true)
+    assert.equal(modelDone(resolveModel({ files: one.files, keyring: one.keyring })), '已配好：我的 Qwen')
+  } finally {
+    one.done()
+  }
+  // 页面：退回第二屏重新问一遍，配好了「下一步」能点，旧的红字清掉
+  const page = readFileSync(new URL('../../app/byok/page.js', import.meta.url), 'utf8')
+  assert.match(page, /'#intro-prev'\)\.addEventListener\('click', \(\) => \{ demo\.stop\(\); void backToModel\(\) \}\)/)
+  assert.match(page, /const now = await window\.byok\.boot\(\)/)
+  assert.match(page, /'#model-next'\)\.disabled = boot\.ready !== true/)
 })
 
 test('a submit button needs a key and must not be busy', () => {
@@ -212,7 +237,7 @@ test('saveDeepseek with an empty key sends nothing and answers Si101', async () 
       probe: (args) => probeDeepseek({ ...args, fetchImpl }),
     })
     assert.equal(back.ok, false)
-    assert.equal(back.message, '密钥未填写 · Si101 错误')
+    assert.equal(back.message, '密钥未填写')
     assert.equal(calls.length, 0, '空密钥一个请求都不发')
     assert.equal(one.keyring.has('deepseek'), false)
   } finally {
@@ -361,13 +386,13 @@ test('自己配置的「测试」：只测不存，缺什么先说，测不通�
   const seen = []
   const probe = async (args) => {
     seen.push(args)
-    return args.key === 'good-key-value' ? { ok: true, message: '测试成功' } : { ok: false, kind: 'key', message: '密钥不对，看看是不是复制全了 · Si401 错误', raw: 'Authentication Fails (request_id: r-1)' }
+    return args.key === 'good-key-value' ? { ok: true, message: '测试成功' } : { ok: false, kind: 'key', message: '密钥不对，看看是不是复制全了', raw: 'Authentication Fails (request_id: r-1)' }
   }
   const input = { protocol: 'anthropic', baseUrl: 'https://x.example/v1', key: 'good-key-value', modelId: 'm1', contextWindow: '128000', maxOutput: '8192' }
   assert.deepEqual(await probeCustom({ input, probe }), { ok: true, message: '测试成功', detail: '' })
   assert.deepEqual(seen[0], { protocol: 'anthropic', baseUrl: 'https://x.example/v1', key: 'good-key-value', model: 'm1' })
   // 第一眼一句人话，服务商的原话放 detail（页面收进能展开的「详情」）
-  assert.deepEqual(await probeCustom({ input: { ...input, key: 'bad-key-value' }, probe }), { ok: false, message: '密钥不对，看看是不是复制全了 · Si401 错误', detail: 'Authentication Fails (request_id: r-1)' })
+  assert.deepEqual(await probeCustom({ input: { ...input, key: 'bad-key-value' }, probe }), { ok: false, message: '密钥不对，看看是不是复制全了', detail: 'Authentication Fails (request_id: r-1)' })
   assert.deepEqual(await probeCustom({ input: { ...input, baseUrl: '' }, probe }), { ok: false, message: '请填写接口地址' })
   assert.equal(seen.length, 2, '缺地址不发请求')
   // 上下文、最大输出长度不预填（跟设置窗一样）：「测试」用不上这两个数，空着也能测；缺模型 ID 先说

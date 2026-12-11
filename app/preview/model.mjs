@@ -266,8 +266,9 @@ export const FIT_PADDING_SHEET = 56
 export const MAX_PAGES = 30
 // 先要第几页（马上能看的那一页；总页数这时才知道）
 export const FIRST_PAGES = 1
-// 往后一批要几页（一次最多 20 张是插件的上限）
-export const PAGE_BATCH = 19
+// 往后一批要几页：一页一页要，渲好一页就摆一页（原来一次要 19 页：Word、PPT 转一大批要等很久，
+// 中间什么都看不见，转失败了后面的页全没了）。插件一次最多 20 张，一页一次在上限里
+export const PAGE_BATCH = 1
 // 屏幕上真正需要的 dpi 超过这个数，才值得按 300 dpi 重渲
 export const SCREEN_DPI_BASE = 200
 
@@ -378,7 +379,9 @@ export function pageRange(from, to) {
 // 分页文档的后几页：一批一批往后要（同一时间只要一批），要到了交给 put 接在后面。
 // fetchPages(path, pages) 返回 { ok, images }。start 换一份看、stop 收掉以后，上一份还在路上的那一批
 // 回来了直接扔掉，也不再占着「正在要」：新那份马上从自己的第一批要起
-// （原来上一份的批次还没回来就换到另一份，新那份一直停在第 1 页）
+// （原来上一份的批次还没回来就换到另一份，新那份一直停在第 1 页）。
+// 一批要不到（回包不对、抛错）：交给 onFail（那一页写「没加载出来」给个重试），后面的照常往后要——
+// 原来一批失败就整份停下，后面的页一直空着也不说
 export function createPager(fetchPages) {
   let round = 0
   let pending = []
@@ -386,6 +389,7 @@ export function createPager(fetchPages) {
   let busy = -1
   let target = ''
   let put = () => {}
+  let fail = () => {}
   async function next() {
     if (busy === round || pending.length === 0) return
     const mine = round
@@ -396,16 +400,17 @@ export function createPager(fetchPages) {
     // 换了一份：这一批不要了；「正在要」现在归新那份管，这里不碰
     if (mine !== round) return
     busy = -1
-    if (!back || back.ok !== true) { pending = []; return }
-    put(back.images || [])
+    if (!back || back.ok !== true) fail(batch)
+    else put(back.images || [])
     await next()
   }
   return {
-    start(path, batches, onImages) {
+    start(path, batches, onImages, onFail) {
       round += 1
       target = String(path ?? '')
       pending = (Array.isArray(batches) ? batches : []).map((one) => (Array.isArray(one) ? one.slice() : one))
       put = typeof onImages === 'function' ? onImages : () => {}
+      fail = typeof onFail === 'function' ? onFail : () => {}
       return next()
     },
     stop() {

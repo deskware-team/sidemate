@@ -94,14 +94,15 @@ export function dropdownGroups(items, currentId, now = Date.now()) {
 }
 
 // 每条对话现在的状态：id → 'running'（在跑）、'unread'（在后台跑完了、还没回来看）、''（没有）
-// rows 是每条对话的样子：{ id, running, shown }。在眼前看着的算看过，不算 unread。
+// rows 是每条对话的样子：{ id, running, shown, unread }。在眼前看着的算看过；
+// 不在眼前的只有真在后台做完过一轮（unread）才算，光是「切走了」不算（0.5 的 bot 对话一直留着）
 export function statusMap(rows) {
   const out = {}
   for (const one of Array.isArray(rows) ? rows : []) {
     const id = String(one?.id ?? '')
     if (!id) continue
     if (one?.running === true) out[id] = 'running'
-    else if (one?.shown !== true) out[id] = 'unread'
+    else if (one?.shown !== true && one?.unread === true) out[id] = 'unread'
     else out[id] = ''
   }
   return out
