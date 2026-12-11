@@ -105,6 +105,16 @@ async function showGuide(which, backTo) {
 function initAbout() {
   document.querySelector('#start').addEventListener('click', () => show('model'))
   document.querySelector('#about-privacy').addEventListener('click', () => window.byok.openPrivacy())
+  // 伙伴按内容找文件的范围（0.5.1）：只在 Windows 上摆；勾掉一个就从范围里去掉，三个都勾掉就是不找（设置「能力」里随时能改）
+  const box = document.querySelector('#find-scope')
+  window.byok.findScopes().then((got) => {
+    if (!got?.supported) return
+    for (const input of box.querySelectorAll('input[data-place]')) {
+      input.checked = got.places?.[input.dataset.place] !== false
+      input.addEventListener('change', () => { void window.byok.findScopeSet(input.dataset.place, input.checked) })
+    }
+    box.hidden = false
+  }).catch(() => {})
 }
 
 // 第二页底下那句「已配好：…」和「下一步」：照 boot 里配好了没有
@@ -242,7 +252,15 @@ function initPass() {
 let wechatShown = false
 let wechatTimer = null
 let wechatRun = 0
+// 正在等的那一轮（拿到设备码以后才有）：主进程说登录上了，只认这一轮
+let wechatWaiting = -1
 function stopWechat() { clearTimeout(wechatTimer); wechatTimer = null; wechatRun++ }
+// 主进程那头等到绑好、凭据已经存好（byok:wechat-done）：不管这边还在不在问，往下走
+window.byok.onWechatDone(() => {
+  if (wechatWaiting !== wechatRun) return
+  stopWechat()
+  void toIntro('')
+})
 // 等小程序码图加载好（data: 图一般马上就好）；最多等 5 秒，加载不出来也往下走
 function imageReady(img, src) {
   return new Promise((resolve) => {
@@ -289,6 +307,7 @@ async function beginWechat() {
   steps.replaceChildren(...items.map((key) => { const li = document.createElement('li'); li.textContent = t(key); return li }))
   document.querySelector('#wx-code').textContent = s.code
   status.textContent = t('firstRun.wxWaiting')
+  wechatWaiting = run
   const every = Math.min(10, Math.max(2, s.interval || 3)) * 1000
   const tick = async () => {
     if (run !== wechatRun) return

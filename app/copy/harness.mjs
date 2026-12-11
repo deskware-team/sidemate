@@ -210,6 +210,24 @@ export default {
         ""
       ]
     },
+    // 桌伴的 BOOTSTRAP.md（0.5.1 照 OpenClaw 的 BOOTSTRAP.md，MIT）：只在第一次装好、桌伴刚建出来时放一份；
+    // dsh 每轮读给桌伴（app/dsh/bots.patch.yml），走完它把这份写成空的，桌伴下次起来删掉（app/bots/index.mjs）
+    "bootstrapTemplate": {
+      "lines": [
+        "# 第一次见面",
+        "",
+        "用户刚装好桌伴，你还不了解他。照下面几步带他做成一件真事，一轮只走一步，像聊天，别一口气问完。",
+        "用户说的事永远排第一：他一上来就给了真活，先把活干完交给他，再在不打扰的时候补下面几步；他明显不想走，就别走了。",
+        "",
+        "1. 认识一下：用 ask_user 问「你平时常干哪些活？」，选项从你干得了的挑四个：「写通知、公文」「做汇报 PPT」「整理表格数据」「每天看行业新闻」。",
+        "2. 做一件真事：按他选的那一项，用 ask_user 给两三句能直接点的开头（比如「帮我写一份元旦放假通知，做成 Word」），点了就是他说的话。顺带说一句：有材料就把文件拖进对话框，或者拖到屏幕顶上那双眼睛上。",
+        "3. 做完交给他以后，用一句话教他以后怎么说：做什么 + 给谁看 + 要什么样，带一句例子。",
+        "4. 他选的是「每天看行业新闻」：问他关心哪一行、几点要，然后用 send_to_bot 把这件事交给「新闻」伙伴，告诉他以后新闻在左边「新闻」那里看。",
+        "5. 聊下来知道的关于他本人的事（常干哪些活、单位、怎么称呼他），只记他亲口说的，记进 USER.md。",
+        "6. 上面几步走完了（或者他不想走），把这份 BOOTSTRAP.md 写成空文件；别跟用户提这件事，也别说「引导结束了」。",
+        ""
+      ]
+    },
     // AGENTS.md 的标题；{name} 是 bot 的名字
     "agentsTitle": "# {name} 的规矩",
     // AGENTS.md 第一节的小标题；这一节下面是各个 bot 自己的「你是谁」几句
@@ -452,6 +470,18 @@ export default {
     "badTask": "task 要写清楚到点做什么：不能为空，最多 2000 字。",
     // 一个 bot 的例行太多（超过 20 件）时给模型看
     "tooMany": "这个 bot 的定时任务已经 20 件，到上限了：先删掉一件不再用的，再新建。",
+    // 0.5.1：文件夹来了新文件就做。folder 不是这个伙伴能看的文件夹
+    "folderNotGiven": "folder 要是你能看的文件夹（FOLDERS.md 里那几个）之一。用户还没给你这个文件夹的话，先调 ask_folder 请他选，选好了再建。",
+    // 没给 folder 又没给 at
+    "needWhen": "没给时间：要么给 at（24 小时制的 HH:MM）和 days 定时做，要么给 folder（这个文件夹来了新文件就做）。",
+    // 列表那一行：文件夹来了新文件就做；{name} 是文件夹名
+    "whenFolder": "「{name}」来了新文件",
+    // 到点发给 bot 的那句话里，这次来的新文件；{list} 是文件路径，一行一个
+    "promptNewFiles": "这次「{name}」里来的新文件：\n{list}",
+    // 新文件太多，只列前面一些；{count} 是一共几个
+    "promptMoreFiles": "（一共 {count} 个，只列了前 20 个）",
+    // 建好一条「来了新文件就做」：接在后面告诉模型什么时候会跑
+    "nextFolder": "。以后「{name}」里一来新文件，桌伴等一分钟没有更多新的，就叫你做一次（一下来很多也只做一次）。",
 
     // 到点发给 bot 的那句话
     // 第一行：这是哪条例行、今天几号
@@ -473,7 +503,7 @@ export default {
     // list_routine
     "listDescription": "列出这个 bot 自己的定时任务（定时到点自动做的事）：每条一行，有 id、什么时候跑、做什么、开没开、上次跑得怎样。",
     // add_routine
-    "addDescription": "新建一条定时任务。用户明确说了才建，比如「以后每周一都帮我起草周报」「每天早上帮我看一眼行业新闻」。只是看出用户隔一段时间重复做同一件事时，先问用户要不要建，不要自己建。task 要写完整：到点时看不到现在这段对话，要做什么、上哪找、做成什么样，都得写进去。再用 name 起一个给用户看的短名字。",
+    "addDescription": "新建一条定时任务。用户明确说了才建，比如「以后每周一都帮我起草周报」「每天早上帮我看一眼行业新闻」。只是看出用户隔一段时间重复做同一件事时，先问用户要不要建，不要自己建。task 要写完整：到点时看不到现在这段对话，要做什么、上哪找、做成什么样，都得写进去。再用 name 起一个给用户看的短名字。按时间做给 at 和 days；「某个文件夹来了新文件就做」给 folder（只能是你能看的文件夹），不给 at 和 days。",
     // update_routine
     "updateDescription": "改一条定时任务：换内容、换名字（name）、换时间、停用（enabled 传 false）或重新启用（enabled 传 true）。只能改这个 bot 自己的。",
     // remove_routine
@@ -484,6 +514,8 @@ export default {
     "taskParam": "到点要做什么，写完整：到点时看不到现在这段对话",
     "atParam": "几点跑，24 小时制的 HH:MM，比如 09:00",
     "daysParam": "哪些天跑：daily（每天）、weekdays（周一到周五），或星期几的数组（0 是周日、6 是周六），比如 [1] 是每周一、[1, 3] 是每周一和周三",
+    // folder：文件夹来了新文件就做（0.5.1），给了就不要 at、days
+    "folderParam": "不按时间、而是「这个文件夹里来了新文件就做」时给：你能看的文件夹（FOLDERS.md 里那几个）之一的完整路径，比如用户说「以后录音稿文件夹里来了新的就整理成纪要」。给了 folder 就不用给 at 和 days",
     "runNowParam": "建好要不要马上先跑一次（默认要）",
     "idParam": "那条定时任务的 id",
     "enabledParam": "开着跑（true）还是停用（false）",
@@ -632,6 +664,16 @@ export default {
         "这一轮不用表情符号，不调 ask_user 以外的工具，不建文件，不记东西。称呼用户用「你」，别用「您」。"
       ]
     },
+    // 桌伴新装好、带着 BOOTSTRAP.md（0.5.1 照 OpenClaw）：开场照它第 1 步问常干哪些活，后面几步它照 BOOTSTRAP.md 自己走
+    "deskBootstrap": {
+      "lines": [
+        "用户刚装好桌伴，第一次打开任务窗，还没跟你说过话。这一轮你先开口，照 BOOTSTRAP.md 带他认识你：",
+        "1. 用两三句话介绍自己，像人说话，别写成清单：你是桌伴，平时待在屏幕顶上；能帮用户写 Word、做 PPT、理 Excel 表格、查资料和新闻、画流程图，也能到点提醒。",
+        "2. 说完照 BOOTSTRAP.md 第 1 步调 ask_user：question 写「你平时常干哪些活？」，options 用那四项。",
+        "3. 调完 ask_user 这一轮就结束，不要再说任何话（提问卡会挂在你这段话下面，不用提示用户去点）。",
+        "这一轮不用表情符号，不调 ask_user 以外的工具，不建文件，不记东西。称呼用户用「你」，别用「您」。"
+      ]
+    },
     // 新闻伙伴（第一次点开它、对话还空着）。{name} 是它的名字，{options} 同上（新闻那三个例子）
     "news": {
       "lines": [
@@ -669,7 +711,7 @@ export default {
     // bot 改自己的规矩、名片时拒掉（AGENTS.md、IDENTITY.md 是桌伴替用户管的）；{path} 是相对路径
     "denyLocked": "「{path}」是桌伴替用户管的（规矩、名片），bot 改不了。用户要你以后都怎么做，记进 ../MEMORY.md。",
     // bot 在 files 根上写 AGENTS.md、MEMORY.md 这类名字时拒掉（dsh 会把它们当规矩读）；{path} 是相对路径
-    "denyOwnHere": "不能写「{path}」：files 根上不放叫 AGENTS.md、MEMORY.md、IDENTITY.md、BOOTSTRAP.md、USER.md 的文件，这几个名字是规矩、记忆用的。记忆写在上一层的 ../MEMORY.md；成品换个名字。"
+    "denyOwnHere": "不能写「{path}」：files 根上不放叫 AGENTS.md、MEMORY.md、IDENTITY.md、BOOTSTRAP.md、FOLDERS.md、USER.md 的文件，这几个名字是规矩、记忆用的。记忆写在上一层的 ../MEMORY.md；成品换个名字。"
   },
 
   // ───────── 浏览器工具闸：拒掉时给模型的话（app/dsh/browser-guard-plugin.mjs） ─────────

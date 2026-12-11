@@ -710,9 +710,6 @@ function bind() {
     if (!document.hasFocus()) return
     if (inputOpen && !els.input.value.trim()) setInputOpen(false)
   })
-  // 输入法组字的时候告诉主进程，别把任务窗往最前面提（会盖住候选框）。挂在整页上：历史里那两个搜索框打中文也算
-  document.addEventListener('compositionstart', () => bridge?.composing?.(true))
-  document.addEventListener('compositionend', () => bridge?.composing?.(false))
   addEventListener('pointerdown', (event) => {
     // 点胶囊自己不算「点外面」：下拉的开关交给胶囊的点击处理
     if (!els.wherebtn.contains(event.target)) historyView.outside(event.target)

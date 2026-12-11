@@ -29,7 +29,8 @@ const RETRY_WAIT_MS = 60 * 1000
 export const MAX_ROUTINES_PER_BOT = 20
 
 // nameOf(botId)：伙伴叫什么（list_routines 说别的伙伴名下还有几条时用；不给就只说条数）
-export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () => {}, timerMax = TIMER_MAX_MS, exists = () => true, nameOf = null } = {}) {
+// canWatch(botId, folder)：这个文件夹是不是这个伙伴能看的（「来了新文件就做」只认这几个，0.5.1）
+export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () => {}, timerMax = TIMER_MAX_MS, exists = () => true, nameOf = null, canWatch = () => false } = {}) {
   const callRun = typeof run === 'function' ? run : async () => ({})
   // 这个 bot 的文件夹还在不在：不在就到点跳过
   const botExists = typeof exists === 'function' ? exists : () => true
@@ -138,6 +139,7 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
       task: String(fields.task ?? '').trim(),
       at: formatAt(fields.at),
       days: normalizeDays(fields.days),
+      folder: fields.folder,
       enabled: fields.enabled !== false,
       catchUp: fields.catchUp !== false,
       notify: fields.notify !== false,
@@ -164,11 +166,12 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
     if (patch.name !== undefined) next.name = routineName(patch.name)
     if (patch.at !== undefined) next.at = formatAt(patch.at)
     if (patch.days !== undefined) next.days = normalizeDays(patch.days)
+    if (patch.folder !== undefined) next.folder = patch.folder
     if (patch.enabled !== undefined) next.enabled = patch.enabled !== false
     if (patch.catchUp !== undefined) next.catchUp = patch.catchUp !== false
     if (patch.notify !== undefined) next.notify = patch.notify !== false
     next.updatedAt = new Date(now()).toISOString()
-    current.routines[index] = next
+    current.routines[index] = normalizeRoutine(next)
     // 改了时间、星期或者开关：不算错过，从改完这一刻起算（不然马上补跑一遍）
     const changed = next.at !== before.at
       || JSON.stringify(next.days) !== JSON.stringify(before.days)
@@ -258,7 +261,7 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
   // 跑一次：开始先写一行 running，结束再写一行最终的，读的时候以后一行为准。
   // dueAt 是这次对应哪个到点时刻：上一次还没做完又到点，就记 missed，不重叠调 run。
   // manual 是「马上跑一次」：那次不吃掉当天正常到点的那次，也不往前推 lastRuns。
-  async function startRun(routine, dueAt, note, { manual = false } = {}) {
+  async function startRun(routine, dueAt, note, { manual = false, files = [] } = {}) {
     try {
       const busy = inflight.get(routine.id)
       if (busy) {
@@ -293,7 +296,7 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
       let result = {}
       let pending = null
       try {
-        result = (await callRun(routine, { runId, day, outputDir: outputDirOf(routine, day) })) ?? {}
+        result = (await callRun(routine, { runId, day, outputDir: outputDirOf(routine, day), files })) ?? {}
       } catch (error) {
         result = { error: error?.message || String(error) }
       } finally {
@@ -340,11 +343,14 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
   }
 
   // 马上跑一次，不改下次到点的时间，也不吃掉当天正常到点的那次。
-  function runNow(id) {
+  // files：「来了新文件就做」这一次来的新文件（写进发给伙伴的那句话，0.5.1）
+  function runNow(id, { files = [] } = {}) {
     const routine = get(id)
     if (!routine || inflight.has(routine.id)) return Promise.resolve(null)
-    return enqueue(routine.botId, () => startRun(routine, now(), '', { manual: true }))
+    return enqueue(routine.botId, () => startRun(routine, now(), '', { manual: true, files }))
   }
+  // 这一条正在跑吗（盯文件夹那头看：在跑就先攒着，跑完再交）
+  const running = (id) => inflight.has(String(id ?? ''))
 
   // ───────── 到点 ─────────
 
@@ -516,7 +522,7 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
     }
   }
 
-  const api = { list, get, add, update, remove, runsOf, lastRun, runNow, nextDue, start, wake, stop }
-  const tools = createRoutineTools(api, { nameOf })
+  const api = { list, get, add, update, remove, runsOf, lastRun, runNow, running, nextDue, start, wake, stop }
+  const tools = createRoutineTools(api, { nameOf, canWatch })
   return { ...api, routineTools: tools.routineTools, callRoutineTool: tools.callRoutineTool }
 }

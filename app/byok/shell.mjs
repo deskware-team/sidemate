@@ -20,9 +20,11 @@ import { stack } from '../main/stack.mjs'
 import { taskbarIcon } from '../main/app-id.mjs'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { loginSidepass, saveSidepass } from '../models/sidepass-login.mjs'
-import { deviceIdentity, fetchConfig, fetchQuota, passHeaders, wechatPoll, wechatStart } from '../models/sidepass-account.mjs'
+import { deviceIdentity, fetchConfig, fetchQuota, passHeaders, wechatStart } from '../models/sidepass-account.mjs'
+import { wechatWaiter } from '../models/wechat-wait.mjs'
 import { normalizeCode, passDoneText } from '../models/sidepass.mjs'
-import { dataPaths } from '../paths.mjs'
+import { appPaths, dataPaths } from '../paths.mjs'
+import { DEFAULT_PLACES, defaultScopes, loadFindScopes, placePath, saveFindScopes } from '../files/scopes.mjs'
 import { noteFirstRun } from '../usage/counts.mjs'
 import { app } from 'electron'
 
@@ -160,6 +162,27 @@ function bind() {
   })
   // 第一页底下的《隐私与使用声明》：开设置窗「关于」页里的那一篇（不是关于页首页）
   ipcMain.handle('byok:open-privacy', () => openSettings('about', { doc: 'PRIVACY.md' }))
+  // 第一屏「伙伴可以按内容找你电脑里的文件」那三个勾（0.5.1，app/files/scopes.mjs）：现在勾着哪几个、勾上 / 勾掉一个
+  const findDefaults = () => defaultScopes((place) => app.getPath(place))
+  ipcMain.handle('byok:find-scopes', () => {
+    if (process.platform !== 'win32') return { supported: false }
+    const list = loadFindScopes(appPaths().ability, findDefaults().paths).map((one) => one.toLowerCase())
+    const places = {}
+    for (const place of DEFAULT_PLACES) {
+      const path = placePath((one) => app.getPath(one), place).toLowerCase()
+      places[place] = Boolean(path) && list.includes(path)
+    }
+    return { supported: true, places }
+  })
+  ipcMain.handle('byok:find-scope-set', (_event, place, on) => {
+    if (!DEFAULT_PLACES.includes(place)) return false
+    const path = placePath((one) => app.getPath(one), place)
+    if (!path) return false
+    const file = appPaths().ability
+    const list = loadFindScopes(file, findDefaults().paths).filter((one) => one.toLowerCase() !== path.toLowerCase())
+    saveFindScopes(file, on === true ? [...list, path] : list)
+    return true
+  })
   // DeepSeek：先测后存，钥匙只在主进程过手，不回传页面
   ipcMain.handle('byok:save-deepseek', (_event, key) =>
     Promise.resolve(saveDeepseek({ files: modelFiles(), keyring: openKeyring(), key, probe: probeDeepseek })).then(chose('deepseek')),
@@ -189,21 +212,26 @@ function bind() {
   ipcMain.handle('byok:wechat-start', async () => {
     const back = await wechatStart({ device: deviceIdentity(dataPaths().device), version: app.getVersion() })
     if (!back.ok) return back
+    // 等绑好在主进程里做（app/models/wechat-wait.mjs）：页面那头停了也照等。
+    // 小程序那边绑好了：拿到这台电脑的凭据，跟体验码一样存成通行证（凭据只在主进程过手），再叫页面往下走
+    wechatWaiter.watch(back, {
+      onBound: (key) => {
+        const saved = saveSidepass({ files: modelFiles(), keyring: openKeyring(), key, name: t('firstRun.passTitle') })
+        if (!saved.ok) return { ok: false }
+        agreePass()
+        noteFirst('model', 'sidepass')
+        return { ok: true }
+      },
+      onDone: (status) => { if (status === 'bound' && firstWin && !firstWin.isDestroyed()) firstWin.webContents.send('byok:wechat-done') },
+    })
     // 小程序码拿不到（个人主体小程序还没认证，服务器回 null）：用随包那张固定的小程序码，扫进去手动输设备码
     let fallbackQr = ''
     try { fallbackQr = `data:image/png;base64,${readFileSync(join(dir, '..', 'assets', 'wxacode.png')).toString('base64')}` } catch { fallbackQr = '' }
-    return { ...back, fallbackQr }
+    const { poll: _token, ...view } = back
+    return { ...view, fallbackQr }
   })
-  // 小程序那边绑好了：拿到这台电脑的凭据，跟体验码一样存成通行证（凭据只在主进程过手）
-  ipcMain.handle('byok:wechat-poll', async (_event, poll) => {
-    const back = await wechatPoll({ poll })
-    if (back.status !== 'bound') return { status: back.status }
-    const saved = saveSidepass({ files: modelFiles(), keyring: openKeyring(), key: back.key, name: t('firstRun.passTitle') })
-    if (!saved.ok) return { status: 'other' }
-    agreePass()
-    noteFirst('model', 'sidepass')
-    return { status: 'bound' }
-  })
+  // 页面只问主进程现在怎样了（不联网）
+  ipcMain.handle('byok:wechat-poll', () => ({ status: wechatWaiter.status() }))
   // 自己配置：表单直接在首次运行这一页。「测试」只测不存；
   // 「保存」测没测通都存、设为默认（跟设置窗同一套），tested 是页面上最后一次测试的结果
   ipcMain.handle('byok:probe-custom', (_event, input) => probeCustom({ input, probe: probeEndpoint }))

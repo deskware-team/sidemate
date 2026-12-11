@@ -121,6 +121,15 @@ export function routesYaml(catalog, options) {
       policies.push({ provider: entry.id, model: model.id, headroomTokens: headroom })
     }
   }
+  // 空壳线路（ghosts）：清单里已经没有的线路（退出了通行证）照样登记一条，不带请求头，钥匙变量也没人填。
+  // dsh 接老会话时要先找回上一轮用的那条线路，找不到就回 Internal error（no adapter registered for provider），
+  // 任务窗报「这一步没做成」（12-11 退出通行证、换 DeepSeek 接着说）。有这个壳就接得上，接上马上切到现在选的模型。
+  for (const entry of Array.isArray(options?.ghosts) ? options.ghosts : []) {
+    if (!entry || entry.kind !== 'custom' || taken.has(entry.id)) continue
+    if (!Array.isArray(entry.models) || entry.models.length === 0) continue
+    taken.add(entry.id)
+    routes.push(...customLines({ ...entry, pass: false }, null))
+  }
   const providers = routes.length === 0 ? ['    providers: {}'] : ['    providers:', ...routes]
   const lines = [
     '# 由模型清单生成的路线配置：覆盖的是 pi-ai 的整行 config。',

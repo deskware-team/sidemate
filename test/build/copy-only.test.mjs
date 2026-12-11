@@ -217,7 +217,7 @@ export function fileHits(rel, root = ROOT) {
 
 // 不是文案：错误码用哪句停下来的话、哪一级
 const META = new Set(['stop', 'level'])
-const NAMES = ['errors', 'status', 'harness', 'ui-desk', 'ui-settings', 'ui-windows']
+const NAMES = ['errors', 'status', 'harness', 'harness-files', 'ui-desk', 'ui-settings', 'ui-windows']
 const bookSource = (name) => fs.readFileSync(path.join(ROOT, 'app', 'copy', `${name}.mjs`), 'utf8')
 
 // 文案文件里的每个键：路径（不含最外层）和它在第几行
@@ -323,7 +323,7 @@ test('app/copy：说明写在注释里，不当成字段（where、todo、_ 这�
 
 test('app/copy：同一句话只留一条（一样的用 @键 指过去）', () => {
   const byText = new Map()
-  for (const one of copyTexts(['errors', 'status', 'harness', 'ui-desk', 'ui-settings', 'ui-windows'])) {
+  for (const one of copyTexts(['errors', 'status', 'harness', 'harness-files', 'ui-desk', 'ui-settings', 'ui-windows'])) {
     const list = byText.get(one.text) || []
     list.push(one.key)
     byText.set(one.text, list)

@@ -5,7 +5,9 @@ import { SLEEPY } from './eyes.mjs'
 
 // 页面状态 → 神情。判的顺序就是列的顺序：拖着最优先，再接文件、睡觉、醒来、干活、结果，最后待命。
 // mode / phase 是任务那边的状态字；scene 'tray' = 文件拿到小岛上方等松手；waking = 刚被弄醒还在醒。
-export function poseFor({ mode, phase, scene, sleep, waking, drag } = {}) {
+// doneShown：伙伴回完了（done）那一下庆祝（眼睛放大、不一样大，再收成 ^ ^）演过了，回平时的圆眼，只留红点。
+// 12-11：0.5.0 把「做完了」改成一直亮着的「有新消息」，庆祝的表情就一直挂着，看着像一只眼睛大一号
+export function poseFor({ mode, phase, scene, sleep, waking, drag, doneShown = false } = {}) {
   if (drag) return 'drag'
   if (scene === 'tray') return 'expect'
   if (sleep === 'asleep') return 'asleep'
@@ -13,7 +15,7 @@ export function poseFor({ mode, phase, scene, sleep, waking, drag } = {}) {
   if (waking) return 'wake'
   if (mode === 'work') return phase === 'write' || phase === 'think' ? phase : 'read'
   if (mode === 'look' || mode === 'confirm') return 'look'
-  if (mode === 'done') return 'done'
+  if (mode === 'done') return doneShown ? 'idle' : 'done'
   if (mode === 'fail') return 'fail'
   return 'idle'
 }

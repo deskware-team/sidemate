@@ -330,6 +330,18 @@ details.detail p { word-break: break-all; user-select: text; }
   cursor: pointer; vertical-align: baseline;
 }
 #page-caps .side { display: flex; align-items: center; gap: 12px; }
+/* 「找文件的范围」小窗（0.5.1）：行的样子照能力页那几行（小窗挂在 body 上，#page-caps 的规则够不着，照抄一份） */
+.dialog.scope-dialog { width: 480px; }
+.dialog.scope-dialog .dialog-title { margin: 0; font-size: var(--fs-row); font-weight: 500; line-height: 22px; color: var(--ink); }
+.dialog.scope-dialog .scope-hint { margin: 0; font-size: var(--fs-small); line-height: 18px; color: var(--sub); }
+.dialog.scope-dialog .scope-why { margin: 0; font-size: var(--fs-small); line-height: 18px; color: var(--accent); }
+.dialog.scope-dialog .scope-list { max-height: 300px; overflow-y: auto; }
+.dialog.scope-dialog .scope-list li { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.dialog.scope-dialog .scope-list li:last-child { border-bottom: 0; }
+.dialog.scope-dialog .scope-list li.empty { color: var(--sub); font-size: var(--fs-small); line-height: 18px; }
+.dialog.scope-dialog .scope-list .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dialog.scope-dialog .scope-list .name { margin: 0; font-size: var(--fs-row); font-weight: 500; line-height: 22px; color: var(--ink); }
+.dialog.scope-dialog .scope-list .note { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-small); line-height: 18px; color: var(--sub); }
 /* 没有开关的那一行（联网搜索）右边那句状态：正常是次一级的字，搜不了时淡一点 */
 #page-caps .side .state { font-size: var(--fs-small); line-height: 18px; color: var(--sub); white-space: nowrap; }
 #page-caps .side .state.muted { color: var(--note); }
@@ -653,6 +665,12 @@ details.detail p { word-break: break-all; user-select: text; }
 .display-text { display: flex; flex-direction: column; gap: 4px; }
 .display-title { font-size: var(--fs-row); font-weight: 500; line-height: 22px; }
 .display-line { border: 0; border-top: 1px solid var(--line); margin: 0; }
+/* 快捷键那一行（0.5.1）：标题下一句说明（出问题时换成红字），右边「关掉」小链接 + 写着组合键的钮 */
+.display-note { font-size: var(--fs-small); line-height: 18px; color: var(--sub); }
+.display-note.warn { color: var(--accent); }
+.hotkey-side { display: flex; align-items: center; gap: 12px; flex: none; }
+#hotkey-btn { min-width: 150px; font-variant-numeric: tabular-nums; }
+#hotkey-btn.recording { border-color: var(--ink); color: var(--ink); }
 /* 档位按钮：点击区至少 44×28；选中的深底白字，其余白底灰边 */
 .seg { display: flex; gap: 4px; }
 .seg .seg-btn {

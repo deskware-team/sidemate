@@ -297,6 +297,26 @@ export function createSidePanel({ root, act }) {
   findBox.append(findIcon, findInput)
   const filters = el('div', 'sfilters')
   const results = el('div', 'sresults')
+  // 资料页顶上：用户给它选的文件夹（只读，0.5.1）。一行一个（名字，悬停看全路径，右边「收回」），下面「加一个文件夹」
+  const folderBox = el('div', 'sfolderbox')
+  function paintFolders(side) {
+    const labels = side.labels
+    const rows = side.folders.map((one) => {
+      const row = el('div', 'sfile sfolder')
+      const name = el('span', 'sname', one.name)
+      name.title = one.path
+      const drop = button('sbtn', labels.removeFolder, `unpick:${one.path}`)
+      drop.setAttribute('aria-label', `${labels.removeFolder} ${one.name}`)
+      drop.addEventListener('click', () => act({ type: 'folder-remove', path: one.path }))
+      row.append(name, drop)
+      return row
+    })
+    const add = button('smore sadd', labels.addFolder, 'folder-add')
+    add.addEventListener('click', () => act({ type: 'folder-add' }))
+    const card = el('div', 'scard sfolders')
+    card.append(...rows, add)
+    folderBox.replaceChildren(el('div', 'slabel', labels.folders), card, ...(rows.length ? [el('div', 'sempty', labels.foldersHint)] : []))
+  }
   let drawnFilters = ''
   // 输入法组字的时候不筛（拼音字母不算搜的词），组完再筛；筛的时候只动下面的结果，框本身不动
   const search = () => { query = findInput.value.trim().toLowerCase(); paintFiles() }
@@ -399,8 +419,9 @@ export function createSidePanel({ root, act }) {
     }))
     // 资料页：搜索框、筛选、结果三块常驻，已经摆着就不再挪（挪一下输入框就丢焦点、组字被打断）
     if (side.tab === 'files') {
+      paintFolders(side)
       paintFiles()
-      if (pane.firstChild !== findBox) pane.replaceChildren(findBox, filters, results)
+      if (pane.firstChild !== folderBox) pane.replaceChildren(folderBox, findBox, filters, results)
     } else {
       pane.replaceChildren(...activityEl(side))
     }

@@ -73,6 +73,9 @@ export function createVault({ root }) {
       const value = patch[key] !== undefined ? patch[key] : current[key]
       if (typeof value === 'number' && Number.isFinite(value)) body[key] = value
     }
+    // 叫出任务窗的全局快捷键（0.5.1，app/main/hotkey.mjs）：没这一项 = 默认那个；空串 = 用户关掉了
+    const hotkey = patch.hotkey !== undefined ? patch.hotkey : current.hotkey
+    if (typeof hotkey === 'string') body.hotkey = hotkey
     // 先写 privacy.json（以它为准），再写 settings.json（给装回 0.4.x 的看）
     writeJson(privacyPathOf(settingsPath), kept)
     writeFileSync(settingsPath, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 })
@@ -113,6 +116,14 @@ export function createVault({ root }) {
     },
     setIslandScale(value) {
       writeSettings({ islandScale: value })
+    },
+    // 全局快捷键：没记过回 undefined（用默认），记过就是那个组合键（空串是关掉了）
+    hotkey() {
+      const value = readSettings().hotkey
+      return typeof value === 'string' ? value : undefined
+    },
+    setHotkey(value) {
+      writeSettings({ hotkey: typeof value === 'string' ? value : '' })
     },
     // 分享统计数据（「关于」页那个开关，跟自动检查更新在一张卡里）：默认开
     shareStats() {

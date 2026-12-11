@@ -6,6 +6,9 @@ import { createBotHost } from '../bots/host.mjs'
 import { createBotAsks } from './bot-asks.mjs'
 import { HEARTBEAT_OK, routineFull, routineTitle, routineWhen } from '../routines/routine.mjs'
 import { letterOf, listMaterials, oldNewsList, routineFiles } from '../bots/materials.mjs'
+import { addFolder, createFolderAsks, folderRows, readFolders, removeFolder, syncFoldersNote } from '../bots/folders.mjs'
+import { createFindTool } from '../files/find-tool.mjs'
+import { createReadTool } from '../files/read-tool.mjs'
 import { NEWS_BOT_ID, moveNewsTopics } from '../news/migrate.mjs'
 import { loadTopics } from '../news/topics.mjs'
 import { botDir, botWorkDir, canRemoveBot, createBot, getBot, listBots, readCurrent, removeBot, updateBot, writeCurrent } from '../bots/index.mjs'
@@ -25,8 +28,10 @@ const ROUTINE_MAIL_TRIES = 120
 
 // root：数据根；currentFile：现在看哪个 bot 存在哪（data\bots.json）；model(choice)：算这一轮的模型（跟任务窗同一套）；
 // runTask：已经包好能力的那个；runner()：任务窗的对话表（建好以后才有）。
+// chooseFolder(botId, { hint, why, name })：壳给的，弹系统的选文件夹框，回选的路径（关掉了回空串）
+// findScopes()：设置里「找文件的范围」现在是哪几个文件夹（壳给，默认文档、桌面、下载）
 // 返回 botList（给 runner 的 deps.bots）和 botHost（信箱、例行；给 runTask 包上本地服务）
-export function wireBots({ root, currentFile, model, runTask, runner, log = () => {}, hostCommand = null }) {
+export function wireBots({ root, currentFile, model, runTask, runner, log = () => {}, hostCommand = null, chooseFolder = null, findScopes = () => [] }) {
   // 内置浏览器：宿主怎么起（壳给的）+ Playwright MCP 用随包 node 跑随包的 cli（payload\dsh 里装着）
   const layout = payloadLayout()
   const browser = hostCommand
@@ -52,8 +57,22 @@ export function wireBots({ root, currentFile, model, runTask, runner, log = () =
         const names = new Map(loadTopics(appPaths(root).newsTopics).map((one) => [one.id, one.name || one.id]))
         old = oldNewsList(appPaths(root).news, (topicId) => names.get(topicId) || topicId)
       }
-      return { made: made.map((one) => ({ ...one, letter: letterOf(one.name) })), given: given.map((one) => ({ ...one, letter: letterOf(one.name) })), old, routines }
+      // 用户给它选的文件夹（只读，app/bots/folders.mjs）：资料页顶上那一块
+      const folders = folderRows(botDir(root, botId))
+      return { made: made.map((one) => ({ ...one, letter: letterOf(one.name) })), given: given.map((one) => ({ ...one, letter: letterOf(one.name) })), old, routines, folders }
     },
+    // 弹系统的选文件夹框，用户选好就记下（FOLDERS.md 跟着换）。回 { ok, path } / { ok: false, cancelled } / { ok: false, why }
+    pickFolder: async (botId, { hint = '', why = '' } = {}) => {
+      if (typeof chooseFolder !== 'function') return { ok: false, cancelled: true }
+      const path = await chooseFolder(botId, { hint, why, name: bots.get(botId)?.name || '' })
+      if (!path) return { ok: false, cancelled: true }
+      const got = addFolder(botDir(root, botId), path, { root })
+      log('folder-add', { bot: botId, ok: got.ok, why: got.why || '' })
+      runner()?.redraw?.()
+      return got.ok ? { ok: true, path: got.path } : { ok: false, why: got.why }
+    },
+    // 资料页文件夹右边的 ×：收回
+    removeFolder: (botId, path) => { removeFolder(botDir(root, botId), path); log('folder-remove', { bot: botId }) },
     // 定时任务那一行的开关：只改这个伙伴自己的
     setRoutine: (botId, id, on) => {
       const one = host.routines.get(id)
@@ -162,5 +181,37 @@ export function wireBots({ root, currentFile, model, runTask, runner, log = () =
   // 「要登录」卡、网页卡、提问卡（./bot-asks.mjs）：工具挂在信箱那个本地服务上，变了任务窗重画
   bots.asks = createBotAsks({ onChange: () => runner()?.redraw?.() })
   host.mailbox.addTools({ tools: bots.asks.tools(), call: (botId, name, args) => bots.asks.call(botId, name, args) })
+  // ask_folder（app/bots/folders.mjs）：伙伴要看用户的某个文件夹，弹框给用户自己选；选好了、关掉了都悄悄告诉它，它接着做
+  const folderAsks = createFolderAsks({
+    pick: async (botId, args) => {
+      const got = await bots.pickFolder(botId, args)
+      const text = got.ok ? t('folders.picked', { path: got.path }) : got.cancelled ? t('folders.cancelled') : t('folders.refused', { why: t(got.why) })
+      runner()?.folderBack?.(botId, text)
+    },
+  })
+  host.mailbox.addTools({ tools: folderAsks.tools(), call: (botId, name, args) => folderAsks.call(botId, name, args) })
+  // find_files（app/files/find-tool.mjs）：按内容找电脑里的文件，范围 = 设置里「找文件的范围」+ 这个伙伴的参考文件夹
+  const findTool = createFindTool({
+    scopes: (botId) => {
+      let own = []
+      try { own = readFolders(botDir(root, botId)).map((one) => one.path) } catch { own = [] }
+      let set = []
+      try { set = findScopes() || [] } catch { set = [] }
+      return [...new Set([...set, ...own])]
+    },
+    log,
+  })
+  host.mailbox.addTools({ tools: findTool.tools(), call: (botId, name, args) => findTool.call(botId, name, args) })
+  // read_document（app/files/read-tool.mjs）：Word、PPT、Excel、PDF 读成文字，按内容存在 data\parsed，读过的不再解析
+  const readTool = createReadTool({
+    cacheDir: join(appPaths(root).data, 'parsed'),
+    python: process.platform === 'win32' ? join(layout.python, 'python.exe') : join(layout.python, 'bin', 'python3'),
+    log,
+  })
+  host.mailbox.addTools({ tools: readTool.tools(), call: (botId, name, args) => readTool.call(botId, name, args) })
+  // 起来时对一遍 FOLDERS.md（老版本、手动删过的照 folders.json 重写）
+  for (const bot of bots.list()) {
+    try { syncFoldersNote(bot.dir) } catch (error) { log('folders-sync-failed', { error: error?.message || '' }) }
+  }
   return { botList: bots, botHost: host }
 }

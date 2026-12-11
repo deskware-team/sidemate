@@ -3,15 +3,20 @@
 // 信送进对方 bot 的会话、例行到点在 bot 文件夹里开单独的一段，都交给外面给的函数：这里只做接线。
 // 只给主进程用，不引 electron。
 
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createMailbox } from '../mailbox/index.mjs'
 import { createHosts } from '../browser/hosts.mjs'
 import { createRoutines } from '../routines/engine.mjs'
 import { routineName, routinePrompt } from '../routines/routine.mjs'
+import { createFolderWatch } from '../routines/folder-watch.mjs'
 import { withPaperTitle } from '../news/entry.mjs'
 import { t } from '../copy/copy.mjs'
-import { botIdOfWork, botWorkDir } from './index.mjs'
+import { botDir, botIdOfWork, botWorkDir } from './index.mjs'
+import { readFolders } from './folders.mjs'
+
+// 盯文件夹那头隔多久对一遍「该盯哪些」（例行加了删了、文件夹收回了）：只是读一下内存里的清单，不碰磁盘上的文件夹
+const WATCH_SYNC_MS = 15_000
 
 // 定时任务跑完：这一次的文件夹里有一期新闻（新闻.md），第一行缺了「# 主题名 日期 新闻」就补上（../news/entry.mjs）。
 // 读不了、写不了就算了，只记一行日志
@@ -51,13 +56,18 @@ export function createBotHost({ root, list, deliver, runRoutine, onRoutine = () 
       onMail(event)
     },
   })
+  // 这个文件夹是不是这个伙伴能看的（「来了新文件就做」只认这几个，0.5.1）
+  const canWatch = (botId, folder) => {
+    try { return readFolders(botDir(root, botId)).some((one) => one.path.toLowerCase() === resolve(String(folder ?? '')).toLowerCase()) } catch { return false }
+  }
   const routines = createRoutines({
     dir: join(root, 'routines'),
     // bot 被删了（用户在资源管理器里删了文件夹）：它的例行到点跳过
     exists: (botId) => list().some((bot) => bot.id === botId),
     nameOf: (botId) => list().find((bot) => bot.id === botId)?.name || '',
-    run: async (routine, { runId, day, outputDir }) => {
-      const back = await runRoutine(routine, { runId, prompt: routinePrompt(routine, { day, outputDir }), outputDir })
+    canWatch,
+    run: async (routine, { runId, day, outputDir, files }) => {
+      const back = await runRoutine(routine, { runId, prompt: routinePrompt(routine, { day, outputDir, files }), outputDir })
       titlePaper(root, routine, { day, outputDir }, log)
       return back
     },
@@ -68,6 +78,15 @@ export function createBotHost({ root, list, deliver, runRoutine, onRoutine = () 
   })
   // 例行的四个工具挂到同一个本地服务上
   mailbox.addTools({ tools: routines.routineTools(), call: (botId, name, args) => routines.callRoutineTool(botId, name, args) })
+  // 文件夹来了新文件就做（app/routines/folder-watch.mjs）：攒一分钟一起交，那一条在跑就接着攒
+  const folderWatch = createFolderWatch({
+    list: () => routines.list(),
+    canWatch,
+    fire: (routine, files) => routines.runNow(routine.id, { files }),
+    running: (id) => routines.running(id),
+    log,
+  })
+  let watchTimer = null
 
   // 内置浏览器：每个 bot 一个宿主（用到才起、闲了就收），东西放 <数据根>\browser\<botId>\（不在 bot 文件夹里）
   const browserDir = (botId) => join(root, 'browser', botId)
@@ -136,10 +155,15 @@ export function createBotHost({ root, list, deliver, runRoutine, onRoutine = () 
       await mailbox.listen()
     } finally {
       routines.start()
+      folderWatch.sync()
+      watchTimer = setInterval(() => folderWatch.sync(), WATCH_SYNC_MS)
+      watchTimer.unref?.()
     }
   }
 
   async function stop() {
+    clearInterval(watchTimer)
+    folderWatch.stop()
     routines.stop()
     await hosts?.stopAll()
     await mailbox.close()

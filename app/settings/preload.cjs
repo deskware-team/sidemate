@@ -46,6 +46,9 @@ contextBridge.exposeInMainWorld('settings', {
   saveCustom: (form, options) => ipcRenderer.invoke('settings:save-custom', form, options),
   customForm: (id, options) => ipcRenderer.invoke('settings:custom-form', id, options),
   abilitiesList: () => ipcRenderer.invoke('settings:abilities-list'),
+  findScopes: () => ipcRenderer.invoke('settings:find-scopes'),
+  findScopeAdd: () => ipcRenderer.invoke('settings:find-scope-add'),
+  findScopeRemove: (path) => ipcRenderer.invoke('settings:find-scope-remove', path),
   abilitiesSkillToggle: (source, id, on) => ipcRenderer.invoke('settings:abilities-skill-toggle', source, id, on),
   abilitiesImport: () => ipcRenderer.invoke('settings:abilities-import'),
   abilitiesOpenFolder: () => ipcRenderer.invoke('settings:abilities-open-folder'),
@@ -63,7 +66,10 @@ contextBridge.exposeInMainWorld('settings', {
   permsAct: (kind, bot, id) => ipcRenderer.invoke('settings:perms-act', kind, bot, id),
   zoom: () => ipcRenderer.invoke('settings:zoom'),
   zoomSet: (kind, value) => ipcRenderer.invoke('settings:zoom-set', kind, value),
+  hotkey: () => ipcRenderer.invoke('settings:hotkey'),
+  hotkeySet: (input) => ipcRenderer.invoke('settings:hotkey-set', input),
   // 切到哪一页告诉主进程（下次右键「设置」开这一页）；主进程点名要切页时推过来
   pageSeen: (page) => ipcRenderer.send('settings:page-seen', page),
   onGo: (fn) => ipcRenderer.on('settings:go', (_event, page, doc) => fn(page, doc)),
+  onWechatDone: (fn) => ipcRenderer.on('settings:wechat-done', () => fn()),
 })

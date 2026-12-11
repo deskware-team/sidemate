@@ -28,6 +28,10 @@ import { readGrants, revokeGrant, watchGrants } from './grants.mjs'
 import { botDir } from '../bots/index.mjs'
 import { INTRO_BOTS, createGreeter } from './greet.mjs'
 
+// 选好文件夹以后伙伴还在说话：隔多久再看一次、最多看几次（1 秒一次，一分钟）
+const FOLDER_WAIT_MS = 1000
+const FOLDER_WAIT_TRIES = 60
+
 // 后台那一轮没做完：出错、停在半路（忙、服务出错、一直没回）、干活的程序中途断了（St608）。
 // 左边头像都摆「没做成」，不能当成做完了的「有新消息」（12-10 回归 r2 P1-2）；用户自己点的停下不算
 export function unfinished(state) {
@@ -236,12 +240,16 @@ export function createRunner(deps = {}) {
     paintPet()
   }
 
-  // 小岛是你最后跟哪个 bot 说话就是哪个的颜色（0.5 定稿：桌伴照旧墨色，别的用自己的颜色；0.4 那种任务也是墨色）
+  // 小岛是你最后跟哪个 bot 说话就是哪个的颜色（0.5 定稿：桌伴照旧墨色，别的用自己的颜色；0.4 那种任务也是墨色）。
+  // 0.5.1：再带上它叫什么、用户是不是还算新手（悬停时老用户写伙伴的名字，新手照旧冒玩法提示）
   function paintPet() {
     const bot = shown.bot()
     let color = ''
-    try { color = (bot && deps.bots?.get(bot.id)?.color) || '' } catch { /* 读不出来就墨色 */ }
-    deps.onPet?.({ type: 'bot', color })
+    let name = ''
+    try { const one = bot ? deps.bots?.get(bot.id) : null; color = one?.color || ''; name = one?.name || bot?.name || '' } catch { /* 读不出来就墨色 */ }
+    let newbie = false
+    try { newbie = deps.newbie?.() === true } catch { newbie = false }
+    deps.onPet?.({ type: 'bot', color, name, newbie })
   }
 
   // 「＋ 新任务」（只有 0.4 那种任务有）：看着的这条在跑就留在后台接着跑，另开一条空的；没在跑就照旧收下、清空。
@@ -278,6 +286,18 @@ export function createRunner(deps = {}) {
     if (!one || one.running()) return
     dropAsks(one)
     one.feed({ type: 'send', text: t('flow.loginDone'), runId: newRunId() })
+  }
+
+  // 用户在选文件夹框里选好了（或者关掉了）：悄悄告诉那个伙伴（不显示在对话里），它接着做（app/bots/folders.mjs）。
+  // 它这一轮还没收场（调了 ask_folder 正在说那句「请你选」）：等它停下再说，最多等 FOLDER_WAIT_TRIES 回
+  function folderBack(botId, text, tries = 0) {
+    const one = sessions.find((each) => each.bot()?.id === String(botId ?? ''))
+    if (!one || !text) return
+    if (one.running()) {
+      if (tries < FOLDER_WAIT_TRIES) setTimeout(() => folderBack(botId, text, tries + 1), FOLDER_WAIT_MS).unref?.()
+      return
+    }
+    one.feed({ type: 'send', text: `${t('deskHint')}${text}`, runId: newRunId(), hidden: true, utterance: t('usage.folderTask') })
   }
 
   // 这个 bot 的浏览器页面列表来了（宿主那边报的）：记在它那段对话的这一轮上，
@@ -530,6 +550,15 @@ export function createRunner(deps = {}) {
       if (dir && revokeGrant(dir, String(action.id ?? ''), { log })) log('grant-revoke', { bot: shown.bot().id })
       deps.onView?.(view())
     }
+    // 资料页「加一个文件夹」：弹系统的选文件夹框，用户自己选（app/bots/folders.mjs）；选好了 FOLDERS.md 跟着换，伙伴下一句就知道
+    else if (type === 'folder-add' && shown.bot()) {
+      Promise.resolve(deps.bots?.pickFolder?.(shown.bot().id, {})).then(() => deps.onView?.(view())).catch((error) => log('folder-add-failed', { error: error?.message || '' }))
+    }
+    // 资料页文件夹右边的 ×：收回，它以后看不到
+    else if (type === 'folder-remove' && shown.bot()) {
+      try { deps.bots?.removeFolder?.(shown.bot().id, String(action.path ?? '')) } catch (error) { log('folder-remove-failed', { error: error?.message || '' }) }
+      deps.onView?.(view())
+    }
     // 资料里点一个文件：在侧栏那个位置预览它（没有侧栏预览的壳就单开预览窗）。路径只认侧栏上列出来的（含新闻伙伴那组「以前的新闻」）
     else if (type === 'side-file') {
       const now = sideNow()
@@ -701,6 +730,7 @@ export function createRunner(deps = {}) {
     // 「下一步」「要登录」变了：重画；人登好了点「交还」
     redraw: () => deps.onView?.(view()),
     loginBack,
+    folderBack,
     currentBot: () => shown.bot()?.id || '',
     // 起来时告诉小岛现在是哪个 bot 的颜色（小岛在任务窗之后才起来，壳等一拍再调）
     paintPet,

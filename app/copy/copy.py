@@ -1,4 +1,4 @@
-"""桌伴的固定文案：Python 这边读跟 copy.mjs 同一批文件（errors / status / harness / ui-desk / ui-settings / ui-windows 的 .mjs）。
+"""桌伴的固定文案：Python 这边读跟 copy.mjs 同一批文件（errors / status / harness / harness-files / ui-desk / ui-settings / ui-windows 的 .mjs）。
 
 用法：别 import copy（会盖住标准库的 copy），按文件路径载进来：
 
@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BOOKS = ("errors", "status", "harness", "ui-desk", "ui-settings", "ui-windows")
+BOOKS = ("errors", "status", "harness", "harness-files", "ui-desk", "ui-settings", "ui-windows")
 REF = re.compile(r"^@([\w.]+)$")
 VAR = re.compile(r"\{([A-Za-z][A-Za-z0-9]*)\}")
 

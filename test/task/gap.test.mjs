@@ -1,9 +1,8 @@
 // 任务窗和小岛之间的缝（缝改成 0：看得见的面板顶边紧贴看得见的小条底边）：
 // 真起一个桌伴（隔离的 USERPROFILE 和 userData），真实鼠标点小岛打开任务窗，
 // 等动画走完，用两个窗口的内容区原点和页面里小条 / 面板的 getBoundingClientRect()
-// 算「小条底边到面板顶边」的屏幕距离，断言 0±1（DIP）；再查两个窗在 Windows 的
-// z 序里谁在前（任务窗要在小岛上面：小岛垫出来的那一截透明但还是小岛的窗，
-// 小岛在前的话点任务窗顶边会打到小岛、把任务窗收了）；点任务窗顶边往下 2 DIP，
+// 算「小条底边到面板顶边」的屏幕距离，断言 0±1（DIP）；点任务窗顶边往下 2 DIP
+// （小岛垫出来的那截透明边原来就在这儿，12-11 起用 setShape 裁掉了），
 // 这一下要落在任务窗里（任务窗不能收）；再点看得见的小条底边往上 2 DIP，
 // 这一下落在小岛上，任务窗收得回去；整屏截一张小岛 + 展开的任务窗存 SIDEMATE_SHOTS。
 // 做法照 test/pet/menu.test.mjs；没设 SIDEMATE_PET 就跳过，平时 node --test 不拉起 Electron。
@@ -22,7 +21,7 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '../..')
 
-test('点开任务窗：小条底边到面板顶边 0±1（DIP）；任务窗在小岛上面，点任务窗顶边不收，点小条收得回去', { skip: process.env.SIDEMATE_PET ? false : 'set SIDEMATE_PET=1', timeout: 180_000 }, async () => {
+test('点开任务窗：小条底边到面板顶边 0±1（DIP）；点任务窗顶边不收，点小条收得回去', { skip: process.env.SIDEMATE_PET ? false : 'set SIDEMATE_PET=1', timeout: 180_000 }, async () => {
   const lab = mkdtempSync(path.join(tmpdir(), 'sidemate-gap-'))
   const resultFile = path.join(lab, 'gap.json')
   const electron = createRequire(path.join(root, 'package.json'))('electron')
@@ -65,12 +64,10 @@ test('点开任务窗：小条底边到面板顶边 0±1（DIP）；任务窗在
     assert.ok(Number.isFinite(state.gap), `没量出缝：${JSON.stringify(state)}`)
     assert.ok(Math.abs(state.gap) <= 1, `小条底边到面板顶边 ${state.gap}，不是 0±1（DIP）`)
 
-    // 层级：任务窗在小岛上面（小岛抢了层级以后任务窗要抢回来）
-    assert.equal(state.taskAbove, true,
-      `任务窗不在小岛上面：z 序里任务窗第 ${state.zAfter?.task}，小岛第 ${state.zAfter?.pet}（${state.zAfter?.error || ''}）`)
-
-    // 点任务窗顶边往下 2 DIP：这一下落在任务窗里，任务窗不能收
-    assert.equal(state.openAfterTopClick, true, '点任务窗顶边，任务窗被收走了（那一下打到了小岛）')
+    // 层级不再要求任务窗压在小岛上面（12-11）：小岛垫出来的那截透明边用 setShape 裁掉了，两个窗不叠，
+    // 谁在前都不碍事；以前靠任务窗每 500ms 往最前抢，压住了别的置顶窗。真要看的是下面这一下：
+    // 点任务窗顶边往下 2 DIP（正好是原来那截透明边的位置）：这一下落在任务窗里，任务窗不能收
+    assert.equal(state.openAfterTopClick, true, `点任务窗顶边，任务窗被收走了（那一下打到了小岛；z 序任务窗第 ${state.zAfter?.task}、小岛第 ${state.zAfter?.pet}）`)
 
     // 点看得见的小条底边往上 2 DIP：这一下落在小岛上，任务窗收得回去
     assert.equal(state.closed, true, '点看得见的小条，任务窗没收回去')

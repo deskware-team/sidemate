@@ -23,6 +23,15 @@ test('列表：横排成 ul，编号成 ol', () => {
   const ol = markdownBlocks('1. 表格 5 张\n2. 图 2 张')
   assert.equal(ol[0].type, 'ol')
   assert.equal(ol[0].items.length, 2)
+  assert.equal(ol[0].start, undefined, '从 1 开始的不带起始号')
+})
+
+test('编号列表被正文隔开：后面几段接着前面的号数（不是一排 1.）', () => {
+  const blocks = markdownBlocks('1. **中央经济工作会议**\n会议 12 月 9 日举行。\n\n2. **Anthropic 上调风险评级**\n12 月 10 日更新。\n\n3. 第三条')
+  const lists = blocks.filter((one) => one.type === 'ol')
+  assert.equal(lists.length, 3)
+  assert.deepEqual(lists.map((one) => one.start ?? 1), [1, 2, 3])
+  assert.equal(lists[1].items[0].find((one) => one.bold).text, 'Anthropic 上调风险评级')
 })
 
 test('表格：表头一行、数据若干行', () => {

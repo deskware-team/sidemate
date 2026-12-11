@@ -737,9 +737,11 @@ function startRun(options = {}) {
       if (settled) return
       // 要接的老会话是在别的目录开的（0.5 把 bot 的工作目录挪进了 files\）：dsh 不许一个会话换目录，换一个新会话接着干
       const openIn = (id) => daemon.open({ sessionId: id, cwd: options.workspace, mcpServers: options.mcpServers })
+      // 上一轮的线路删了（删了自定义模型；退出通行证有空壳顶着，见 sidepassGhosts）：dsh 接不上会话，也换新会话，不报错
       const opened = await openIn(options.sessionId).catch((error) => {
-        if (!options.sessionId || !/session cwd does not match/i.test(String(error?.message || ''))) throw error
-        writeLog('session cwd moved, new session')
+        const gone = /no adapter registered for provider/i.test(String(error?.data?.details || ''))
+        if (!options.sessionId || !(gone || /session cwd does not match/i.test(String(error?.message || '')))) throw error
+        writeLog(gone ? 'session route gone, new session' : 'session cwd moved, new session')
         return openIn(undefined)
       })
       // 工具服务没开成：去掉的那几个这一轮不带，照常跑，任务窗里说一句；dsh 的报错原文打码记日志（12-10 r6：原来一个字没记，查不了）
@@ -837,6 +839,7 @@ function startRun(options = {}) {
       }
       // 这儿是起会话、开模型那些地方出的错：还没跟模型说过话，没有 dsh 的码
       const detail = error?.message || ''
+      if (typeof error?.data?.details === 'string') writeLog(`open failed: ${redact(error.data.details, secrets).slice(0, 400)}`) // dsh 的原因在 details 里
       // dsh 自己没了（崩了、连崩不再重起）：算程序崩溃（Si301）
       const reason = error?.crashLoop === true || daemon?.dead ? 'crash' : 'other'
       finish('error', failureOf(reason, detail, null))

@@ -267,7 +267,16 @@ export function toolRows(tools, options = {}) {
       status: TOOLS_STATUS[options.toolsRoute] ? '' : t('abilities.toolsNeedSetup'),
       statusMuted: !TOOLS_STATUS[options.toolsRoute],
     },
+    // 找电脑里的文件（0.5.1，app/files/find.mjs）：没有开关；第二行写在哪几个文件夹里找，右边「改范围」点开小窗。
+    // options.findScopes 是 [{ path, name }]（app/files/scopes.mjs 的 scopeRows）；不是 Windows 时灰着写只支持 Windows
+    ...(Array.isArray(options.findScopes) ? [findRow(options.findScopes, options.platform ?? process.platform, builtin)] : []),
   ]
+}
+
+function findRow(scopes, platform, badges) {
+  if (platform !== 'win32') return { id: 'find', name: t('abilities.find'), badges, toggle: false, status: t('abilities.findUnsupported'), statusMuted: true }
+  const note = scopes.length ? t('abilities.findNote', { names: scopes.map((one) => one.name).join('、') }) : t('abilities.findNoteEmpty')
+  return { id: 'find', name: t('abilities.find'), badges, toggle: false, note, buttons: [{ id: 'find-edit', label: t('abilities.findEdit') }] }
 }
 const TOOLS_STATUS = { deepseek: 'abilities.searchByDeepseek', sidepass: 'abilities.searchByPass' }
 
@@ -484,6 +493,7 @@ export function abilitiesView(paths, options = {}) {
     tools: toolRows(loadTools(stateFile), {
       searchRoute: options.searchRoute ?? null,
       toolsRoute: options.toolsRoute ?? null,
+      findScopes: options.findScopes,
     }),
     hasKey: options.hasKey === true,
     mcp: mcpRows(entries, loadMcpStatus(mcpFile)),

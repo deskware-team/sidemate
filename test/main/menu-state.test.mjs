@@ -28,15 +28,8 @@ test('菜单弹出到收起之间算开着；两个菜单叠着开也数得对',
 
 test('任务窗、小岛往前提之前先看菜单开没开；小岛菜单和编辑菜单都登记', () => {
   const task = readFileSync(new URL('../../app/task/shell.mjs', import.meta.url), 'utf8')
-  assert.match(task, /function keepAbove\(\) \{[\s\S]*?if \(menuOpen\(\) \|\| composing\) return/)
-  // 输入法组字时也不提：页面在整页上 compositionstart / compositionend 时说一声（输入框、历史里的搜索框都算），收起任务窗时复位
-  assert.match(task, /ipcMain\.on\('task:composing', \(event, on\) => \{ if \(mine\(event\)\) composing = on === true \}\)/)
-  assert.match(task, /win\.on\('hide', \(\) => \{ composing = false;/)
-  const page = readFileSync(new URL('../../app/task/task.js', import.meta.url), 'utf8')
-  assert.match(page, /document\.addEventListener\('compositionstart', \(\) => bridge\?\.composing\?\.\(true\)\)/)
-  assert.match(page, /document\.addEventListener\('compositionend', \(\) => bridge\?\.composing\?\.\(false\)\)/)
-  const preload = readFileSync(new URL('../../app/task/preload.cjs', import.meta.url), 'utf8')
-  assert.match(preload, /composing: \(on\) => ipcRenderer\.send\('task:composing', Boolean\(on\)\)/)
+  // 12-11 起任务窗不定期抢层级了，输入法组字那一套（只为了那时候别抢）也跟着拿掉
+  assert.doesNotMatch(task, /keepAbove|composing/)
   assert.match(task, /function raiseAbove\(\) \{\s*if \(!win \|\| win\.isDestroyed\(\) \|\| menuOpen\(\)\) return false/)
   const pet = readFileSync(new URL('../../app/pet/shell.mjs', import.meta.url), 'utf8')
   // 小岛的右键菜单是自己画的小窗（app/pet/menu/shell.mjs）：开、收也登记，开着时任务窗别往前提
@@ -48,12 +41,9 @@ test('任务窗、小岛往前提之前先看菜单开没开；小岛菜单和�
   assert.match(pet, /raiseWindow: \(\) => \{ if \(!menuOpen\(\)\) pet\.moveTop\(\) \}/)
   const edit = readFileSync(new URL('../../app/main/edit-menu.mjs', import.meta.url), 'utf8')
   assert.match(edit, /trackMenu\(api\.Menu\.buildFromTemplate\(menu\)\)/)
-  // 任务窗里成品卡、图、图片的右键菜单也登记：不然开着时任务窗每半秒往前提一次会盖住菜单
+  // 任务窗里成品卡、图、图片的右键菜单也登记：开着时任务窗不往前提（不然盖住菜单）
   assert.equal((task.match(/\.popup\(/g) || []).length, 3)
   assert.equal((task.match(/trackMenu\(Menu\.buildFromTemplate\(template\)\)\.popup\(\{ window: win \}\)/g) || []).length, 3)
-  // 组字中途失焦、最小化也复位（页面不一定发 compositionend）
-  assert.match(task, /win\.on\('blur', \(\) => \{ composing = false; startKeepAbove\(\) \}\)/)
-  assert.match(task, /win\.on\('minimize', \(\) => \{ composing = false \}\)/)
   // 设置窗「导入技能」那个小菜单也登记
   const settings = readFileSync(new URL('../../app/settings/shell.mjs', import.meta.url), 'utf8')
   assert.equal((settings.match(/\.popup\(/g) || []).length, (settings.match(/trackMenu\(Menu\.buildFromTemplate/g) || []).length)

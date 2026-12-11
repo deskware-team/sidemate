@@ -174,6 +174,13 @@ async function main() {
     return finish()
   }
 
+  // 0.5 起没配模型点小岛走首次运行（12-11 这个测试就一直卡在这）：先存一把假的 DeepSeek 密钥，算配好了
+  try {
+    const { openKeyring } = await import(new URL('../../app/models/system-crypto.mjs', import.meta.url).href)
+    openKeyring().save('deepseek', 'sk-gap-test-0000000000000000')
+  } catch (error) {
+    state.uncaught.push(`存假密钥没成：${error?.message || error}`)
+  }
   // 首次运行那扇窗（byok 的 page.html）关掉：只留小岛，截图里也干净
   for (const one of BrowserWindow.getAllWindows()) {
     if (one === pet || one.isDestroyed()) continue

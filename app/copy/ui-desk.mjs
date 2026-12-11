@@ -147,6 +147,14 @@ export default {
     "oldNews": "以前的新闻",
     // 资料页一个文件都没有
     "noFiles": "还没有资料",
+    // 资料页顶上：用户给它选的文件夹（只读；app/bots/folders.mjs）那一块的小标
+    "folders": "它能看的文件夹",
+    // 那一块的按钮：弹系统的选文件夹框
+    "addFolder": "加一个文件夹",
+    // 那一块下面一行小字：只读、改之前问
+    "foldersHint": "只读：它能读、能照着写，改里面的文件之前先问你",
+    // 每个文件夹右边的 ×：停上去的提示（点了就收回，它以后看不到）
+    "removeFolder": "@perm.revoke",
     // 资料页搜不到
     "noMatch": "@preview.findNone",
     // 资料页按时间分的组：今天的
@@ -272,6 +280,10 @@ export default {
     "fileLabel": "文件",
     // 选文件的系统对话框的标题
     "pickTitle": "添加文件",
+    // 给伙伴选文件夹的系统框的标题（app/task/shell.mjs 的 chooseFolder）；{name} 是伙伴的名字
+    "folderTitle": "给「{name}」选一个文件夹（它只能读，改之前会问你）",
+    // 同上，不知道是哪个伙伴时
+    "folderTitleBare": "选一个文件夹（只能读，改之前会问你）",
     // 选文件的系统对话框里那个类型名
     "pickKind": "文档",
     // 报错横幅和「用户手动停止」那行上的按钮：接着干（同一个会话里往下干）

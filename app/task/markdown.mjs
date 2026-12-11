@@ -9,7 +9,7 @@ import { t } from '../copy/copy.mjs'
 
 const HEAD = /^(#{1,6})\s+(.*)$/
 const BULLET = /^\s*[-*+]\s+(.*)$/
-const ORDERED = /^\s*\d+[.)]\s+(.*)$/
+const ORDERED = /^\s*(\d+)[.)]\s+(.*)$/
 const QUOTE = /^\s*>\s?(.*)$/
 const FENCE = /^\s*```/
 // 带语言标的代码块：```chart、```json …
@@ -316,10 +316,13 @@ export function markdownBlocks(text) {
       while (i < lines.length) {
         const one = ORDERED.exec(lines[i])
         if (!one) break
-        items.push(segs(one[1]))
+        items.push(segs(one[2]))
         i += 1
       }
-      blocks.push({ type: 'ol', items })
+      // 起始序号照写的来：模型常写「1. 标题 / 一段正文 / 2. 标题」，正文把列表隔成几段，
+      // 不带起始号每段都从 1 数（12-11 新闻里一排「1.」）
+      const start = Math.min(Number(ordered[1]) || 1, 999_999_999)
+      blocks.push(start === 1 ? { type: 'ol', items } : { type: 'ol', items, start })
       continue
     }
     const quote = QUOTE.exec(line)

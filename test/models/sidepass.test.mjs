@@ -68,6 +68,26 @@ test('全局配置里多一行搜索地址；环境变量配了的照环境变�
   }
 })
 
+test('退出了通行证：dsh 配置里留一个 sidepass 空壳（老会话接得上），壳不指服务器、不带请求头；登着时不重复', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sidepass-'))
+  try {
+    const files = { catalog: join(dir, 'model.json') }
+    const keyring = { has: () => false, read: () => '', env: () => ({}), list: () => [] }
+    saveCatalog(files.catalog, defaults())
+    const out = globalPatchTexts({ files, keyring, passHeaders: { 'X-Sidemate-Device': 'dev-1' } }).join('\n')
+    assert.match(out, /^ {6}sidepass:$/m)
+    assert.match(out, /baseURL: "http:\/\/127\.0\.0\.1:9"/)
+    assert.doesNotMatch(out, /api\.deskware\.cn/)
+    assert.doesNotMatch(out, /X-Sidemate-Device/)
+    saveCatalog(files.catalog, withPass())
+    const logged = globalPatchTexts({ files, keyring }).join('\n')
+    assert.equal(logged.match(/^ {6}sidepass:$/gm).length, 1)
+    assert.doesNotMatch(logged, /127\.0\.0\.1:9/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('调网关都带上是哪台电脑：搜索地址里写设备号；配置里每一处 api.deskware.cn 不是带请求头就是地址里有设备号', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sidepass-'))
   try {

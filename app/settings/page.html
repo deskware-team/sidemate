@@ -86,6 +86,18 @@
           </div>
           <div class="seg" id="island-seg" role="radiogroup"></div>
         </div>
+        <hr class="display-line">
+        <!-- 0.5.1：叫出 / 收起任务窗的全局快捷键（app/main/hotkey.mjs）；钮上写现在的组合键，点了录新的 -->
+        <div class="display-row" id="hotkey-row">
+          <div class="display-text">
+            <span class="display-title" data-t="display.hotkey"></span>
+            <span class="display-note" id="hotkey-note"></span>
+          </div>
+          <div class="hotkey-side">
+            <button type="button" id="hotkey-off" class="link"></button>
+            <button type="button" id="hotkey-btn" class="btn"></button>
+          </div>
+        </div>
       </div>
     </div>
     <div id="page-about" class="page" hidden>

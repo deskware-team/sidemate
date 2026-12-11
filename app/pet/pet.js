@@ -220,7 +220,7 @@ function refreshPose() {
     animator.still(quiet)
   }
   // 调试台按名字演时用它，别的时候照状态算
-  const pose = forcedPose ?? poseFor({ mode, phase: body.dataset.phase, scene, sleep, waking, drag })
+  const pose = forcedPose ?? poseFor({ mode, phase: body.dataset.phase, scene, sleep, waking, drag, doneShown })
   animator.setPose(pose, forcedPose != null)
 }
 
@@ -248,7 +248,18 @@ function applyScene(next, payload = {}) {
   layoutLine()
 }
 
+// 伙伴回完了（done）：庆祝那一下只演一次，演完（DONE_SHOW_MS）回平时的圆眼，红点照亮（见 pose-pick.mjs 的 doneShown）
+const DONE_SHOW_MS = 1500
+let doneShown = false
+let doneTimer = null
+
 function applyMode(next, options = {}) {
+  if (next !== 'done' || mode !== 'done') {
+    clearTimeout(doneTimer)
+    doneTimer = null
+    doneShown = false
+    if (next === 'done') doneTimer = setTimeout(() => { doneTimer = null; doneShown = true; refreshPose() }, DONE_SHOW_MS)
+  }
   mode = next
   body.dataset.mode = next
   if (next !== 'idle') {

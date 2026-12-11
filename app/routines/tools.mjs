@@ -2,12 +2,15 @@
 // 收到调用就转给 callRoutineTool。定义跟工具列表那个格式一样（name / description / inputSchema）。
 // 例行是 bot 跟用户说好了以后自己建的，不给编辑表单：bot 拿这四个管自己的例行。
 
+import { basename } from 'node:path'
 import { t } from '../copy/copy.mjs'
-import { routineLine } from './routine.mjs'
+import { folderOf, routineLine } from './routine.mjs'
 import { nextAllowedRun } from './schedule.mjs'
 
-// 下一次到点是哪天几点（回给模型照着说；12-10 r7：17:13 建「每天 17:00」，它说今天 17:00 就提醒）。算不出就空着
+// 下一次到点是哪天几点（回给模型照着说；12-10 r7：17:13 建「每天 17:00」，它说今天 17:00 就提醒）。算不出就空着。
+// 「来了新文件就做」的（0.5.1）：说清楚什么时候会叫它
 function nextWords(routine, now = Date.now()) {
+  if (folderOf(routine)) return routine?.enabled === false ? '' : t('routines.nextFolder', { name: basename(folderOf(routine)) })
   const at = routine?.enabled === false ? null : nextAllowedRun(routine, now)
   if (!at) return ''
   const d = new Date(at)
@@ -36,9 +39,10 @@ export function routineTools() {
             anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'integer' } }],
             description: t('routines.daysParam'),
           },
+          folder: { type: 'string', description: t('routines.folderParam') },
           run_now: { type: 'boolean', description: t('routines.runNowParam') },
         },
-        required: ['task', 'at', 'days'],
+        required: ['task'],
       },
     },
     {
@@ -55,6 +59,7 @@ export function routineTools() {
             anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'integer' } }],
             description: t('routines.daysParam'),
           },
+          folder: { type: 'string', description: t('routines.folderParam') },
           enabled: { type: 'boolean', description: t('routines.enabledParam') },
         },
         required: ['id'],
@@ -91,7 +96,13 @@ function lastWords(run) {
 
 // 把四个工具接到一个引擎上。bot 只能看、改自己的例行：
 // 别的 bot 的 id 一律当「没有这条」，参数不对回 isError 和一句中文。
-export function createRoutineTools(engine, { nameOf = null } = {}) {
+// canWatch(botId, folder)：「来了新文件就做」的文件夹得是这个伙伴能看的（0.5.1，app/bots/folders.mjs）
+export function createRoutineTools(engine, { nameOf = null, canWatch = () => false } = {}) {
+  // 给了 folder 的：得是这个伙伴能看的文件夹
+  function checkFolder(botId, args) {
+    if (typeof args?.folder !== 'string' || !args.folder.trim()) return
+    if (!folderOf(args) || !canWatch(String(botId ?? ''), folderOf(args))) throw new Error(t('routines.folderNotGiven'))
+  }
   // 这个 bot 的这条例行：不是他的当没有。
   function own(botId, id) {
     const routine = engine.get(id)
@@ -126,8 +137,10 @@ export function createRoutineTools(engine, { nameOf = null } = {}) {
       }
       if (name === 'add_routine') {
         // 不合格会抛中文错误，下面 catch 住回 isError
+        checkFolder(botId, args)
         const routine = engine.add(botId, args)
-        if (args?.run_now !== false) {
+        // 「来了新文件就做」的建好不先跑（还没有新文件）
+        if (args?.run_now !== false && !folderOf(routine)) {
           // 建好当场先跑一次：跑的结果从事件那条路进 bot 的对话，这儿不等它
           try { void engine.runNow(routine.id) } catch { /* 当场跑不了就算了，下个到点照跑 */ }
         }
@@ -136,6 +149,7 @@ export function createRoutineTools(engine, { nameOf = null } = {}) {
       if (name === 'update_routine') {
         const routine = own(botId, args?.id)
         if (!routine) throw new Error(t('routines.notFound'))
+        checkFolder(botId, args)
         const next = engine.update(routine.id, args)
         return { text: t('routines.updated', { line: routineLine(next), id: next.id }) + nextWords(next) }
       }
