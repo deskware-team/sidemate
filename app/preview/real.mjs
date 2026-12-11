@@ -5,7 +5,7 @@
 // realpath 用异步的：同步的碰上掉线的网络盘会把整个主进程卡住。
 
 import { realpath } from 'node:fs/promises'
-import { listChecked, originalsOfAsync } from './list.mjs'
+import { isBotOwn, listChecked, originalsOfAsync } from './list.mjs'
 import { allowedPath, mdImageInside, sortGroups } from './model.mjs'
 
 // 任务文件夹和这个路径的真实路径；有一个拿不到（不在了、没权限）就是 null
@@ -22,6 +22,8 @@ async function realOf(taskFolder, path) {
 export async function allowedReal(taskFolder, path, extra = []) {
   if (allowedPath('', path, extra)) return true
   if (!allowedPath(taskFolder, path)) return false
+  // bot 自己的规矩、名片、记忆：锁给 bot 的，不给看（./list.mjs 的 isBotOwn）
+  if (isBotOwn(taskFolder, path)) return false
   const real = await realOf(taskFolder, path)
   return real !== null && allowedPath(real[0], real[1])
 }

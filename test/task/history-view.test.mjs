@@ -116,8 +116,8 @@ test('空状态：筛新闻订阅空着是一句，其余无结果是一句', ()
 
 test('打不开一条对话：对方说了原因就用它的，没说就说带 Si902 码的那句', () => {
   assert.equal(openFailedText('没装成：出了点问题。'), '没装成：出了点问题。')
-  assert.equal(openFailedText(''), '对话打开失败 · Si902 错误')
-  assert.equal(openFailedText(null), '对话打开失败 · Si902 错误')
+  assert.equal(openFailedText(''), '对话打开失败')
+  assert.equal(openFailedText(null), '对话打开失败')
 })
 
 test('全部对话筛新闻订阅：按主题分组，组按最近一期排，组名取最新那一期的名字；组里一期一行写哪天', () => {

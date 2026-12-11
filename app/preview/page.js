@@ -26,7 +26,6 @@ import { cannotBox, csvTable, markdownDoc, plainText, rowEl, webView } from './p
 import { createFind } from './page-find.js'
 
 paint(document)
-
 const $ = (id) => document.getElementById(id)
 const els = {
   files: $('files'),
@@ -99,6 +98,11 @@ const finder = createFind({
 })
 
 $('win-close').addEventListener('click', () => window.preview.close())
+// 嵌在任务窗侧栏那个位置（0.5 伙伴的对话）：不画自己的标题栏和左边那列文件（文件在侧栏「资料」里），× 挪到右上角那一排
+if (new URLSearchParams(location.search).get('embed') === '1') {
+  document.body.classList.add('embed')
+  $('head-actions').append($('win-close'))
+}
 // 双击顶上那一条：最大化 / 还原（窗口没有系统标题栏）
 $('winbar').addEventListener('dblclick', () => window.preview.max())
 document.addEventListener('keydown', onKey)
@@ -308,7 +312,7 @@ function trueWidth(img) {
 // 这一份最宽的一张图有多宽（CSS 像素，100% = 真实大小）：适应宽度拿它算
 function naturalWidth() {
   let width = 0
-  for (const img of els.content.querySelectorAll('img.zoomable')) {
+  for (const img of els.content.querySelectorAll('.zoomable')) {
     const one = trueWidth(img)
     if (one > width) width = one
   }
@@ -334,9 +338,14 @@ function percentNow() {
 function applyZoom() {
   const percent = percentNow()
   const scale = percent / 100
-  for (const img of els.content.querySelectorAll('img.zoomable')) {
+  for (const img of els.content.querySelectorAll('.zoomable')) {
     const width = trueWidth(img) * scale
     img.style.width = width > 0 ? `${Math.round(width)}px` : ''
+    // 还没渲好的那一页（占位的空白卡，不是图）：高也得跟着缩放，跟真页一样大，页面不会一跳一跳
+    if (img.tagName !== 'IMG') {
+      const height = ((Number(img.dataset.h) || 0) / pageScale) * scale
+      img.style.height = height > 0 ? `${Math.round(height)}px` : ''
+    }
   }
   els.zoomValue.textContent = t('preview.zoomValue', { n: Math.round(percent) })
   // 适应宽度：这一颗按钮在适应宽度时是选中的样子（跟底条的工作表标签一样）
@@ -417,7 +426,8 @@ function refreshHighDpi() {
   if (!needsHighDpi(percentNow(), window.devicePixelRatio / pageScale)) return
   clearTimeout(highDpiTimer)
   highDpiTimer = setTimeout(async () => {
-    const want = visiblePages().filter((one) => (pageImages.get(one)?.dpi || 0) < 300)
+    // 只重渲已经有图的页：还在加载、没加载出来的那几页交给往后接的那一路
+    const want = visiblePages().filter((one) => pageImages.has(one) && (pageImages.get(one).dpi || 0) < 300)
     if (want.length === 0) return
     const mine = token
     const back = await window.preview.pages(current.path, want, 300)
@@ -443,7 +453,64 @@ function moreNote(text, hidden = false) {
   return more
 }
 
-// 分页文档：前几页马上显示，后面的往后接
+// 还没渲好的那一页：先摆一张跟第 1 页一样大的白卡，中间一个转圈和「第 N 页正在加载」；
+// 渲好了换成图（putPage），渲不出来写一句、给「重试」（pageFailed）
+function placeholderCard(page, size) {
+  const card = document.createElement('div')
+  card.className = 'page-card waiting'
+  card.dataset.page = String(page)
+  const box = document.createElement('div')
+  box.className = 'zoomable page-wait'
+  box.dataset.w = String(size.w || 0)
+  box.dataset.h = String(size.h || 0)
+  const spin = document.createElement('span')
+  spin.className = 'spinner'
+  const words = document.createElement('span')
+  words.className = 'wait-text'
+  words.textContent = t('preview.pageLoading', { n: page })
+  box.append(spin, words)
+  card.append(box)
+  return card
+}
+
+// 一页渲好了：换掉它的占位卡（没有占位卡就不管：换了一份、或者已经有图了）
+function putPage(one) {
+  if (pageImages.has(one.page)) return
+  const slot = els.content.querySelector(`.page-card.waiting[data-page="${one.page}"]`)
+  if (!slot) return
+  pageImages.set(one.page, { url: one.url, w: one.cssWidth, h: one.cssHeight, dpi: one.dpi || 200 })
+  slot.replaceWith(imageCard(one, 'page-card'))
+}
+
+// 一页没渲出来：占位卡里写「第 N 页没加载出来」，给个「重试」只再要这一页
+function pageFailed(page) {
+  const slot = els.content.querySelector(`.page-card.waiting[data-page="${page}"] .page-wait`)
+  if (!slot) return
+  slot.classList.add('failed')
+  const words = document.createElement('span')
+  words.className = 'wait-text'
+  words.textContent = t('preview.pageFailed', { n: page })
+  const retry = document.createElement('button')
+  retry.type = 'button'
+  retry.className = 'wait-retry'
+  retry.textContent = t('preview.pageRetry')
+  const mine = token
+  retry.addEventListener('click', async () => {
+    slot.classList.remove('failed')
+    const spin = document.createElement('span')
+    spin.className = 'spinner'
+    const again = document.createElement('span')
+    again.className = 'wait-text'
+    again.textContent = t('preview.pageLoading', { n: page })
+    slot.replaceChildren(spin, again)
+    const back = await window.preview.pages(current.path, [page], 200)
+    if (mine !== token) return
+    if (back?.ok === true && back.images?.length) { for (const one of back.images) putPage(one); applyZoom() } else pageFailed(page)
+  })
+  slot.replaceChildren(words, retry)
+}
+
+// 分页文档：第 1 页马上显示；后面的页先摆好占位卡（带加载动画），一页一页往后要，渲好一页换一页
 function renderPages(back) {
   view = 'pages'
   const total = Number(back.pages) || 0
@@ -455,18 +522,19 @@ function renderPages(back) {
     pageImages.set(one.page, { url: one.url, w: one.cssWidth, h: one.cssHeight, dpi: one.dpi || 200 })
     els.content.append(imageCard(one, 'page-card'))
   }
+  // 后面的页：先照第 1 页的大小摆好占位卡（页数一眼看得出来，加载出来也不跳）
+  const first = (back.images || [])[0] || {}
+  const size = { w: first.cssWidth || 0, h: first.cssHeight || 0 }
+  const batches = pageBatches(total).slice(1)
+  for (const page of batches.flat()) els.content.append(placeholderCard(page, size))
   // 超过 30 页：最后一页下面写一句（后面的页看不了）
-  const more = moreNote(t('preview.morePages', { n: MAX_PAGES }), total <= MAX_PAGES)
-  els.content.append(more)
-  // 后面的页：第 1 页已经要过了，剩下的往后一批一批要，要到了接在「more」那一句前面
-  void pager.start(current.path, pageBatches(total).slice(1), (images) => {
-    for (const one of images) {
-      if (pageImages.has(one.page)) continue
-      pageImages.set(one.page, { url: one.url, w: one.cssWidth, h: one.cssHeight, dpi: one.dpi || 200 })
-      els.content.insertBefore(imageCard(one, 'page-card'), more)
-    }
+  els.content.append(moreNote(t('preview.morePages', { n: MAX_PAGES }), total <= MAX_PAGES))
+  applyZoom()
+  // 第 1 页已经要过了，剩下的一页一页往后要：渲好一页换一页，渲不出来的那一页给个重试，后面的照常
+  void pager.start(current.path, batches, (images) => {
+    for (const one of images) putPage(one)
     applyZoom()
-  })
+  }, (batch) => { for (const page of batch) pageFailed(page) })
 }
 
 // ───────── Excel

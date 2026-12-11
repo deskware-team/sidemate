@@ -11,6 +11,7 @@ const MAX_VISIBLE = 3 // 收着的时候摆几个
 const MAX_ROWS = 3 // 展开的时候最多摆几行，超出的在这一块里自己滚
 
 import { t } from '../copy/copy.mjs'
+import { nameEl } from './name-view.js'
 
 export function createTagRow({ row, list, menu, act, bridge, view, onRestore }) {
   const thumbs = new Map() // path → Promise<dataURL>：同一张图只从主进程拿一次
@@ -78,10 +79,10 @@ export function createTagRow({ row, list, menu, act, bridge, view, onRestore }) 
     } else if (tag.kind) {
       el.append(textIconEl())
     }
-    const nm = document.createElement('span')
-    nm.className = 'nm'
-    nm.textContent = tag.label
-    nm.title = tag.off ? `${tag.name}\n${tag.sub}` : tag.name
+    // 名字按签的宽度省、留扩展名；停在签上任何地方都看得到全名（收不下的再带上原因）
+    const nm = nameEl(tag.label || tag.name)
+    el.title = tag.off ? `${tag.name}\n${tag.sub}` : tag.name
+    nm.title = el.title
     if (tag.sub) {
       const word = document.createElement('span')
       word.className = 'tword'

@@ -1,4 +1,4 @@
-import { choiceValue, noDeepseekYaml, routesYaml, singleRequestYaml } from '../dsh/models.mjs'
+import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, choiceValue, headroomTokens, noDeepseekYaml, routesYaml, singleRequestYaml } from '../dsh/models.mjs'
 import { loadCatalog } from './catalog.mjs'
 import { keyBroken } from './keys.mjs'
 import { t } from '../copy/copy.mjs'
@@ -102,5 +102,13 @@ export function resolveModel({ choice, files, keyring } = {}) {
     vendor: entry.name,
     // 走的哪一类线路（用量记录、分享统计数据按这个分）：sidepass / deepseek / custom
     route: routeKind(entry),
+    // dsh 什么时候自动压缩要用的两个数（快压缩时提醒 bot 存记忆，app/dsh/compaction-watch.mjs）：
+    // 这条线路的输出上限、余量。DeepSeek 官方线路 dsh 按 256000 算（rc.5 实测）；自定义的照清单
+    limits: entry.kind === 'deepseek'
+      ? { maxOutput: DEEPSEEK_MAX_OUTPUT, headroom: 65_536 }
+      : { maxOutput: model.maxTokens ?? DEFAULT_MAX_TOKENS, headroom: headroomTokens(model.contextWindow ?? DEFAULT_CONTEXT_WINDOW, model.maxTokens ?? DEFAULT_MAX_TOKENS) ?? 65_536 },
   }
 }
+
+// DeepSeek 官方线路上 dsh 用的输出上限
+const DEEPSEEK_MAX_OUTPUT = 256_000

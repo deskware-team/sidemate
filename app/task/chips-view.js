@@ -5,6 +5,7 @@
 // 样式跟输入区的小签同一套（class 里带着 tag），这里只多一个 chip 记号。
 
 import { t } from '../copy/copy.mjs'
+import { nameEl } from './name-view.js'
 
 const MAX_VISIBLE = 3 // 收着的时候摆几个
 
@@ -95,10 +96,9 @@ export function createChipRow({ doc = globalThis.document, bridge = null, icon =
     } else {
       el.append(iconEl())
     }
-    const nm = doc.createElement('span')
-    nm.className = 'nm'
-    nm.textContent = one.label || one.name || ''
-    nm.title = one.name || ''
+    // 名字按小块的宽度省、留扩展名，停上去看全名（./name-view.js）
+    const nm = nameEl(one.label || one.name || '', 'nm', doc)
+    el.title = one.name || ''
     el.append(nm)
     grey(el, nm, one)
     el.addEventListener('click', (event) => {

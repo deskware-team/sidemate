@@ -6,10 +6,10 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 
-// dsh 0.2.2-rc.3 的随包 Python 锁文件。raw.githubusercontent 偶尔连不上（connection reset），
+// dsh 0.2.2-rc.5 的随包 Python 锁文件（跟 rc.3 那份一字不差）。raw.githubusercontent 偶尔连不上（connection reset），
 // 拿不到就换 jsdelivr 的 GitHub 镜像，同样的内容。
-const LOCK_URL = 'https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/dsh-v0.2.2-rc.3/scripts/primary-runtime/lock.json'
-const LOCK_MIRROR = 'https://cdn.jsdelivr.net/gh/deepseek-ai/deepseek-harness@dsh-v0.2.2-rc.3/scripts/primary-runtime/lock.json'
+const LOCK_URL = 'https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/dsh-v0.2.2-rc.5/scripts/primary-runtime/lock.json'
+const LOCK_MIRROR = 'https://cdn.jsdelivr.net/gh/deepseek-ai/deepseek-harness@dsh-v0.2.2-rc.5/scripts/primary-runtime/lock.json'
 // 随包 node 跑 dsh。24.13.0 的 fs.rmSync 碰上带中文的路径不删也不报错，有的路径（中文后面跟着点、空格）直接把进程崩掉（0xC0000409）；
 // 24.13.1 起修了，这里跟 24 最新的 LTS。
 // win-x64 zip 的 sha256 钉在这里（跟 PYPDF_WHEEL 一样）：nodejs.org 的 SHASUMS256.txt 那一行、下下来的 zip 都得对上它。
@@ -261,6 +261,8 @@ function prepareDsh(target) {
   run(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, dir)
   const installed = (name) => existsSync(join(dir, 'node_modules', '@deepseek-ai', name, 'package.json'))
   if (!installed('dsh') || !installed('libreoffice-kit')) throw new Error('dsh or libreoffice-kit missing')
+  // 内置浏览器的工具（桌伴按会话挂进 mcpServers，连桌伴自己的 Electron 当浏览器；不下 Chromium）
+  if (!existsSync(join(dir, 'node_modules', '@playwright', 'mcp', 'cli.js'))) throw new Error('@playwright/mcp missing')
 }
 
 export async function prepare(target = hostTarget()) {

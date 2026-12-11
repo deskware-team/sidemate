@@ -56,7 +56,7 @@ test('1 空任务的视图逐个对', () => {
   assert.deepEqual(v.labels, {
     addFile: copy('input.fileLabel'), send: copy('input.send'), stop: copy('input.stop'), latest: copy('flow.latest'), aiLabel: copy('flow.aiLabel'),
     continue: copy('input.continueLabel'),
-    reveal: copy('output.reveal'), saveAs: copy('output.saveAs'), retry: copy('output.retry'),
+    reveal: copy('output.reveal'), saveAs: copy('output.saveAs'), download: copy('output.download'), retry: copy('output.retry'),
     settings: copy('desk.goSettings'), newTask: copy('top.newTask'),
     dismiss: copy('input.dismiss'),
     tagRemove: copy('tag.remove'),
@@ -66,8 +66,7 @@ test('1 空任务的视图逐个对', () => {
     installFrom: copy('install.from'), installDoes: copy('install.does'),
     installYes: copy('install.yes'), installNo: copy('install.no'),
     permTitle: copy('perm.title'), permOnce: copy('perm.once'),
-    permAlways: copy('perm.always'), permReject: copy('perm.reject'),
-    permAlwaysNote: copy('perm.alwaysNote', { always: copy('perm.always') }),
+    permKeep: copy('perm.keep'), permReject: copy('perm.reject'),
     filesOnly: copy('input.filesOnly'), unfold: copy('flow.unfold'), fold: copy('flow.fold'),
   })
   const v2 = toTaskView(s, { root: 'C:/Users/slow/桌伴', recent: ['C:/Users/slow/Desktop/本周材料', 'C:/别的'] })
@@ -348,7 +347,7 @@ test('3 一整个任务：拖文件、发话、跑完出卡', () => {
   // 干活中：对话流最下面一行浅字，只说在干什么（换得太快不闪：还是先来的那一步）
   const workingBlocks = toTaskView(s).blocks
   assert.equal(workingBlocks.at(-1).kind, 'working')
-  assert.equal(workingBlocks.at(-1).text, copy('St201'))
+  assert.equal(workingBlocks.at(-1).text, copy('St209'), '拷文件（准备中）在状态行上归到「读文件中」')
   assert.equal('since' in workingBlocks.at(-1), false)
   const dir = 'C:/Users/slow/桌伴/任务/1104-汇成本周周报'
   s = reduceTask(s, { type: 'workspace', taskId: 'r1', dir }).state
@@ -381,7 +380,7 @@ test('3 一整个任务：拖文件、发话、跑完出卡', () => {
   // 干完了：「正在工作」那一行没了
   assert.equal(toTaskView(s).blocks.some((one) => one.kind === 'working'), false)
   assert.equal(ended.pet, 'done')
-  // 任务窗这头不说「做完了」（小岛自己说「做完了！」）
+  // 任务窗这头不说「做完了」（小岛自己说「有新消息」）
   assert.equal(ended.notify, '')
   assert.equal(s.look, true)
   v = toTaskView(s)
@@ -498,8 +497,8 @@ test('7 出错的话：每种 reason 的字和按钮', () => {
     [{ reason: 'missing', code: 'Si103', stop: 'missing' }, '模型不可用', 2],
     [{ reason: 'model' }, '模型不可用', 2],
     [{ reason: 'quota' }, '模型请求失败，已保存执行进度', 1],
-    [{ reason: 'network' }, '模型连接中断，已保存执行进度', 1],
-    [{ reason: 'crash' }, '程序崩溃', 1],
+    [{ reason: 'network' }, '连不上模型服务，已保存执行进度', 1],
+    [{ reason: 'crash' }, '干活的程序意外退出了', 1],
     [{ reason: 'locked', name: '周报范本.docx' }, copy('stops.locked', { name: '周报范本.docx' }), 1],
     [{ reason: '没听过的' }, copy('stops.other'), 1],
   ]
@@ -866,6 +865,10 @@ test('14 fitName、fitPath、addRecent', () => {
   assert.equal(fitPath('C:/本周材料', 4), 'C:/本周材料')
   assert.equal(fitPath('C:/两级/本周材料', 4), 'C:/ … /本周材料')
   assert.equal(fitPath('C:/Users/slow/Desktop/本周材料', 60), 'C:/Users/slow/Desktop/本周材料')
+  // 放得下就多留最后几级文件夹（12-11 r10：权限卡上看得出是往 outbox 里拷）
+  assert.equal(fitPath('C:\\sidemate-ux\\r10\\outbox\\关于组织员工团建活动的通知.docx', 48), 'C:\\ … \\outbox\\关于组织员工团建活动的通知.docx')
+  assert.equal(fitPath('C:/aaaa/bbbb/ccc/很长很长的名字', 26), 'C:/ … /ccc/很长很长的名字')
+  assert.equal(fitPath('C:/aaaa/bbbb/ccc/很长很长的名字', 25), 'C:/ … /很长很长的名字')
   assert.deepEqual(addRecent(['C:/a', 'C:/b'], 'C:/c'), ['C:/c', 'C:/a', 'C:/b'])
   assert.deepEqual(addRecent(['C:/a', 'C:/B'], 'c:/b'), ['c:/b', 'C:/a'])
   assert.deepEqual(addRecent(['C:/a', 'C:/b', 'C:/c', 'C:/d', 'C:/e'], 'C:/f'), ['C:/f', 'C:/a', 'C:/b', 'C:/c', 'C:/d'])
@@ -1164,7 +1167,7 @@ test('25 小岛的五种：做完了是笑眼（done），没干成是平线（f
   s = reduceTask(s, { type: 'reply', taskId: 'p1', text: '写好了。' }).state
   const done = reduceTask(s, { type: 'end', taskId: 'p1', status: 'done' })
   assert.equal(done.pet, 'done')
-  // 任务窗这头不再有「做完了」那一句：小岛自己说「做完了！」
+  // 任务窗这头不再有「做完了」那一句：小岛自己说「有新消息」
   assert.equal(done.petText, '')
   assert.equal(done.notify, '')
   // 没干成 → fail（小岛平线）
@@ -1213,7 +1216,7 @@ test('26 过程那一行没了；模型说的每一段一个气泡', () => {
   // 干活中：最下面一行浅字，只说在干什么（换得太快不闪，还是先来的那一步）
   let blocks = toTaskView(s).blocks
   assert.deepEqual(blocks.map((one) => one.kind), ['user', 'working'])
-  assert.equal(blocks.at(-1).text, copy('St201'))
+  assert.equal(blocks.at(-1).text, copy('St209'), '拷文件（准备中）在状态行上归到「读文件中」')
 
   // 一轮里模型说了两段（中间夹着工具调用）：两个气泡，按顺序排
   s = reduceTask(s, { type: 'reply', taskId: 'm1', text: '没有什么工具，我先把材料看一遍。' }).state
@@ -1300,4 +1303,98 @@ test('壳补的一句只走一个 note：看图那条带「去设置」，能力
   assert.equal(notes[0].text, '这几张图这一轮看不了：a.png。')
   assert.deepEqual(notes[0].buttons, [caps])
   assert.deepEqual(notes[1].buttons, [])
+})
+
+test('2z 插话落在它一句话中间：原来那个气泡把这一句说完才停，下一句起另起一个摆在插话后面，不把整段再说一遍（12-10 老赵、回归 r4、r5 P2-6）', () => {
+  let s = reduceTask(createTask(), { type: 'send', text: '把修路的账弄个公示表', runId: 'z1' }).state
+  s = reduceTask(s, { type: 'reply', taskId: 'z1', text: '公示表做好了，我存在「' }).state
+  s = reduceTask(s, { type: 'steer', taskId: 'z1', id: 'st1', text: '对了还有个桥也要修' }).state
+  // 模型那头给的是从头累积的全文：句末还没来，接着长在原来那个气泡里
+  s = reduceTask(s, { type: 'reply', taskId: 'z1', text: '公示表做好了，我存在「资料」里' }).state
+  assert.deepEqual(s.flow.map((one) => one.kind), ['user', 'reply', 'steer'])
+  assert.equal(s.flow[1].text, '公示表做好了，我存在「资料」里')
+  // 那一句说完了：「。」以前的补进原来那个气泡，下一句起另起
+  s = reduceTask(s, { type: 'reply', taskId: 'z1', text: '公示表做好了，我存在「资料」里了。桥的事' }).state
+  s = reduceTask(s, { type: 'reply', taskId: 'z1', text: '公示表做好了，我存在「资料」里了。桥的事我单独写一份请示。' }).state
+  assert.deepEqual(s.flow.map((one) => one.kind), ['user', 'reply', 'steer', 'reply'])
+  const replies = s.flow.filter((one) => one.kind === 'reply').map((one) => one.text)
+  assert.deepEqual(replies, ['公示表做好了，我存在「资料」里了。', '桥的事我单独写一份请示。'])
+  assert.equal('open' in s.flow[1], false, '说完了就不再等')
+  // 合起来正好是一遍，没有重复
+  assert.equal(replies.join(''), '公示表做好了，我存在「资料」里了。桥的事我单独写一份请示。')
+  // 全文没长出新东西（同一段又报一次）：什么都不加
+  const again = reduceTask(s, { type: 'reply', taskId: 'z1', text: '公示表做好了，我存在「资料」里了。桥的事我单独写一份请示。' }).state
+  assert.equal(again.flow.length, s.flow.length)
+  // 插话以后真说了另一段（不是接着前面的）：照旧另起
+  s = reduceTask(s, { type: 'reply', taskId: 'z1', text: '还有别的要改吗？' }).state
+  assert.equal(s.flow.at(-1).text, '还有别的要改吗？')
+})
+
+// 插话落在半句上的几种收法（12-10 回归 r5 P2-6）：一轮跑起来、说到 said、插一句
+function steered(said) {
+  let s = reduceTask(createTask(), { type: 'send', text: '讲讲会议纪要怎么写', runId: 'm1' }).state
+  s = reduceTask(s, { type: 'reply', taskId: 'm1', text: said }).state
+  return reduceTask(s, { type: 'steer', taskId: 'm1', id: 'st1', text: '顺便说一下标题怎么写' }).state
+}
+const repliesOf = (s) => s.flow.filter((one) => one.kind === 'reply').map((one) => one.text)
+
+test('2z2 插话落在半句上、一直不出句末标点：遇到换行就切，换行后面那段起另起一个', () => {
+  let s = steered('会议纪要要写清楚：\n1. 会上汇报的情况')
+  s = reduceTask(s, { type: 'reply', taskId: 'm1', text: '会议纪要要写清楚：\n1. 会上汇报的情况和定下来的事\n' }).state
+  assert.deepEqual(repliesOf(s), ['会议纪要要写清楚：\n1. 会上汇报的情况和定下来的事'], '换行后面还没有字：先不另起')
+  s = reduceTask(s, { type: 'reply', taskId: 'm1', text: '会议纪要要写清楚：\n1. 会上汇报的情况和定下来的事\n2. 标题写会议名称' }).state
+  assert.deepEqual(s.flow.map((one) => one.kind), ['user', 'reply', 'steer', 'reply'])
+  assert.deepEqual(repliesOf(s), ['会议纪要要写清楚：\n1. 会上汇报的情况和定下来的事', '2. 标题写会议名称'])
+})
+
+test('2z3 插话落在半句上、一直不出句末标点：这一步说完了（调工具、这一轮收场）就切，不无限等', () => {
+  // 调工具：原来那个气泡到这儿为止，工具之后说的新一段摆在插话后面
+  let s = steered('我先看看材料里有哪些')
+  s = reduceTask(s, { type: 'reply', taskId: 'm1', text: '我先看看材料里有哪些表格' }).state
+  s = reduceTask(s, { type: 'progress', taskId: 'm1', text: 'read 纪要.docx' }).state
+  assert.equal(s.flow.some((one) => 'open' in one), false, '调了工具：不再等句末')
+  s = reduceTask(s, { type: 'reply', taskId: 'm1', text: '标题一般写「某某会议纪要」。' }).state
+  assert.deepEqual(s.flow.map((one) => one.kind), ['user', 'reply', 'steer', 'reply'])
+  assert.deepEqual(repliesOf(s), ['我先看看材料里有哪些表格', '标题一般写「某某会议纪要」。'])
+  // 这一轮收场：说到哪儿就停在哪儿，原来那个气泡不再等
+  let e = steered('标题写会议名称')
+  e = reduceTask(e, { type: 'reply', taskId: 'm1', text: '标题写会议名称加纪要两个字' }).state
+  e = reduceTask(e, { type: 'end', taskId: 'm1', status: 'done' }).state
+  assert.deepEqual(repliesOf(e), ['标题写会议名称加纪要两个字'])
+  assert.equal(e.flow.some((one) => 'open' in one), false)
+})
+
+test('2z4 句末后面跟着的右引号、括号也算这一句；插话那一刻正好说完一句 / 一段：下一句直接另起', () => {
+  let s = steered('他说：「好')
+  s = reduceTask(s, { type: 'reply', taskId: 'm1', text: '他说：「好。」' }).state
+  assert.deepEqual(repliesOf(s), ['他说：「好。」'], '「。」后面可能还跟着右引号：先不切')
+  s = reduceTask(s, { type: 'reply', taskId: 'm1', text: '他说：「好。」然后散会' }).state
+  assert.deepEqual(repliesOf(s), ['他说：「好。」', '然后散会'])
+  // 插话那一刻停在句号上：下一句起就另起
+  let d = steered('做好了。')
+  d = reduceTask(d, { type: 'reply', taskId: 'm1', text: '做好了。标题写会议名称。' }).state
+  assert.deepEqual(repliesOf(d), ['做好了。', '标题写会议名称。'])
+  // 停在换行上（一段说完了）：不用等，下一段直接另起，开头的空行不带
+  let p = steered('做好了。\n')
+  assert.equal('open' in p.flow[1], false)
+  p = reduceTask(p, { type: 'reply', taskId: 'm1', text: '做好了。\n\n标题写会议名称。' }).state
+  assert.deepEqual(repliesOf(p), ['做好了。\n', '标题写会议名称。'])
+  // 还在等句末的时候，插话下面那行「已发送，正在等待模型响应」照旧写着
+  let w = steered('会上汇报的情况')
+  w = reduceTask(w, { type: 'steer-status', taskId: 'm1', id: 'st1', status: 'steer' }).state
+  w = reduceTask(w, { type: 'reply', taskId: 'm1', text: '会上汇报的情况、背景' }).state
+  assert.equal(toTaskView(w).blocks.find((one) => one.kind === 'steer').status, 'steer')
+})
+
+test('2z5 要留着的灰字（lasting）：壳插的淡字带上才记，停下的那一行都带；排队中这种过程提示不带', () => {
+  const s = working()
+  const kept = reduceTask(s, { type: 'note', text: '照你放行过的：往「outbox」里改文件', quiet: true, lasting: true, taskId: 'w1' }).state
+  assert.deepEqual(kept.flow.at(-1), { kind: 'note', text: '照你放行过的：往「outbox」里改文件', ask: false, buttons: [], round: 1, quiet: true, lasting: true })
+  const queued = reduceTask(s, { type: 'note', text: copy('St410'), taskId: 'w1' }).state
+  assert.equal('lasting' in queued.flow.at(-1), false)
+  for (const [end, said] of [[{ status: 'cancelled' }, 'St607'], [{ status: 'cancelled', note: 'settings' }, 'St609'], [{ status: 'interrupted' }, 'St608']]) {
+    const stopped = reduceTask(s, { type: 'end', taskId: 'w1', ...end }).state
+    assert.equal(stopped.flow.at(-1).text, copy(said))
+    assert.equal(stopped.flow.at(-1).lasting, true, `${said} 要记`)
+  }
 })

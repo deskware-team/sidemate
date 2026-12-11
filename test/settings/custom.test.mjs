@@ -340,7 +340,7 @@ test('存不上：写盘失败是那一句、那一个码（Si907）', async () 
     const { probe } = fakeProbe(OK_PROBE)
     const back = await testAndSave({ ...s.files, catalog: join(blocker, '模型.json') }, s.keyring, zhipuForm(), { probe })
     assert.equal(back.ok, false)
-    assert.equal(back.message, '保存失败 · Si907 错误')
+    assert.equal(back.message, '保存失败')
   } finally {
     s.done()
   }

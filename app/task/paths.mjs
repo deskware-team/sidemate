@@ -49,14 +49,21 @@ export function fitName(name, budget) {
   return head.join('') + '…' + tail.join('') + ext
 }
 
-// 路径从中间省：保第一段和最后一段
+// 路径从中间省：保第一段和最后一段，放得下就从后往前多留几级文件夹
+//（12-11 r10：权限卡写「改动 C:\ … \通知.docx」，看不出是往 outbox 里拷，要紧的正是最后那级文件夹）
 export function fitPath(path, budget) {
   const text = String(path)
   if (width(text) <= budget) return text
   const sep = text.includes('\\') ? '\\' : '/'
   const parts = text.split(sep).filter((part) => part !== '')
   if (parts.length < 3) return text
-  return parts[0] + sep + ' … ' + sep + parts[parts.length - 1]
+  let tail = parts[parts.length - 1]
+  for (let i = parts.length - 2; i > 0; i -= 1) {
+    const more = parts[i] + sep + tail
+    if (width(parts[0] + sep + ' … ' + sep + more) > budget) break
+    tail = more
+  }
+  return parts[0] + sep + ' … ' + sep + tail
 }
 
 // 最近的文件夹：新的在前，最多 max 个

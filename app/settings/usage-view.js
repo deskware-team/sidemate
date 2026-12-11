@@ -1,6 +1,6 @@
 // 设置 · 用户 · 模型用量（不只一个总数）：最近 6 个月一排小柱子，点哪个月下面就看哪个月——
-// 合计、几轮，按模型分几行（数都带单位，不算钱），用到的工具（联网搜索、读网页、识别扫描件、外部工具）几次，
-// 组成（缓存命中 / 没命中的输入 / 输出）收在能展开的一块里；最下面最近 10 个任务。
+// 合计、几轮，按伙伴分几行、按模型分几行（数都带单位，不算钱），用到的工具（联网搜索、读网页、识别扫描件、外部工具）几次，
+// 组成（缓存命中 / 没命中的输入 / 输出）收在能展开的一块里。原来最下面的「最近 10 个任务」12-11 换成了按伙伴分。
 // 数都是主进程按 usage.json 算好的（app/usage/index.mjs usageView），这里只画。页面脚本：不引 node:、不引 electron。
 
 import { t } from '../copy/copy.mjs'
@@ -39,6 +39,19 @@ function renderDetail(box, m) {
   head.append(left, el('p', 'um-meta', m.rounds ? t('usage.monthMeta', { rounds: m.rounds }) : t('usage.monthEmpty')))
   box.append(head)
   if (!m.rounds) return
+  // 按伙伴：跟「按模型」一个样子（名字、用量、占几成、一根细条）
+  box.append(el('h3', 'um-h', t('usage.bots')))
+  const mates = el('ul', 'um-models')
+  for (const one of m.bots || []) {
+    const bar = el('span', 'um-mbar')
+    const fill = el('i')
+    fill.style.width = `%`
+    bar.append(fill)
+    const li = el('li')
+    li.append(el('span', 'nm', one.name), el('span', 'v', one.total), el('span', 'pc', t('usage.modelShare', { share: one.share })), bar)
+    mates.append(li)
+  }
+  box.append(mates)
   box.append(el('h3', 'um-h', t('usage.models')))
   const list = el('ul', 'um-models')
   for (const one of m.models) {
@@ -89,21 +102,9 @@ function renderDetail(box, m) {
   box.append(fold)
 }
 
-function renderRecent(list, recent) {
-  list.replaceChildren()
-  // 一个任务都没有：「最近 10 个任务」那个小标题也收起来
-  const head = list.previousElementSibling
-  if (head) head.hidden = !(recent || []).length
-  for (const one of recent || []) {
-    const row = el('li')
-    row.append(el('span', 'name', one.name), el('span', 'date', one.date), el('span', 'count', one.usage))
-    list.append(row)
-  }
-}
-
-// view：主进程那份；没有 months（老数据）就只画最近的任务
+// view：主进程那份
 export function renderUsage(root, view) {
-  const safe = view || { months: [], recent: [] }
+  const safe = view || { months: [] }
   const months = Array.isArray(safe.months) ? safe.months : []
   const top = root.querySelector('#usage-months')
   const detail = root.querySelector('#usage-detail')
@@ -116,5 +117,4 @@ export function renderUsage(root, view) {
     renderDetail(detail, months[picked])
   }
   draw()
-  renderRecent(root.querySelector('#usage-recent'), safe.recent)
 }

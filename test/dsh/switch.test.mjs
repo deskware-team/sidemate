@@ -64,6 +64,9 @@ process.stdin.on('data', (chunk) => {
       process.stderr.write('echo ' + text + '\\n')
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'peer-1', update: { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text } } } })
       send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } })
+    } else if (msg.method === '_sidemate/mode' && cfg.traceMode) {
+      mark({ kind: 'mode', mode: msg.params.mode })
+      send(cfg.modeError ? { jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'mode bridge is not ready' } } : { jsonrpc: '2.0', id: msg.id, result: { mode: msg.params.mode } })
     } else if (msg.id !== undefined) send({ jsonrpc: '2.0', id: msg.id, result: {} })
   }
 })
@@ -118,6 +121,7 @@ async function drive(config, extra = {}) {
     model: extra.model,
     env: extra.env,
     vendor: extra.vendor,
+    fullAccess: extra.fullAccess,
     // 服务出错、连接断了都要重试：测试里等不起，把退避调短、只试一次
     retryPolicy: { initialDelayMs: 10, maxDelayMs: 20, maxRetries: 1 },
     onEvent: (event) => events.push(event),
@@ -148,12 +152,16 @@ test('dshLaunch：没有 apiKey 就不设 DEEPSEEK_API_KEY，env 只留钥匙变
   const base = { taskId: 'env-check', workspace: scratch('sidemate-sw-ws-'), lowRoot: scratch('sidemate-sw-low-'), prompt: 'hi' }
   const none = dshLaunch(base)
   assert.equal('DEEPSEEK_API_KEY' in none.env, false, '不给钥匙时环境里不能有这个变量')
-  // 桌伴自己的插件就三份：插话（含模式）、重试播报、逐字流
-  assert.equal(none.patches.length, 3)
+  // 桌伴自己的插件就五份：插话（含模式）、重试播报、逐字流、bot 范围（认的根就是桌伴的数据根）、浏览器工具闸
+  assert.equal(none.patches.length, 5)
   assert.match(readFileSync(none.patches[0], 'utf8'), /_sidemate\/steer/)
   assert.match(readFileSync(join(none.home, 'patches', 'steer-plugin.mjs'), 'utf8'), /_sidemate\/mode/)
   assert.match(readFileSync(none.patches[1], 'utf8'), /sidemate-retry/)
   assert.match(readFileSync(none.patches[2], 'utf8'), /sidemate-stream/)
+  const scope = readFileSync(none.patches[3], 'utf8')
+  assert.match(scope, /sidemate-bot-scope/)
+  assert.ok(scope.includes(`sidemateRoot: ${JSON.stringify(none.home)}`), scope)
+  assert.match(readFileSync(none.patches[4], 'utf8'), /sidemate-browser-guard/)
   assert.equal('DEEPSEEK_API_KEY' in dshLaunch({ ...base, apiKey: '' }).env, false, '空钥匙也不设')
   assert.equal(dshLaunch({ ...base, apiKey: 'abc' }).env.DEEPSEEK_API_KEY, 'abc')
   const mixed = dshLaunch({
@@ -196,8 +204,8 @@ test('dshLaunch：全局配置不在这儿写，插件补丁排在内置补丁�
   // 全局配置（模型路线、联网、技能开关）只有设置那边写：起进程不碰那份文件
   // （两个任务同时跑的时候各写各的会互相覆盖）
   assert.equal(existsSync(join(lowRoot, 'dsh', 'cordis.patch.yml')), false)
-  // 插话（含模式）、重试播报、逐字流三份是插件：起进程时只装一次
-  assert.equal(launch.patches.length, 3)
+  // 插话（含模式）、重试播报、逐字流、bot 范围、浏览器工具闸五份是插件：起进程时只装一次
+  assert.equal(launch.patches.length, 5)
   const steerPath = launch.patches[0]
   assert.equal(steerPath, join(lowRoot, 'patches', 'sidemate-steer.patch.yml'))
   assert.match(readFileSync(steerPath, 'utf8'), /_sidemate\/steer/)
@@ -303,6 +311,23 @@ test('续会话没带回选项：跳过核对仍切模型；带回了就照常�
   )
   assert.equal(refused.end.status, 'error', JSON.stringify(refused.events))
   assert.deepEqual(refused.trace().map((item) => item.kind), ['resume'])
+})
+
+test('接回的老会话开的时候切回工作区可写（以前点过「这条对话都允许」的完全访问作废）；新开的不切；fullAccess 的照旧切完全访问；切不动只记日志', async () => {
+  const kinds = (run) => run.trace().map((item) => item.kind)
+  const old = await drive({ configOptions: MODEL_OPTIONS, traceMode: true }, { sessionId: 'peer-old', apiKey: 'sidemate-switch-key' })
+  assert.equal(old.end.status, 'done', JSON.stringify(old.events))
+  assert.deepEqual(kinds(old), ['resume', 'mode', 'prompt'], '先切回来再干活')
+  assert.deepEqual(old.trace()[1], { kind: 'mode', mode: 'workspace-write' })
+  assert.ok(old.logs.includes('sandbox workspace write'), old.logs.join('\n'))
+  const fresh = await drive({ configOptions: MODEL_OPTIONS, traceMode: true }, { apiKey: 'sidemate-switch-key' })
+  assert.deepEqual(kinds(fresh), ['new', 'prompt'], '新开的会话本来就是工作区可写，不用切')
+  const full = await drive({ configOptions: MODEL_OPTIONS, traceMode: true }, { sessionId: 'peer-old', fullAccess: true, apiKey: 'sidemate-switch-key' })
+  assert.deepEqual(full.trace().filter((item) => item.kind === 'mode'), [{ kind: 'mode', mode: 'danger-full-access' }], '新闻自动配置那种完全访问的路子不动')
+  const broken = await drive({ configOptions: MODEL_OPTIONS, traceMode: true, modeError: true }, { sessionId: 'peer-old', apiKey: 'sidemate-switch-key' })
+  assert.equal(broken.end.status, 'done', '切不动照常干活')
+  assert.deepEqual(kinds(broken), ['resume', 'mode', 'prompt'])
+  assert.ok(broken.logs.some((line) => line.startsWith('sandbox switch failed')), broken.logs.join('\n'))
 })
 
 test('usage_update 不再往上发 model-call；没传 model 时一笔 set 都不发', async () => {

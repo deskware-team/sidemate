@@ -79,23 +79,30 @@ test('念给用户的名字：去掉引号，只留文件名', () => {
   assert.equal(materialName(''), '')
 })
 
-test('状态行：状态直接写在干什么，不带计时', () => {
+test('状态行：写它在干什么（0.5 起归成四类），不带计时；细的那句照旧记在 state.step', () => {
   let s = reduceTask(createTask(), { type: 'send', text: '照材料写周报', runId: 'r1' }).state
-  // 刚开跑：等待模型响应
-  assert.equal(workingRow(s).text, '等待模型响应')
+  // 刚开跑：思考中
+  assert.equal(workingRow(s).text, '思考中')
   assert.equal('since' in workingRow(s), false)
-  // 壳那一步：建任务文件夹、拷文件
+  // 壳那一步：建任务文件夹、拷文件。这一句没带文件：没东西可拷，还是「思考中」（不先闪「读文件中」）
+  const bare = reduceTask(s, { type: 'step', step: 'copy', taskId: 'r1', at: 1000 }).state
+  assert.equal(bare.step, '思考中')
+  assert.equal(workingRow(bare).text, '思考中')
+  // 带了文件：准备中，归到「读文件中」
+  s = reduceTask(reduceTask(createTask(), { type: 'drop', files: ['C:/材料/市场.pdf'] }).state, { type: 'send', text: '照材料写周报', runId: 'r1' }).state
   s = reduceTask(s, { type: 'step', step: 'copy', taskId: 'r1', at: 1000 }).state
-  assert.equal(workingRow(s).text, '准备中')
-  // 模型调工具：直接写在干什么
+  assert.equal(s.step, '准备中')
+  assert.equal(workingRow(s).text, '读文件中')
+  // 模型调工具：照它在干什么归类
   s = reduceTask(s, { type: 'progress', text: 'read 市场.pdf', taskId: 'r1', at: 6000 }).state
-  assert.equal(workingRow(s).text, '读《市场.pdf》中')
+  assert.equal(s.step, '读《市场.pdf》中')
+  assert.equal(workingRow(s).text, '读文件中')
 })
 
 test('状态行：翻不出来就照旧', () => {
   let s = reduceTask(createTask(), { type: 'send', text: '写周报', runId: 'r2' }).state
   s = reduceTask(s, { type: 'progress', text: 'bash -c npm run build', taskId: 'r2', at: 1000 }).state
-  assert.equal(workingRow(s).text, '等待模型响应')
+  assert.equal(workingRow(s).text, '思考中')
 })
 
 test('状态行：换得太快不闪（至少站 1.5 秒）', () => {
@@ -107,7 +114,7 @@ test('状态行：换得太快不闪（至少站 1.5 秒）', () => {
   assert.equal(workingRow(s).text, '写文件中')
   // 站够 1.5 秒以后才换
   s = reduceTask(s, { type: 'progress', text: 'read 市场.pdf', taskId: 'r3', at: 2600 }).state
-  assert.equal(workingRow(s).text, '读《市场.pdf》中')
+  assert.equal(workingRow(s).text, '读文件中')
 })
 
 test('状态行：等重试的那一行替换状态行，小岛照旧是干活中', () => {
@@ -128,5 +135,5 @@ test('新的一轮从零开始：那句话不留在下一轮', () => {
   const stopped = reduceTask(s, { type: 'end', taskId: 'r5', status: 'cancelled' }).state
   const again = reduceTask(stopped, { type: 'send', text: '换个方向', runId: 'r6' }).state
   assert.equal(again.step, '')
-  assert.equal(workingRow(again).text, '等待模型响应')
+  assert.equal(workingRow(again).text, '思考中')
 })

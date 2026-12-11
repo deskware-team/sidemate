@@ -1,11 +1,9 @@
-// 置顶开关：小岛右键菜单里一个勾选项「置顶」。
-// 勾上：小岛压在别的置顶窗口上面（层级 'screen-saver'）。
-// 不勾：小岛跟普通窗口一样，会被别的窗口盖住；任务窗也跟着不置顶。
+// 置顶开关：小岛右键菜单里「置顶」那一行右边的小开关（菜单在 ./menu.mjs）。
+// 开着：小岛压在别的置顶窗口上面（层级 'screen-saver'）。
+// 关了：小岛跟普通窗口一样，会被别的窗口盖住；任务窗也跟着不置顶。
 // 这一层不碰 Electron，方便拿假的窗来测。
 
-import { t } from '../copy/copy.mjs'
-
-// 勾上时的层级
+// 开着时的层级
 export const ON_TOP_LEVEL = 'screen-saver'
 
 // 存的值：没存过就默认勾上
@@ -26,7 +24,7 @@ export function applyOnTop(win, onTop) {
   }
 }
 
-// 置顶这一摊：记住勾没勾、菜单里给这一项、切换时往窗上设一遍
+// 置顶这一摊：记住开没开、切换时往窗上设一遍
 export function createOnTop(options = {}) {
   const getWindows = options.getWindows || (() => [])
   const persist = options.persist || (() => {})
@@ -44,15 +42,5 @@ export function createOnTop(options = {}) {
     return onTop
   }
 
-  // 菜单里那一条
-  function menuItem() {
-    return {
-      type: 'checkbox',
-      label: t('menu.onTop'),
-      checked: onTop,
-      click: (item) => set(item && typeof item.checked === 'boolean' ? item.checked : !onTop),
-    }
-  }
-
-  return { get onTop() { return onTop }, set, apply, menuItem }
+  return { get onTop() { return onTop }, set, apply }
 }

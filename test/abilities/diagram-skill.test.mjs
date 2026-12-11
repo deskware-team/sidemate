@@ -1,5 +1,5 @@
-// 「画流程图」（sidemate-diagram）：随包推荐能力，默认开着；
-// 用户自己关掉过的照旧关着（记过的开关说了算）。
+// 「画流程图」（sidemate-diagram）：12-10 起从「推荐」挪成自带（app/skills），一直开着；
+// 以前在能力页上关过的（recommended: / bundled: 记的「关」）一律不认，照样挂给 dsh。
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,8 +10,8 @@ import test from 'node:test'
 import { checkSkill, listSkills, setEnabled, skillsPatchYaml } from '../../app/abilities/skills.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const RECOMMENDED_DIR = join(ROOT, 'app', 'skills-recommended')
-const SKILL_DIR = join(RECOMMENDED_DIR, 'sidemate-diagram')
+const BUNDLED_DIR = join(ROOT, 'app', 'skills')
+const SKILL_DIR = join(BUNDLED_DIR, 'sidemate-diagram')
 
 // 读技能文件夹里的 SKILL.md。
 function skillText() {
@@ -31,8 +31,9 @@ function frontmatterKeys(text) {
   return keys
 }
 
-test('推荐目录里有「画流程图」这个技能', () => {
-  assert.ok(existsSync(join(SKILL_DIR, 'SKILL.md')), 'app/skills-recommended/sidemate-diagram/SKILL.md 要在')
+test('自带目录里有「画流程图」这个技能，推荐目录没了', () => {
+  assert.ok(existsSync(join(SKILL_DIR, 'SKILL.md')), 'app/skills/sidemate-diagram/SKILL.md 要在')
+  assert.equal(existsSync(join(ROOT, 'app', 'skills-recommended')), false, '「推荐」这一类去掉了')
   assert.ok(existsSync(join(SKILL_DIR, 'scripts', 'draw_diagram.py')), 'scripts/draw_diagram.py 要在')
 })
 
@@ -64,48 +65,26 @@ test('技能说明里不写会被学去跟用户说的内部词，输出位置�
   assert.ok(text.includes('按当前文件夹算'), '要写明相对路径按当前文件夹算')
 })
 
-test('推荐技能默认是开的（「画流程图」随包就带着）', () => {
-  const list = listSkills({ bundledDir: join(ROOT, 'app', 'skills'), recommendedDir: RECOMMENDED_DIR, userDir: join(ROOT, 'no-such-user-dir') })
+test('「画流程图」是自带的，开着（随包就带着）', () => {
+  const list = listSkills({ bundledDir: BUNDLED_DIR, userDir: join(ROOT, 'no-such-user-dir') })
   const found = list.find((skill) => skill.id === 'sidemate-diagram')
   assert.ok(found, '列表里要有 sidemate-diagram')
-  assert.equal(found.source, 'recommended')
-  assert.equal(found.enabled, true, '「画流程图」默认开着')
+  assert.equal(found.source, 'bundled')
+  assert.equal(found.enabled, true, '「画流程图」开着')
 })
 
-test('用户自己关掉过的照旧关着：新用户算开，关过的算关', () => {
+test('老用户以前关过（推荐时记的、自带时记的）：一律不认，照样开着、挂给 dsh', () => {
   const stateFile = join(mkdtempSync(join(tmpdir(), 'sidemate-diagram-off-')), 'skills-state.json')
   setEnabled(stateFile, 'recommended', 'sidemate-diagram', false)
-  const list = listSkills({
-    bundledDir: join(ROOT, 'app', 'skills'),
-    recommendedDir: RECOMMENDED_DIR,
-    userDir: join(ROOT, 'no-such-user-dir'),
-    stateFile,
-  })
+  setEnabled(stateFile, 'bundled', 'sidemate-diagram', false)
+  const list = listSkills({ bundledDir: BUNDLED_DIR, userDir: join(ROOT, 'no-such-user-dir'), stateFile })
   const found = list.find((skill) => skill.id === 'sidemate-diagram')
   assert.ok(found)
-  assert.equal(found.enabled, false, '自己关过的还是关着')
-  const patch = skillsPatchYaml(list)
-  assert.ok(!patch.includes('sidemate-diagram'), '关着的技能不挂给 dsh')
+  assert.equal(found.enabled, true, '关过的也恢复成开')
+  assert.ok(skillsPatchYaml(list).includes('sidemate-diagram'), '技能目录挂给 dsh')
 })
 
-test('打开之后 dsh 才看得见这个技能', () => {
-  const stateFile = join(mkdtempSync(join(tmpdir(), 'sidemate-diagram-')), 'skills-state.json')
-  const before = skillsPatchYaml(listSkills({
-    bundledDir: join(ROOT, 'app', 'skills'),
-    recommendedDir: RECOMMENDED_DIR,
-    userDir: join(ROOT, 'no-such-user-dir'),
-  }))
-  assert.ok(before.includes('sidemate-diagram'), '默认开着，技能目录就挂给 dsh')
-  setEnabled(stateFile, 'recommended', 'sidemate-diagram', true)
-  const list = listSkills({
-    bundledDir: join(ROOT, 'app', 'skills'),
-    recommendedDir: RECOMMENDED_DIR,
-    userDir: join(ROOT, 'no-such-user-dir'),
-    stateFile,
-  })
-  const found = list.find((skill) => skill.id === 'sidemate-diagram')
-  assert.ok(found)
-  assert.equal(found.enabled, true)
-  const after = skillsPatchYaml(list)
-  assert.ok(after.includes('sidemate-diagram'), '打开后要把技能目录挂给 dsh')
+test('没记过开关的新用户：技能目录也挂给 dsh', () => {
+  const patch = skillsPatchYaml(listSkills({ bundledDir: BUNDLED_DIR, userDir: join(ROOT, 'no-such-user-dir') }))
+  assert.ok(patch.includes('sidemate-diagram'), '技能目录挂给 dsh')
 })

@@ -3,9 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "dependencies": {
-    "@deepseek-ai/dsh": "0.2.2-rc.3"
+    "@deepseek-ai/dsh": "0.2.2-rc.5",
+    "@playwright/mcp": "0.0.80"
   },
   "overrides": {
-    "zod": "4.6.7"
+    "zod": "4.6.6"
   }
 }

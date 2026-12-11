@@ -13,7 +13,7 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "app" / "skills-recommended" / "sidemate-diagram" / "scripts" / "draw_diagram.py"
+SCRIPT = ROOT / "app" / "skills" / "sidemate-diagram" / "scripts" / "draw_diagram.py"
 
 FLOW = {
     "type": "flow",
@@ -1313,7 +1313,7 @@ class DiagramScriptTest(unittest.TestCase):
     def test_skill_doc_writes_the_new_rules(self):
         """技能说明里要写清：最小字号、分支并回主线、PPT 16:9、Word 连线为什么绑不上、跨层的线怎么走、
         parent 不能绕圈、插进已有 Word 时图从新的一页开始。"""
-        text = (ROOT / "app" / "skills-recommended" / "sidemate-diagram" / "SKILL.md").read_text(encoding="utf-8")
+        text = (ROOT / "app" / "skills" / "sidemate-diagram" / "SKILL.md").read_text(encoding="utf-8")
         for words in ("9pt", "并回主线", "16:9", "起止连接", "跨层的线", "绕成圈", "新的一页",
                       "12pt", "按当前文件夹算", "不用读脚本源码", "浅灰细框", "不要为了好看自己删边", "分成两三列",
                       "小四", "底边或侧边进", "各占一个口", "绑在编号圆点上"):

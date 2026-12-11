@@ -10,15 +10,15 @@
 #usage-months .um-track i { position: absolute; left: 22%; right: 22%; bottom: 0; border-radius: 3px 3px 1px 1px; background: var(--line); transition: background 120ms; }
 #usage-months .um-col:hover .um-track i { background: var(--ink-faint); }
 #usage-months .um-col.on .um-track i { background: var(--ink); }
-#usage-months .um-mon { font-size: var(--fs-small); line-height: 14px; text-align: center; }
+#usage-months .um-mon { font-size: var(--fs-small); line-height: 18px; text-align: center; }
 #usage-months .um-col.now .um-mon { font-weight: 600; }
 #usage-months .um-col.on .um-mon { color: var(--ink); }
 
 #usage-detail .um-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding-top: 12px; }
-#usage-detail .um-title { margin: 0; color: var(--sub); font-size: var(--fs-small); line-height: 16px; }
+#usage-detail .um-title { margin: 0; color: var(--sub); font-size: var(--fs-small); line-height: 18px; }
 #usage-detail .um-total { margin: 2px 0 0; font-size: 32px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
-#usage-detail .um-meta { margin: 0 0 4px; color: var(--sub); font-size: var(--fs-small); line-height: 16px; text-align: right; }
-#usage-detail .um-h { margin: 16px 0 8px; font-size: var(--fs-row); font-weight: 500; line-height: 21px; }
+#usage-detail .um-meta { margin: 0 0 4px; color: var(--sub); font-size: var(--fs-small); line-height: 18px; text-align: right; }
+#usage-detail .um-h { margin: 16px 0 8px; font-size: var(--fs-row); font-weight: 500; line-height: 22px; }
 
 /* 组成：一条分段条，三段墨色由浅到深 */
 #usage-detail .um-stack { display: flex; height: 10px; overflow: hidden; border-radius: 5px; background: var(--line-soft); }
@@ -30,21 +30,21 @@
 #usage-detail .um-legend, #usage-detail .um-models { list-style: none; margin: 8px 0 0; padding: 0; }
 #usage-detail .um-legend li, #usage-detail .um-models li {
   display: grid; grid-template-columns: 1fr auto 3.6em; gap: 8px; align-items: baseline; padding: 5px 0;
-  font-size: var(--fs-row); line-height: 20px;
+  font-size: var(--fs-row); line-height: 22px;
 }
 /* 组成那一块收着：标题当成能点的那一行（点开才看缓存那些） */
 #usage-detail .um-fold > summary { width: max-content; min-height: 24px; cursor: pointer; color: var(--sub); }
 #usage-detail .um-legend .nm { display: flex; align-items: center; gap: 8px; min-width: 0; }
 #usage-detail .um-legend .dot { flex: none; width: 8px; height: 8px; border-radius: 2px; }
 #usage-detail .v { text-align: right; font-variant-numeric: tabular-nums; }
-#usage-detail .pc { text-align: right; color: var(--sub); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+#usage-detail .pc { text-align: right; color: var(--sub); font-size: var(--fs-small); line-height: 18px; font-variant-numeric: tabular-nums; }
 #usage-detail .um-note { margin: 6px 0 0; color: var(--note); font-size: var(--fs-small); line-height: 18px; }
 
 /* 按模型：名字 + 线路小标，右边用量、占比，下面一条细条 */
 #usage-detail .um-models li { border-bottom: 1px solid var(--line-soft); padding: 7px 0 8px; row-gap: 6px; }
 #usage-detail .um-models li:last-child { border-bottom: 0; }
 #usage-detail .um-models .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#usage-detail .um-models .tag { margin-left: 6px; padding: 1px 6px; border-radius: var(--r-tag); background: var(--bg); color: var(--sub); font-size: var(--fs-tag); line-height: 16px; vertical-align: 1px; }
+#usage-detail .um-models .tag { margin-left: 6px; padding: 1px 6px; border-radius: var(--r-tag); background: var(--bg); color: var(--sub); font-size: var(--fs-tag); line-height: 18px; vertical-align: 1px; }
 #usage-detail .um-mbar { grid-column: 1 / -1; display: block; height: 3px; border-radius: 2px; background: var(--line-soft); overflow: hidden; }
 #usage-detail .um-mbar i { display: block; height: 100%; background: var(--ink-faint); }
 #usage-detail .um-models li:first-child .um-mbar i { background: var(--ink); }

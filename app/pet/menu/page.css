@@ -1,0 +1,67 @@
+/* 小岛右键菜单：白卡、大圆角、阴影，字跟任务窗一套（颜色、圆角、阴影照 app/task/task.css 的变量）。
+   窗是透明的，面板四周那圈留给阴影。尺寸跟 app/pet/menu.mjs 的 MENU 对上：
+   面板宽 148、上下各留 4、一行 32、分隔线那一格 9；窗四周上 10、左右 18、下 28。
+   字号档位是主进程给整页的 zoom，这里只写标准档的像素。 */
+:root {
+  --ink: #22201c;
+  --ink-faint: #736c5f;
+  --paper: #f5f1e8;
+  --card: #ffffff;
+  --line: #e3ded3;
+  --radius-win: 14px;
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, .14);
+  --curve-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --font: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  /* 新闻有新的：跟小岛上那个红点一个颜色（app/pet/pet.html） */
+  --dot: #e0573c;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: transparent; }
+body {
+  padding: 10px 18px 28px; overflow: hidden; cursor: default; user-select: none;
+  font: 13px/18px var(--font); color: var(--ink);
+}
+/* 一圈细边：贴在白底的窗口上也看得出菜单的边 */
+#menu {
+  width: 148px; padding: 4px; outline: none;
+  background: var(--card); border-radius: var(--radius-win);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-pop);
+}
+#menu.in { animation: menu-in 100ms ease-out; }
+@keyframes menu-in { from { opacity: 0; } }
+/* 收的那一下立刻看不见（窗过一帧才藏） */
+body.shut #menu { opacity: 0; animation: none; }
+
+/* 每行字水平居中，整行都能点；悬停 / 上下键走到的那行底色深一点，按下去再深一点 */
+.row {
+  position: relative; height: 32px; padding: 0 12px; border-radius: 10px; outline: none;
+  display: flex; align-items: center; justify-content: center; white-space: nowrap;
+}
+.row.on { background: var(--paper); }
+.row:active { filter: brightness(.96); }
+.label { position: relative; }
+/* 新闻有新的：字后面一个小红点，不挤字的位置（字照样居中） */
+.row.dot .label::after {
+  content: ""; position: absolute; left: calc(100% + 6px); top: 50%;
+  width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--dot);
+}
+.sep { height: 1px; margin: 4px 10px; background: var(--line); }
+
+/* 置顶：字照样居中，右边一个小开关（28×16）。关着是白底细边、灰圆点在左；开着是墨色底、白圆点在右 */
+.row.toggle { padding: 0 44px; }
+.switch {
+  position: absolute; top: 50%; right: 12px; width: 28px; height: 16px; margin-top: -8px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--card);
+  transition: background-color 140ms, border-color 140ms;
+}
+.switch::after {
+  content: ""; position: absolute; top: 1px; left: 1px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--ink-faint); transition: transform 160ms var(--curve-out), background-color 140ms;
+}
+.row[aria-checked="true"] .switch { border-color: var(--ink); background: var(--ink); }
+.row[aria-checked="true"] .switch::after { transform: translateX(12px); background: var(--card); }
+
+@media (prefers-reduced-motion: reduce) {
+  #menu.in { animation: none; }
+  .switch, .switch::after { transition: none; }
+}

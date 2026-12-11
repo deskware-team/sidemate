@@ -28,15 +28,13 @@ export const MCP_FILE_NAME = 'mcp.json'
 // 没有外部工具服务时列表里那一句话
 export const MCP_EMPTY_TEXT = t('abilities.mcpEmpty')
 
-// 路径算法跟任务壳给技能目录的那一套一致：仓库里的 app/skills、程序数据目录下的 skills\；
-// 推荐技能在仓库里的 app/skills-recommended，目录没有就是空。
+// 路径算法跟任务壳给技能目录的那一套一致：仓库里的 app/skills、程序数据目录下的 skills\
 export function abilitiesPaths(root = appRoot(), repo = resolve(here, '..', '..')) {
   const paths = appPaths(root)
   return {
     stateFile: paths.ability,
     mcpFile: paths.mcp,
     bundledDir: join(repo, 'app', 'skills'),
-    recommendedDir: join(repo, 'app', 'skills-recommended'),
     userDir: paths.skills,
   }
 }
@@ -61,29 +59,10 @@ function writeWhole(file, raw) {
 
 // —————————————————————————————— 技能 ——————————————————————————————
 
-// 自带技能在页面上叫什么：照 0.3 稿。只写名字、不写第二行（名字已经说清楚了，12-04 简化）。
-// 表里没有的自带技能还用 SKILL.md 的那两行。
-export const BUNDLED_DISPLAY = {
-  'sidemate-writing': { name: t('abilities.skillWriting') },
-  // 交付前自查（列表里不露内部名字和一大段说明）
-  'sidemate-office-check': { name: t('abilities.skillCheck') },
-}
-// 内部用的自带技能不列进列表：装技能那个是「说一句就装技能」专用的
-const BUNDLED_HIDDEN = ['sidemate-skill-install']
-
-// 推荐技能在页面上叫什么：跟 BUNDLED_DISPLAY 同一做法。
-// 入选结论和出处看 docs/能力入选标准.md。表里没有的推荐技能还用 SKILL.md 的那两行。
-export const RECOMMENDED_DISPLAY = {
-  'sidemate-diagram': { name: t('abilities.skillDiagram') },
-}
-
-// 来历小标：自带 / 我加的 是纸底字次色，推荐 是白底红边红字（样子在 page.css 的 .tag）
-export function skillBadge(source) {
-  const text = source === 'recommended'
-    ? t('abilities.tagRecommended')
-    : source === 'mine' ? t('abilities.tagMine') : t('abilities.tagBuiltin')
-  return { text, kind: source === 'recommended' ? 'line' : 'bg' }
-}
+// 自带的技能（写材料、交付前自查、出一期新闻、画流程图，还有说一句就装技能那个）一直开着、页面上不列
+//（12-10，照 Grok Bot 不展示自带的）：「技能」那块只列用户自己装的（导入的、在对话里让伙伴装的）。
+// 没有就一句空状态
+export const SKILLS_EMPTY_TEXT = t('abilities.skillsEmpty')
 
 // 我加的技能第二行：SKILL.md 的修改日期写成「导入于 12 月 3 日」（day.mjs，跟设置窗别处一样）
 export function importedAtText(at, now = Date.now()) {
@@ -181,53 +160,38 @@ function mtimeOf(path) {
   }
 }
 
-// 第二行字：我加的写导入日期（导入时记了来处的，后面接上来自哪个文件夹或压缩包：同名的两个才分得清），
-// 表里的自带和推荐技能写表上那句，其余写 SKILL.md 的 description
+// 第二行字：写导入日期（导入时记了来处的，后面接上来自哪个文件夹或压缩包：同名的两个才分得清）
 export function skillNote(skill) {
   const one = skill && typeof skill === 'object' ? skill : {}
-  if (one.source === 'mine') {
-    const at = importedAtText(mtimeOf(join(String(one.dir ?? ''), 'SKILL.md')))
-    const from = one.from && typeof one.from.name === 'string' && one.from.name !== '' ? one.from : null
-    if (!from) return at
-    return `${at}，${t(from.kind === 'zip' ? 'abilities.fromZip' : 'abilities.fromFolder', { name: from.name })}`
-  }
-  if (one.source === 'bundled' && BUNDLED_DISPLAY[one.id]) return ''
-  if (one.source === 'recommended' && RECOMMENDED_DISPLAY[one.id]) return ''
-  return String(one.description ?? '')
+  const at = importedAtText(mtimeOf(join(String(one.dir ?? ''), 'SKILL.md')))
+  const from = one.from && typeof one.from.name === 'string' && one.from.name !== '' ? one.from : null
+  if (!from) return at
+  return `${at}，${t(from.kind === 'zip' ? 'abilities.fromZip' : 'abilities.fromFolder', { name: from.name })}`
 }
 
-// 第一行的名字：表里的自带和推荐技能用页面上的叫法
-function skillName(skill) {
-  const one = skill && typeof skill === 'object' ? skill : {}
-  if (one.source === 'bundled' && BUNDLED_DISPLAY[one.id]) return BUNDLED_DISPLAY[one.id].name
-  if (one.source === 'recommended' && RECOMMENDED_DISPLAY[one.id]) return RECOMMENDED_DISPLAY[one.id].name
-  return String(one.name ?? '')
-}
-
-// 技能列表每行：名字、小标、第二行字、右边「删」（只有我加的）和开关；内部用的自带技能不列
+// 技能列表每行（只有用户自己装的）：名字、第二行字、右边「删除」和开关
 export function skillRows(list) {
-  return (Array.isArray(list) ? list : []).filter(Boolean)
-    .filter((skill) => !(skill.source === 'bundled' && BUNDLED_HIDDEN.includes(String(skill.id ?? ''))))
+  return (Array.isArray(list) ? list : []).filter((skill) => skill && skill.source === 'mine')
     .map((skill) => {
-      const parts = skill.source === 'mine' ? mineNoteParts(skill) : null
+      const parts = mineNoteParts(skill)
       return {
         id: String(skill.id ?? ''),
-        source: String(skill.source ?? ''),
-        name: skillName(skill),
-        badge: skillBadge(skill.source),
+        source: 'mine',
+        name: String(skill.name ?? ''),
         note: parts ? parts.map((one) => one.text).join('，') : skillNote(skill),
         // 第二行分成几段：仓库那一段能点，其余就是字
         parts: parts || [],
         enabled: skill.enabled !== false,
-        removable: skill.source === 'mine',
-        buttons: skill.source === 'mine' ? [{ id: 'remove', label: t('abilities.remove') }] : [],
+        removable: true,
+        buttons: [{ id: 'remove', label: t('abilities.remove') }],
       }
     })
 }
 
-// 技能开关：只记状态，文件里别的字段不动
+// 技能开关：只记状态，文件里别的字段不动；自带的关不掉，只认用户自己装的
 export function setSkillEnabled(stateFile, source, id, on) {
-  recordSkillEnabled(stateFile, String(source ?? ''), String(id ?? ''), on === true)
+  if (source !== 'mine') return
+  recordSkillEnabled(stateFile, 'mine', String(id ?? ''), on === true)
 }
 
 // 导入技能：结果原样带回，界面只挑 ok / problems 用
@@ -243,72 +207,66 @@ export function removeUserSkill(userDir, id) {
 
 // —————————————————————————————— 联网搜索 ——————————————————————————————
 
-// tools 字段只存开关；用不用由任务壳决定（app/abilities/launch.mjs）
+// tools 字段只存「允许访问本地网络」这一个开关；用不用由任务壳决定（app/abilities/launch.mjs）。
+// 联网搜索 0.4.1 起、读网页 0.5 起都没有开关（12-11：联网几行并成一行，跟 Grok Bot 一样内置的不让关），
+// 以前存下的 search / fetch: false 不再认
 export function loadTools(file) {
   const tools = readWhole(file).tools
   const safe = tools && typeof tools === 'object' && !Array.isArray(tools) ? tools : {}
-  return {
-    search: typeof safe.search === 'boolean' ? safe.search : true,
-    fetch: typeof safe.fetch === 'boolean' ? safe.fetch : true,
-    // 「允许访问本地网络」默认关：开着模型才能读本机和局域网里的网页
-    localNet: typeof safe.localNet === 'boolean' ? safe.localNet : false,
-  }
+  // 「允许访问本地网络」默认关：开着模型才能读本机和局域网里的网页
+  return { localNet: typeof safe.localNet === 'boolean' ? safe.localNet : false }
 }
 
-// 记一个工具的开关：只动 tools 字段，skills / mcp 等别的字段原样留着
+// 记那个开关：只动 tools 字段，skills / mcp 等别的字段原样留着（tools 里以前存的别的键也原样留着）
 export function saveTool(file, name, on) {
-  const key = name === 'search' || name === 'fetch' || name === 'localNet' ? name : ''
-  if (!key) return { ok: false, message: t('common.badConfig'), tools: loadTools(file) }
+  if (name !== 'localNet') return { ok: false, message: t('common.badConfig'), tools: loadTools(file) }
   const raw = readWhole(file)
-  raw.tools = { ...loadTools(file), [key]: on === true }
+  const old = raw.tools && typeof raw.tools === 'object' && !Array.isArray(raw.tools) ? raw.tools : {}
+  raw.tools = { ...old, localNet: on === true }
   writeWhole(file, raw)
   return { ok: true, message: '', tools: loadTools(file) }
 }
 
-// 联网搜索和读网页两行。联网搜索 0.4.1 起没有开关：右边写现在走哪家
-// （options.searchRoute：'deepseek' / 'sidepass' / 没有），没有就写要先配好哪个。
-// 只有「允许访问本地网络」留第二行（打开以后会怎样）；别的名字已经说清楚了，不写（12-04 简化）。
+// 「联网」卡（12-11：联网搜索、读取网页、读取打不开的网页三行并成一行「联网搜索和读网页」）：
+// 一行搜索和读网页，没有开关，右边写现在走哪家（options.searchRoute：'deepseek' / 'sidepass' / 没有），
+// 没有就灰着写搜索要先配好哪个（读网页不用钥匙，照样能读）。本机读不到的网页由模型自己换通行证 / DeepSeek
+// 那条线再读一次（app/abilities/deepseek-tools.mjs 的 fetch_blocked_page），算在这一行里，不单列。
+// 下面是「允许访问本地网络」开关（第二行写打开以后会怎样）、识别扫描件和图片。
 // 用了几次看用量页「用到的工具」，这里不写
 const SEARCH_STATUS = { deepseek: 'abilities.searchByDeepseek', sidepass: 'abilities.searchByPass' }
 export function toolRows(tools, options = {}) {
   const safe = tools && typeof tools === 'object' ? tools : {}
   const route = SEARCH_STATUS[options.searchRoute] ? options.searchRoute : null
+  const builtin = [{ text: t('abilities.tagBuiltin'), kind: 'bg' }]
   return [
     {
       id: 'search',
       name: t('abilities.search'),
-      badges: [{ text: t('abilities.tagBuiltin'), kind: 'bg' }],
+      badges: builtin,
       toggle: false,
       status: t(route ? SEARCH_STATUS[route] : 'abilities.searchNeedSetup'),
       statusMuted: !route,
     },
-    {
-      id: 'fetch',
-      name: t('abilities.fetch'),
-      badges: [{ text: t('abilities.tagBuiltin'), kind: 'bg' }],
-      enabled: safe.fetch !== false,
-      disabled: false,
-    },
-    // 「允许访问本地网络」：默认关；读网页那关关着时这一行置灰
+    // 「允许访问本地网络」：默认关
     {
       id: 'localNet',
       name: t('abilities.localNet'),
-      badges: [{ text: t('abilities.tagBuiltin'), kind: 'bg' }],
+      badges: builtin,
       note: t('abilities.localNetNote'),
-      enabled: safe.fetch !== false && safe.localNet === true,
-      disabled: safe.fetch === false,
+      enabled: safe.localNet === true,
+      disabled: false,
     },
-    // 识别扫描件和图片、读打不开的网页：模型自己决定什么时候用（app/abilities/deepseek-tools.mjs）。
+    // 识别扫描件和图片：模型自己决定什么时候用（app/abilities/deepseek-tools.mjs）。
     // 没有开关；默认模型不是通行证或 DeepSeek 时用不了，灰着写怎样才能用。
-    // 能用时右边不写（由谁提供跟联网搜索那行一样，写一次就够）
-    ...['ocr', 'blocked'].map((id) => ({
-      id,
-      name: t(`abilities.${id}`),
-      badges: [{ text: t('abilities.tagBuiltin'), kind: 'bg' }],
+    // 能用时右边不写（由谁提供跟上面那行一样，写一次就够）
+    {
+      id: 'ocr',
+      name: t('abilities.ocr'),
+      badges: builtin,
       toggle: false,
       status: TOOLS_STATUS[options.toolsRoute] ? '' : t('abilities.toolsNeedSetup'),
       statusMuted: !TOOLS_STATUS[options.toolsRoute],
-    })),
+    },
   ]
 }
 const TOOLS_STATUS = { deepseek: 'abilities.searchByDeepseek', sidepass: 'abilities.searchByPass' }
@@ -501,12 +459,12 @@ export function mcpDialogPayload(file, id, keyring) {
 
 // 整页的数据：技能行、联网搜索两行、服务行和空状态那句话
 // 分享统计数据里带的几个数（想知道大家装了多少技能、配了多少外部工具服务）：只有个数，不带名字。
-// skills 是用户自己装的技能，skillsOn 是开着的技能（含自带的），mcps / mcpsOn 是配了、开着的外部工具服务
+// skills / skillsOn 是用户自己装的技能、其中开着的（自带的一直开、不算，12-10），mcps / mcpsOn 是配了、开着的外部工具服务
 export function abilityCounts(view) {
-  const skills = Array.isArray(view?.skills) ? view.skills : []
+  const skills = (Array.isArray(view?.skills) ? view.skills : []).filter((one) => one?.source === 'mine')
   const mcp = Array.isArray(view?.mcp) ? view.mcp : []
   return {
-    skills: skills.filter((one) => one.source === 'mine').length,
+    skills: skills.length,
     skillsOn: skills.filter((one) => one.enabled).length,
     mcps: mcp.length,
     mcpsOn: mcp.filter((one) => one.enabled).length,
@@ -517,15 +475,12 @@ export function abilitiesView(paths, options = {}) {
   const p = paths && typeof paths === 'object' ? paths : {}
   const stateFile = String(p.stateFile ?? '')
   const mcpFile = String(p.mcpFile ?? stateFile)
-  const skills = listSkills({
-    bundledDir: p.bundledDir,
-    recommendedDir: p.recommendedDir,
-    userDir: p.userDir,
-    stateFile,
-  })
+  // 自带的不列：只读用户自己装的那个目录
+  const skills = listSkills({ userDir: p.userDir, stateFile })
   const entries = loadMcp(mcpFile)
   return {
     skills: skillRows(skills),
+    skillsEmptyText: SKILLS_EMPTY_TEXT,
     tools: toolRows(loadTools(stateFile), {
       searchRoute: options.searchRoute ?? null,
       toolsRoute: options.toolsRoute ?? null,

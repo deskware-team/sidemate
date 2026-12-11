@@ -279,7 +279,7 @@ test('MCP 弹窗：「本机程序」那一页填程序、参数和环境变量�
 })
 
 test('MCP 弹窗：「保存」不用先测就能点；测试没通照样存，并把没通的结果带给主进程；测完又改了就不带', async () => {
-  const h = harness(NEW_FORM, { probe: () => ({ ok: false, tools: [], message: '密钥无效 · Si401 错误' }) })
+  const h = harness(NEW_FORM, { probe: () => ({ ok: false, tools: [], message: '密钥无效' }) })
   try {
     const save = findByText(h.dialog, '保存')
     assert.equal(save.disabled, false, '保存一开始就能点')
@@ -292,11 +292,11 @@ test('MCP 弹窗：「保存」不用先测就能点；测试没通照样存，�
     headerValue.value = 'Bearer YOUR_API_KEY'
     findByText(h.dialog, '测试').dispatch('click')
     await tick()
-    assert.equal(findByText(h.dialog, '密钥无效 · Si401 错误') !== null, true, '没通写出原因')
+    assert.equal(findByText(h.dialog, '密钥无效') !== null, true, '没通写出原因')
     save.dispatch('click')
     await tick()
     assert.equal(h.saveCalls.length, 1, '没测通也交给主进程存')
-    assert.deepEqual(h.saveCalls[0].test, { ok: false, tools: [], message: '密钥无效 · Si401 错误' })
+    assert.deepEqual(h.saveCalls[0].test, { ok: false, tools: [], message: '密钥无效' })
     assert.deepEqual(h.saveCalls[0].form.headers, [{ name: 'Authorization', value: 'Bearer YOUR_API_KEY' }])
     assert.equal(h.doc.body.children.length, 0, '存好关掉弹窗')
     assert.equal(h.savedTimes(), 1)
@@ -347,7 +347,7 @@ test('MCP 弹窗：新加时粘贴好几个服务，留在粘贴那一页，一�
   ]
   const h = harness(NEW_FORM, {
     parse: async () => ({ entries, problems: [] }),
-    probe: (one) => (one.type === 'http' ? { ok: true, tools: ['search'] } : { ok: false, tools: [], message: '找不到这个程序 · Si109 错误' }),
+    probe: (one) => (one.type === 'http' ? { ok: true, tools: ['search'] } : { ok: false, tools: [], message: '找不到这个程序' }),
   })
   try {
     findByText(h.dialog, '粘贴配置').dispatch('click')
@@ -360,7 +360,7 @@ test('MCP 弹窗：新加时粘贴好几个服务，留在粘贴那一页，一�
     await tick()
     await tick()
     assert.equal(h.probed.length, 2)
-    assert.ok(findByText(h.dialog, 'files：找不到这个程序 · Si109 错误'))
+    assert.ok(findByText(h.dialog, 'files：找不到这个程序'))
     findByText(h.dialog, '保存').dispatch('click')
     await tick()
     await tick()
@@ -430,12 +430,13 @@ test('能力页的代码里不再有「下一步接上」这句占位话', () =>
   }
 })
 
-test('外部工具弹窗（P2-1、P2-2）：界面上不写 MCP、mcpServers、npx；有「取消」，点了就关', () => {
+test('外部工具弹窗（P2-1、P2-2）：标题写明「外部工具（MCP）」（12-10），别处不写 MCP、mcpServers、npx；有「取消」，点了就关', () => {
   const h = harness(NEW_FORM)
   try {
-    const shown = findAll(h.dialog, () => true).flatMap((one) => [one.textContent || '', one.getAttribute?.('placeholder') || '', one.getAttribute?.('title') || ''])
+    const title = findByText(h.dialog, '添加外部工具（MCP）')
+    assert.ok(title, '标题叫「添加外部工具（MCP）」')
+    const shown = findAll(h.dialog, (one) => one !== title).flatMap((one) => [one.textContent || '', one.getAttribute?.('placeholder') || '', one.getAttribute?.('title') || ''])
     for (const word of ['MCP', 'mcpServers', 'npx']) assert.equal(shown.some((text) => text.includes(word)), false, `弹窗里出现了 ${word}`)
-    assert.ok(findByText(h.dialog, '添加外部工具'), '标题叫「添加外部工具」')
     const cancel = findByText(h.dialog, '取消')
     assert.ok(cancel, '有「取消」')
     cancel.dispatch('click')

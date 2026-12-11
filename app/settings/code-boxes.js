@@ -10,6 +10,13 @@ const GROUPS = 4
 const SIZE = 4
 const clean = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
 
+// 一串字像不像体验码：去掉空格横线正好 16 位字母数字（DeepSeek 密钥是 sk- 开头的一长串，不会撞上）。
+// 首次运行里把纸上抄的体验码贴进了密钥框时用它认出来（12-10 李老师 P0）
+export function looksLikeCode(text) {
+  const raw = String(text || '').trim()
+  return !/^sk-/i.test(raw) && clean(raw).length === GROUPS * SIZE && /^[A-Za-z0-9\s-]+$/.test(raw)
+}
+
 export function createCodeBoxes({ onEnter } = {}) {
   const el = document.createElement('div')
   el.className = 'code-boxes'
@@ -84,6 +91,8 @@ export function createCodeBoxes({ onEnter } = {}) {
     el,
     value: () => { const all = boxes.map((b) => b.value).join(''); return all.length === GROUPS * SIZE ? all : '' },
     clear: () => { for (const b of boxes) b.value = ''; changed() },
+    // 把一整串码铺进四格（别处认出来的码替用户填上）
+    set: (text) => { fill(0, text); changed() },
     focus: () => (boxes.find((b) => b.value.length < SIZE) || boxes[0]).focus(),
   }
   // 给 bindSubmit 这种只认「有 value、能听 input」的用

@@ -6,9 +6,9 @@ import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
 import { createTask, reduceTask } from './state.mjs'
 import { fileHasImage } from './unseen.mjs'
-import { pendingFiles } from './pending.mjs'
+import { pendingFiles, savePending, withPending } from './pending.mjs'
 import { retryWait } from './wait.mjs'
-import { restoreState, restoreTask } from './history-open.mjs'
+import { restoreBotTask, restoreState, restoreTask } from './history-open.mjs'
 import { baseName } from './paths.mjs'
 import { chipsOf } from './chips.mjs'
 import { noteUsage, noteRound } from '../usage/index.mjs'
@@ -19,8 +19,17 @@ import { codeFor, errorCodeLine, httpOf } from './codes.mjs'
 import { copiesOf, freshFiles, markReceivedFiles, steerFiles } from './attach.mjs'
 import { skippedLine } from './skipped.mjs'
 import { keepVersion, outputCards, partialCards, rootFiles } from './outputs.mjs'
+import { snapshotVersions } from './versions.mjs'
 import { appPaths, appRoot } from '../paths.mjs'
 import { t } from '../copy/copy.mjs'
+import { createFlusher } from './flush.mjs'
+import { createFlowRecord } from './flow-record.mjs'
+import { createAskFlow } from './ask-flow.mjs'
+import { memoryStamp, rememberedSince } from './round-notes.mjs'
+import { botDir, botWorkDir } from '../bots/index.mjs'
+import { createWebPages } from './web-pages.mjs'
+import { grantScope, grantWhat, guardTell, noteAnswer, touchesRecords, useGrant } from './grants.mjs'
+import { workLine } from './status-kind.mjs'
 
 const beat = () => new Promise((done) => setImmediate(done))
 const LOCKED = /^(EBUSY|EPERM|EACCES)$/
@@ -29,7 +38,9 @@ const LOCKED = /^(EBUSY|EPERM|EACCES)$/
 // onChange（这条对话的状态变了：任务窗看着它就重画，小岛那头数一下还有几个在跑）、
 // onSettled（这一轮收场了、后面没接着的一轮：对话表看它在不在眼前，不在就收拾临时文件）
 // onFolderStart：在一个文件夹里真开干了（不是只拖进来）——右键「最近」只记这种
-export function createSession({ deps = {}, log = () => {}, newRunId, onChange = () => {}, onSettled = () => {}, onFolderStart = () => {} } = {}) {
+// bot（0.5 起）：{ id, name }。带了就是这个 bot 的那一段对话：工作区是它的文件夹（不另建任务文件夹），
+// 对话记录记在它文件夹里，收下、收拾临时文件都不清它的文件夹；不带就是 0.4 那种一个任务一个文件夹。
+export function createSession({ deps = {}, log = () => {}, newRunId, onChange = () => {}, onSettled = () => {}, onFolderStart = () => {}, bot = null } = {}) {
   // 一句话装能力：方案 → 确认卡 → 用户点了才下载。这摊事在 install-flow.mjs 里。
   const installFlow = createInstallFlow({
     deps,
@@ -38,11 +49,16 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
     log,
     feed,
   })
-  let state = createTask()
+  let state = bot ? withPending(createTask(), botDir(deps.root?.() || appRoot(), bot.id)) : createTask() // bot：上次挂着没发的小签挂回去
+  // bot 的那段对话：快压缩时悄悄提醒它存记忆（./flush.mjs）
+  const flusher = bot ? createFlusher({ log }) : null
+  // 这个 bot 的内置浏览器：这一轮页面列表变过就是用过浏览器，做完挂一张网页卡（./web-pages.mjs）
+  const web = createWebPages()
   let task = null // 这个任务记着的工作区、文件副本、sessionId
   let current = null // 正在准备或在跑的这一轮
   let historyId = null // 这个任务记在哪条对话上
-  let saidReply = 0 // 这轮它说的话里已经记进对话记录的条数
+  const said = createFlowRecord(note) // 这一轮屏上的话、插的话、要留着的灰字按先后记进对话记录
+  const askFlow = createAskFlow({ bot, deps, feed, note, state: () => state, historyId: () => historyId }) // 提问卡：收场前挂上、记进对话记录
   let ghost = false // 打开的历史工作区不在了：只看，再说一句就提醒重开
   let lastRun = null
   let steers = 0 // 插话的编号
@@ -65,9 +81,14 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       if (current && event.taskId === current.runId && event.reason) current.errorReason = event.reason
     }
     if (event?.type === 'end') { noteResult(event); noteRoundResult(event) }
+    if (event?.type === 'end' && mailWaiters.size) setImmediate(() => answerMail(event.taskId, event))
+    if (event?.type === 'end') askFlow.end(event) // 模型这一轮叫了 ask_user：收场前把提问卡挂上（./ask-flow.mjs）
     const step = reduceTask(state, event)
     const changed = step.state !== state
+    if (bot && step.state.files !== state.files) savePending(botHome(), step.state) // 挂着没发的小签存盘，重启还在
     state = step.state
+    // 这一轮收场了：用过浏览器、或者模型叫了 show_page，就挂一张网页卡
+    if (event?.type === 'end') noteWebCard(event)
     // 换成新任务（空状态）了：之前那条对话不再是「当前」，下拉里不再高亮
     if (state.phase === 'empty' && state.round === 0) historyId = null
     if (event.type === 'step') log('step', { step: event.step, taskId: event.taskId })
@@ -78,6 +99,13 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
     if (step.settle) settle()
     recordHistory(event)
     return step
+  }
+
+  // 这一轮收场：用过浏览器、或者模型叫了 show_page（它叫的优先），就在这一轮后面挂一张网页卡（不进对话记录）
+  function noteWebCard(event) {
+    if (!bot || event.taskId !== state.runId) return
+    const card = web.card(state.round, deps.bots?.asks?.takePage?.(bot.id) || null)
+    if (card) feed({ type: 'web-card', taskId: event.taskId, round: state.round, card })
   }
 
   // 记对话：记不上写日志，绝不挡干活
@@ -113,18 +141,20 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
   // 任务名先用第一句话的前 16 个字，dsh 起好名字再换上（runTask 报的 title）
   function beginHistory(start, task, chips) {
     historyId = null
-    saidReply = 0
+    said.reset()
     ghost = false
     if (!deps.history) return
     try {
-      const folder = start.place.kind === 'folder' ? start.place.dir : task.workspace
+      const folder = bot ? botHome() : start.place.kind === 'folder' ? start.place.dir : task.workspace
       historyId = deps.history.start({
-        // 记录存在这个任务自己的文件夹里（.sidemate\conversation.json）
-        workspace: task.workspace,
-        prompt: start.prompt,
+        // 记录存在这个任务自己的文件夹里（.sidemate\conversation.json）；bot 的记在它的文件夹根上（不在「资料」里），
+        // 标题就是它的名字。第一句是别的 bot 的来信：记界面上那句（「来自 某某 的信」+ 正文），不记带信头的原文；不进气泡的那句（hidden）不记
+        workspace: bot ? botHome() : task.workspace,
+        prompt: start.hidden ? '' : start.mail ? start.said || start.prompt : start.prompt,
+        ...(bot ? { title: bot.name } : {}),
         folder,
-        folderName: baseName(folder),
-        kind: 'task',
+        folderName: bot ? bot.name : baseName(folder),
+        kind: bot ? 'bot' : 'task',
         model: start.model ?? null,
         files: chips || [],
       })
@@ -149,53 +179,41 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
     return line ? `${t('deskHint')}${t('skippedHint', { list: line })}` : ''
   }
 
-  // 这轮它说的话记进对话记录：照状态里合并好的样子收尾时一次记，不逐段重复
-  function flushReplies() {
-    if (!historyId || !deps.history) return
-    const replies = state.flow.filter((one) => one.kind === 'reply' && one.round === state.round)
-    for (const one of replies.slice(saidReply)) note('say', 'it', one.text)
-    saidReply = replies.length
-  }
-
-  // 干活时顺手记对话：收尾时记它说的话，出一张卡记一份交付的文件
+  // 干活时顺手记对话：屏上的话按先后记（./flow-record.mjs，收场时全记上），出一张卡记一份交付的文件
   function recordHistory(event) {
-    if (event.type === 'end' && event.taskId === state.runId) flushReplies()
-    else if (event.type === 'output' && event.taskId === state.runId && event.to && event.kind !== 'partial') {
-      // 停下时的半成品不记成交付的文件（重开对话时会当成成品摆出来）
-      note('addFile', { name: event.name, path: event.to })
+    const end = event.type === 'end' && event.taskId === state.runId
+    if (historyId && deps.history && (end || state.phase === 'working')) said.flush(state, end)
+    askFlow.sync() // 提问卡挂上了、答过了：记进对话记录（挂上的等这一轮的话记完再记）
+    if (event.type === 'output' && event.taskId === state.runId && event.to && event.kind !== 'partial') {
+      // 停下时的半成品不记成交付的文件（重开对话时会当成成品摆出来）。keep：这一版拷下的那份，重开以后老卡还开当时那一版
+      note('addFile', { name: event.name, path: event.to, keep: event.keep || '', kind: event.kind })
     }
   }
 
   // 宠的五种：
   // work 干活中 · done 做完了（笑眼）· look 要你看一眼（睁大 + 红点）· fail 没干成（平线）· idle 待命
   function toPet(kind, notify, petText, quiet = false) {
+    // 权限卡还挂着：心跳、读文件这些 work 别把小岛的「等你确认」盖回「执行中 · N 分」（12-10 老赵：看着它干等了 25 分钟）
+    if (kind === 'work' && state.flow.some((one) => one.kind === 'permission')) return
     const taskId = state.runId || lastRun
-    // 用户正看着这条对话：只换样子，不弹系统通知
-    const mute = quiet ? { notify: false } : {}
-    // 在等重试：带上倒数到头的时刻和错的种类，小岛上照种类说「模型忙 / 模型服务出错 / 模型连接中断，N 秒后重试」
-    // （没在等就不带，小岛那头当 0）
+    const mute = quiet ? { notify: false } : {} // 用户正看着这条对话：只换样子，不弹系统通知
+    // 在等重试：带上倒数到头的时刻和错的种类，小岛上照种类说「模型忙 / 模型服务出错 / 模型连接中断，N 秒后重试」（没在等就不带，小岛那头当 0）
     const wait = state.flow.find((one) => one.kind === 'wait')
     const until = wait?.until || 0
-    if (kind === 'work') deps.onPet?.({ type: 'progress', taskId, text: petText || '', ...(until ? { wait: until, waitKind: wait.waitKind || '' } : {}) })
-    // 做完了：带上这一轮交出去的第一份文件，小岛上的「打开」开的就是它；这一轮没交文件就不带，也不给「打开」
-    else if (kind === 'done') deps.onPet?.({ type: 'end', status: 'done', taskId, path: firstOutput(), ...mute })
+    if (kind === 'work') deps.onPet?.({ type: 'progress', taskId, text: petText || workLine(state), ...(until ? { wait: until, waitKind: wait.waitKind || '' } : {}) })
+    // 回完了：小岛说「有新消息」（不给打开文件夹，12-11），通知带上是哪个伙伴
+    else if (kind === 'done') deps.onPet?.({ type: 'end', status: 'done', taskId, ...(bot?.name ? { who: bot.name } : {}), ...mute })
     else if (kind === 'idle') deps.onPet?.({ type: 'end', status: 'cancelled', taskId })
     else if (kind === 'look') deps.onPet?.({ type: 'ask', taskId, message: petText || notify || '', notice: notify || '', ...mute })
     // 有任务在等确认（权限卡）：小岛说「等你确认」
     else if (kind === 'confirm') deps.onPet?.({ type: 'confirm', taskId, message: petText || notify || '', notice: petText || notify || '', ...mute })
-    // 通行证退出了（横幅上是「重新登录」）：小岛说同一句、按钮也去通行证页（原来说「出错了！」、按钮去设置·模型）
-    else if (kind === 'fail') deps.onPet?.({ type: 'error', taskId, message: petText || notify || '', ...mute, ...(passStopped() ? { go: 'pass' } : {}) })
+    else if (kind === 'fail') deps.onPet?.({ type: 'error', taskId, message: petText || notify || '', ...mute, ...failGo() })
   }
 
-  // 这一轮停在「通行证退出了」上（横幅那行的按钮是去通行证页的）
-  function passStopped() {
-    return state.flow.some((one) => one.kind === 'error' && one.round === state.round && (one.buttons || []).some((b) => b.action === 'pass'))
-  }
-
-  // 这一轮交出去的第一份文件；卡是新的排在前面，所以从后往前找
-  function firstOutput() {
-    const mine = state.cards.filter((card) => card.round === state.round && card.to)
-    return mine.length ? mine[mine.length - 1].to : ''
+  // 这一轮横幅上的按钮定小岛去哪：通行证退出了去通行证页，配置错（「去设置」）去模型页，别的错（比如干活的程序崩了）不给按钮
+  function failGo() {
+    const buttons = state.flow.filter((one) => one.kind === 'error' && one.round === state.round).flatMap((one) => one.buttons || [])
+    return buttons.some((b) => b.action === 'pass') ? { go: 'pass' } : buttons.some((b) => b.action === 'settings' && b.label === t('desk.goSettings')) ? { go: 'models' } : {}
   }
 
   // 停下：只停这一条对话。note 说明是谁让停的（设置变化中断：'settings'）
@@ -211,12 +229,13 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
   // 收下也排队：等这条对话还在收尾的那一轮退完再清场
   function settle() {
     ghost = false // 收下就是新的一段：历史那套只读状态跟着作废
+    flusher?.forget() // bot 清空对话：下一句开新的会话，压缩前提醒从头算
     const hold = task
     const prev = chain
     chain = (async () => {
       await prev
-      // 新闻的文件夹是产出本身，不是临时工作区：不清也不打日志，下个任务照常另开工作区
-      if (hold?.workspace && !hold.news) {
+      // 新闻的文件夹是产出本身、bot 的文件夹是它的家：都不清，下一段照常接着用
+      if (hold?.workspace && !hold.news && !hold.bot) {
         log('settle', { dir: hold.workspace })
         try { deps.clearWorkspace(hold.workspace) } catch (error) { log('clear-failed', { error: error?.message || '' }) }
       }
@@ -228,7 +247,7 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
   // 跟收下不同的是对话还留着：会话、任务名、对话流都不动，回来还能接着聊（副本不在了的，接着说时重新拷）
   function tidy() {
     const hold = task
-    if (!hold?.workspace || hold.news) return
+    if (!hold?.workspace || hold.news || hold.bot) return
     const prev = chain
     chain = (async () => {
       await prev
@@ -351,7 +370,7 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
     // 跟这句一起挂上的有没收下的：说一句，插进去的那句后面也带上（不进气泡）
     const hint = noteSkipped(extra?.skipped, round, false)
     const noted = Boolean(historyId && deps.history)
-    note('say', 'me', body, chips) // 插的话进对话历史：重新打开还看得到
+    if (noted) said.steer(id, state) // 插的话进对话历史，记之前先把前面那个气泡记上（它在把半句说完就等它说完）：重开时先后跟屏上一样
     // 一句一句按顺序插：后一句排在前一句后面
     const turn = steerTurn.then(() => deliverSteer(round, id, body, extra?.files || [], fresh, noted, hint))
     steerTurn = turn.catch(() => {})
@@ -406,12 +425,29 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
     feed({ type: 'end', status, taskId, ...(note ? { note } : {}) })
   }
 
+  // 来信那一轮（start.mail）收场了：把这一轮最后的回答交回信箱（它再送回发信的 bot）
+  const mailWaiters = new Map() // runId → resolve
+  function waitMail(runId) {
+    return new Promise((resolve) => mailWaiters.set(runId, resolve))
+  }
+  function answerMail(runId, end) {
+    const done = mailWaiters.get(runId)
+    if (!done) return
+    mailWaiters.delete(runId)
+    const replies = state.flow.filter((one) => one.kind === 'reply' && one.round === state.round && one.text)
+    const text = replies.length ? replies[replies.length - 1].text : ''
+    if (end?.status === 'done') done({ text, ...(end.note === 'refusal' ? { stopReason: 'refusal' } : {}) })
+    else done({ text, error: t(end?.status === 'cancelled' ? 'bots.wire.stopped' : 'bots.wire.failed') })
+  }
+
   async function begin(start) {
     // utterance：用户要的那句（点「继续」时是用户原来那句，不是发给模型的「接着干」）：用量的任务名看它
     const round = { runId: start.runId, stopped: false, handle: null, artifacts: [], presented: [], failure: null, utterance: start.utterance || start.prompt || '', queued: '', queuedTail: '', queuedUnnoted: false, controller: new AbortController(), releaseKey: null, roundRecorded: false, startedAt: Date.now() }
     // 这一轮开头的文件备好了没（或者这一轮已经收场）：插话带的文件等它
     round.prepared = new Promise((ok) => { round.markPrepared = ok })
     current = round
+    // 上一轮剩下的（定时任务那一轮叫的 show_page、ask_user）不带进这一轮
+    if (bot) { deps.bots?.asks?.takePage?.(bot.id); askFlow.begin() }
     // 在这条对话里接着说了：上一轮停在小岛上的「做完了 / 问你 / 没干成」算看过了，新一轮的动静能顶掉它
     if (lastRun) deps.onPet?.({ type: 'seen', taskId: lastRun })
     lastRun = start.runId
@@ -464,6 +500,7 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       return fail(round, reason, extra)
     }
     round.route = picked.route
+    flusher?.setLimits(picked.limits)
     const files = (start.files || []).filter(Boolean)
     // 这一轮交给模型的文件：工作区里的那些副本（当资源链接发过去）
     let roundFiles = []
@@ -473,13 +510,13 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       feed({ type: 'step', step: 'copy', taskId: round.runId })
       await beat()
       if (round.stopped) return
-      // 什么都没拖也建任务文件夹：每个任务自己一个
+      // 什么都没拖也建任务文件夹：每个任务自己一个。bot 不另建：就在它自己的文件夹里干
       const paths = start.place.kind === 'folder' ? [start.place.dir] : files
-      const prepared = await deps.prepareTask({ paths, prompt: start.prompt })
+      const prepared = bot ? await deps.prepareBot({ botId: bot.id, paths }) : await deps.prepareTask({ paths, prompt: start.prompt })
       if (round.stopped) return
       if (start.place.kind === 'folder') removeDeleted(prepared, files)
       skippedNow = prepared.skipped || []
-      task = { workspace: prepared.workspace, prepared, sessionId: undefined }
+      task = { workspace: prepared.workspace, prepared, sessionId: undefined, bot: Boolean(bot) }
       log('workspace', { dir: prepared.workspace })
       // 这一轮带的文件：气泡里出小块，指向工作区里的那份拷贝
       const chips = chipsOfRound(task, start)
@@ -491,7 +528,6 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       // 同一个任务里再说一句：记在同一张对话上。任务文件夹不在了（被人删了）就再建出来接着用
       if (!existsSync(task.workspace)) mkdirSync(task.workspace, { recursive: true })
       ghost = false
-      saidReply = 0
       note('setModel', start.model ?? null)
       // 收拾临时文件时副本删掉了的（在后台跑完、离开过）：从「拷过的」里去掉，下面照新挂上的重新拷，并把名字告诉模型
       task.prepared = { ...task.prepared, copied: (task.prepared.copied || []).filter((one) => existsSync(one.to)) }
@@ -508,8 +544,8 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       // 这一轮带的文件：气泡里出小块，指向工作区里的那份拷贝
       const chips = chipsOfRound(task, start)
       feed({ type: 'chips', taskId: round.runId, files: chips })
-      // 排队的插话已经记过一遍了：别记第二遍。点「继续」记的是按钮上那两个字，不是发给模型的那句
-      if (!start.noted) note('say', 'me', start.said || start.prompt, chips)
+      // 排队的插话已经记过一遍了：别记第二遍。点「继续」记的是按钮上那两个字，不是发给模型的那句；不进气泡的那句（hidden）不记
+      if (!start.noted && !start.hidden) note('say', 'me', start.said || start.prompt, chips, start.from || '')
     }
     // 排队的插话带的那几份文件：跟着那句话一起给模型
     if (start.steered && queuedFiles.length) {
@@ -573,6 +609,10 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
 
     // 根目录上现有的文件：停下时比一比，这一轮已经写出来的半成品给一张「没做完」的卡
     round.before = rootFiles(task.workspace)
+    // 这一轮开工前把根目录上的成品留一份版本（改过的才留，拷不动就跳过）
+    snapshotVersions(task.workspace, { log })
+    // bot：记下 USER.md、MEMORY.md 这会儿的样子，收场时看这一轮记没记东西（./round-notes.mjs）
+    round.memory = bot ? memoryStamp(botHome()) : null
     round.handle = deps.runTask({
       taskId: round.runId,
       apiKey: picked.apiKey,
@@ -605,41 +645,45 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
           feed({ ...event, taskId: round.runId })
         }
         else if (event.type === 'artifact') round.artifacts.push(event)
+        // 上下文用了多少：bot 的那段对话拿去算快不快要压缩了
+        else if (event.type === 'context') flusher?.note(event)
         // 模型交稿了：这几份是成品（卡上写「文件生成」）
         else if (event.type === 'present') round.presented.push(...(event.files || []))
         // 工具调用没成功：只记日志。对话里不出那一行，由模型自己决定下一步、自己说。
-        // 调了几次技能、几次外部工具（只数次数，不记是哪个）
+        // 调了几次技能、几次外部工具（只数次数，不记是哪个）；用了内置浏览器的轮数（一轮只算一次）
         else if (event.type === 'tool-call') {
-          if (event.name === 'skill') count('feature.skill')
-          // 桌伴自带的识别扫描件、读网页（app/abilities/deepseek-tools.mjs）也走 mcp__ 前缀，不算用户配的外部工具
-          else if (String(event.name || '').startsWith('mcp__') && !String(event.name).startsWith('mcp__sidemate-tools__')) count('feature.mcp')
+          const name = String(event.name || '')
+          if (name === 'mcp__sidemate__ask_user') feed({ type: 'asked', taskId: round.runId }) // 叫完以后再说的话挂卡时不要（./state.mjs）
+          if (name === 'skill') count('feature.skill')
+          else if (name.startsWith('mcp__browser__')) {
+            if (!round.usedBrowser) { round.usedBrowser = true; count('feature.browser') }
+          }
+          // 桌伴自带的识别扫描件、读网页（app/abilities/deepseek-tools.mjs）、bot 的信箱和例行（mcp__sidemate__）
+          // 也走 mcp__ 前缀，不算用户配的外部工具
+          else if (name.startsWith('mcp__') && !name.startsWith('mcp__sidemate-tools__') && !name.startsWith('mcp__sidemate__')) count('feature.mcp')
         }
         else if (event.type === 'tool-failed') {
           log('tool-failed', { taskId: round.runId, name: event.name || '', error: event.error || '' })
         }
         // 外部工具服务的配置 dsh 不认：这一轮没带上它，说一句
-        else if (event.type === 'mcp-config-failed') feed({ type: 'note', text: t('St411'), taskId: round.runId })
-        // dsh 要权限：不自动拒，弹一张卡给用户点
+        else if (event.type === 'mcp-config-failed') feed({ type: 'note', text: t(String(event.dropped) === 'browser' ? 'St413' : 'St411'), taskId: round.runId })
+        // dsh 要权限：动桌伴替伙伴记着的东西直接拒（再插一句告诉模型是桌伴拦的）、放行过的同一类事当允许一次回（./grants.mjs），都不弹卡、对话里一行淡字；别的弹卡
         else if (event.type === 'permission') {
           const id = typeof event.id === 'string' ? event.id : ''
           if (!id) return
-          // 编号里带着 dsh 的会话号：几个会话同时问的时候也知道是哪一条对话的
-          perms.set(id, round)
-          feed({
-            type: 'permission',
-            id,
-            sessionId: typeof event.sessionId === 'string' ? event.sessionId : '',
-            tool: event.tool,
-            target: event.target,
-            outside: event.outside,
-            justification: event.justification,
-            act: event.act,
-            files: event.files,
-            taskId: round.runId,
-          })
+          const where = { workspace: task.workspace, root: deps.root?.() || appRoot(), botHome: bot ? botHome() : '' }
+          const guarded = Boolean(bot) && touchesRecords(event, where)
+          const used = bot && !guarded ? useGrant(botHome(), event, where, { log }) : null
+          if (used || guarded) {
+            void Promise.resolve().then(() => round.handle?.answerPermission?.(id, guarded ? 'reject' : 'once')).then(() => guarded && round.handle?.steer?.(guardTell(guarded))).catch((error) => log('permission-failed', { error: error?.message || '' }))
+            return void feed({ type: 'note', text: guarded ? t(guarded) : t('perm.kept', { what: grantWhat(used) }), quiet: true, lasting: true, taskId: round.runId })
+          }
+          perms.set(id, round) // 编号里带着 dsh 的会话号：几个会话同时问的时候也知道是哪一条对话的
+          const { tool, target, outside, justification, act, files } = event
+          feed({ type: 'permission', id, sessionId: typeof event.sessionId === 'string' ? event.sessionId : '', tool, target, outside, justification, act, files, grant: bot ? grantScope(event, where) : null, taskId: round.runId })
         }
         // dsh 起好了任务名：换掉先占位的第一句话前 16 个字（新闻的名字是「主题 日期」，不换）
-        else if (event.type === 'title') { if (!task.news) note('setTitle', event.text) }
+        else if (event.type === 'title') { if (!task.news && !task.bot) note('setTitle', event.text) }
         // dsh 那边模型选项变了（热加载）：模型下拉跟着换
         else if (event.type === 'config-options') deps.modelsChanged?.()
         // 带上这一轮走的哪类线路：自定义线路连不上，横幅给「去设置」
@@ -647,6 +691,8 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       },
     })
     const end = await round.handle.done
+    const remembered = rememberedSince(botHome(), round.memory)
+    if (remembered.length) feed({ type: 'round-note', remembered, taskId: round.runId })
     round.releaseKey?.() // 这一轮完了：位子放掉，后面排着的接着上
     round.releaseKey = null
     for (const [id, one] of perms) if (one === round) perms.delete(id)
@@ -660,6 +706,10 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
       return
     }
     await collect(round, end.status, end.note)
+    // bot：离压缩不远了，就在同一个会话里悄悄补一轮存记忆（用户看不到）；在插话排队的那句之前，两句不撞
+    if (flusher && end.status === 'done' && !round.stopped) {
+      await flusher.after({ runTask: deps.runTask, sessionId: task.sessionId, base: { taskId: round.runId, apiKey: picked.apiKey, env: picked.env, patchTexts: picked.patchTexts, model: picked.model, vendor: picked.vendor, mcpServers: picked.mcpServers, mcpSecrets: picked.mcpSecrets, workspace: task.workspace } })
+    }
     // 插话排队的：这轮干完了，就把那句发出去（接着同一个会话说）
     if (round.queued && end.status === 'done') {
       const text = round.queued
@@ -697,6 +747,10 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
   // 记录在任务文件夹的 .sidemate\ 里，模型也写得到（被文档注入时）：工作区只认桌伴自己建的
   // （tasks\ 下一层、新闻在 news\ 底下），副本只认这个工作区 received\ 里的。不然接着聊时 dsh
   // 会在别处拿到写权限，去掉小签时 removeDeleted 会删到别处的文件
+  // bot 的两块地方：根上是它自己的（规矩、记忆、对话记录），「资料」是干活的地方（app/bots/index.mjs）
+  const botHome = () => (bot ? botDir(deps.root?.() || appRoot(), bot.id) : '')
+  const botWork = () => (bot ? botWorkDir(deps.root?.() || appRoot(), bot.id) : '')
+
   function trusted(workspace) {
     const base = deps.root?.() || appRoot()
     if (isDeskWorkspace(workspace, base)) return true
@@ -705,32 +759,37 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
   }
 
   function restore(record) {
-    const workspace = record.resume && typeof record.resume.workspace === 'string' ? record.resume.workspace : ''
+    let workspace = record.resume && typeof record.resume.workspace === 'string' ? record.resume.workspace : ''
     const ok = workspace !== '' && trusted(workspace)
-    if (workspace && !ok) log('history-untrusted', { id: record.id })
-    const back = ok && existsSync(workspace) ? restoreTask(record) : null
+    if (workspace && !ok && !bot) log('history-untrusted', { id: record.id })
+    // bot：记录是它自己的，工作目录一律是它的 files\，不看记录里记的那个在不在（./history-open.mjs 的 restoreBotTask）
+    const back = bot ? restoreBotTask(record, botWork()) : ok && existsSync(workspace) ? restoreTask(record) : null
     resumeStart = null
+    if (bot) { mkdirSync(botWork(), { recursive: true }); workspace = back.workspace; if (back.moved) log('bot-session-moved', { bot: bot.id }) }
     if (back) {
       const inbox = resolve(workspace, RECEIVED_NAME).toLowerCase()
       back.prepared.copied = back.prepared.copied.filter((one) => dirname(resolve(one.to)).toLowerCase() === inbox)
     }
-    state = restoreState(record)
+    state = bot ? withPending(restoreState(record), botHome()) : restoreState(record)
     ghost = !back
-    saidReply = 0
+    said.reset()
     task = back
     historyId = back ? record.id : null // 接着聊的话记回同一条
     log('history-open', { id: record.id, live: Boolean(back) })
   }
 
-  // 权限申请：用户点了（允许一次 / 这条对话都允许 / 拒绝），回给 dsh
+  // 权限申请：用户点了（允许一次 / 以后这类都允许 / 拒绝），回给 dsh。
+  // 以后这类都允许：伙伴目录的 grants.json 里记一条放行，这一次当允许一次回；能长期放行的点了允许一次，记进 grants-once.json（./grants.mjs）
   async function answerPermission(id, decision) {
     const round = perms.get(id)
     if (!round) return { ok: false }
     perms.delete(id)
+    const grant = state.flow.find((one) => one.kind === 'permission' && one.permission?.id === id)?.permission?.grant
+    if (bot && grant) noteAnswer(botHome(), grant, decision, { log })
     feed({ type: 'permission-answered', id, taskId: round.runId })
     if (!round.handle || typeof round.handle.answerPermission !== 'function') return { ok: false }
     try {
-      const res = await round.handle.answerPermission(id, decision)
+      const res = await round.handle.answerPermission(id, decision === 'always' ? 'once' : decision)
       // 小岛回到「干活中」：等确认那阵过去了
       deps.onPet?.({ type: 'progress', taskId: round.runId, text: '' })
       return res
@@ -742,6 +801,15 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
 
   const self = {
     feed,
+    // 别的 bot 来信：不在干活时开一轮，返回这一轮的回答（交回信箱）；在干活就返回 null（信箱自己排队再送）
+    mail(text, { said, mailId, from } = {}) {
+      if (state.phase === 'working') return null
+      const runId = newRunId()
+      const wait = waitMail(runId)
+      const step = feed({ type: 'mail', text, said, mailId, from, runId })
+      if (!step?.start) { mailWaiters.delete(runId); return null }
+      return wait
+    },
     stop,
     quit,
     restore,
@@ -752,11 +820,17 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
     install: (id) => void installFlow.install(id),
     decline: (id) => installFlow.decline(id),
     state: () => state,
+    // 这个 bot 的浏览器页面列表来了（宿主那边报的）：这一轮开着哪些页，只在干活的时候记（./web-pages.mjs）
+    notePages: (pages) => web.note(pages, state.round, state.phase === 'working'),
     // 正在干活：切走了也在后台接着跑
     running: () => state.phase === 'working',
     // 这一轮的事件是不是这条对话的
     owns: (taskId) => Boolean(taskId) && state.runId === taskId,
     historyId: () => historyId,
+    // 这条是哪个 bot 的那段对话（0.4 那种任务是 null）
+    bot: () => bot,
+    // 这一轮它给哪个同事发了信（信箱报上来的）：记在这一轮上，回答下面挂「问了谁」
+    noteAsked: (name) => { if (state.phase === 'working' && name) feed({ type: 'round-note', asked: [name], taskId: state.runId }) },
     workspace: () => task?.workspace || '',
     // 原件和工作区里那份拷贝的对照：拷贝清掉了的小块靠它找回原件
     copied: () => task?.prepared?.copied || [],

@@ -10,8 +10,12 @@ import { t } from '../copy/copy.mjs'
 // （task.js）也 import，不能连上 node:fs，height.mjs 反过来引这儿的
 export const MIN_PANEL = 360
 
-// 看得见的那块面板宽 460；SHADOW_* 是页面里给阴影留的余量（CSS px = DIP）
-export const WIDTH = 460
+// 看得见的那块面板宽 516：0.5 B 方案左边 56 一排伙伴的头像 + 对话 460；SHADOW_* 是页面里给阴影留的余量（CSS px = DIP）
+export const WIDTH = 516
+// 右边那块侧栏（12-08 照 Grok Bot 定稿：大头像、动态、资料）开着时，窗子往右多出这么宽：516 + 380 = 896；
+// 在侧栏那个位置预览一份文件时宽一点：516 + 600 = 1116
+export const SIDE_W = 380
+export const PREVIEW_W = 600
 export const SHADOW_X = 12
 // 顶上不留余量：任务窗贴着小岛垂下来，缝是 0。留了余量，那一圈透明的窗顶会
 // 压在小岛下半截上（Windows 给小岛垫出来的那一截虽然透明，还是小岛的窗，还接点击），
@@ -44,9 +48,13 @@ export function taskMetrics(scale = 1) {
 // 高度用外面给的 clamp 夹（上下限都在 ./height.mjs）；夹完的窗底（连底下的阴影余量）
 // 不出工作区。scale ≠ 1 时面板最低高（minPanel）也按档位放大。
 // 不碰 Electron，node --test 直接测。
-export function placeTaskWindow({ island, workArea, panel, maxPanel, clamp, scale = 1, minPanel = MIN_PANEL }) {
-  const { winW, shadowTop, shadowBottom } = taskMetrics(scale)
-  let x = Math.round(island.x + island.width / 2 - winW / 2)
+// side：右边那块侧栏开着没有（true = SIDE_W；'preview' = 在侧栏那个位置预览，PREVIEW_W）。
+// 开着时对话那块还是跟小岛居中、窗子往右长出那么宽；右边放不下就整体往左挪
+export function placeTaskWindow({ island, workArea, panel, maxPanel, clamp, scale = 1, minPanel = MIN_PANEL, side = false }) {
+  const { winW: chatW, shadowTop, shadowBottom } = taskMetrics(scale)
+  // 最宽到工作区那么宽：字号「特大」时开预览会比屏还宽、右上角 × 被切（12-10 李老师）；压掉的是右边预览那块（它照窗宽摆）
+  const winW = Math.min(chatW + (side ? Math.round((side === 'preview' ? PREVIEW_W : SIDE_W) * scale) : 0), workArea.width)
+  let x = Math.round(island.x + island.width / 2 - chatW / 2)
   x = Math.max(workArea.x, Math.min(x, workArea.x + workArea.width - winW))
   const y = Math.round(island.y + island.height + GAP - shadowTop)
   // 工作区里还装得下多高的面板：y 是窗顶，上下的阴影余量都不算面板

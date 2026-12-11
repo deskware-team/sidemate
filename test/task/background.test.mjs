@@ -425,7 +425,7 @@ test('后台做完、对话流里有装技能卡的那条：先不收拾，回�
   await until(() => h.seen.clear.length === 1)
 })
 
-test('做完了喂小岛的那一声带着这一轮交出去的文件（小岛的「打开」开它）；这一轮没交文件就不带', async () => {
+test('做完了喂小岛的那一声不带文件（12-11：小岛不给「打开文件夹」，只说有新消息）', async () => {
   const h = harness()
   h.runner.act({ type: 'send', text: '写周报' })
   await until(() => h.seen.handles.length === 1)
@@ -438,14 +438,7 @@ test('做完了喂小岛的那一声带着这一轮交出去的文件（小岛�
   await until(() => phase(h) === 'done')
   const done = h.seen.pet.filter((one) => one.type === 'end' && one.status === 'done')
   assert.equal(done.length, 1)
-  assert.equal(done[0].path, product)
-  // 纯聊天：做完了不带文件
-  const chat = harness()
-  chat.runner.act({ type: 'send', text: '解释一下复利' })
-  await until(() => chat.seen.handles.length === 1)
-  chat.seen.handles[0].finish()
-  await until(() => chat.runner.view().phase === 'done')
-  assert.equal(chat.seen.pet.find((one) => one.type === 'end' && one.status === 'done').path, '')
+  assert.equal('path' in done[0], false)
 })
 
 test('小岛点开时带着那一轮的 taskId：任务窗切到后台做完的那条，不是眼前这条', async () => {

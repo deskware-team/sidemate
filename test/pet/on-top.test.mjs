@@ -1,9 +1,9 @@
 // 小岛右键菜单里的「置顶」
-// 菜单模板有这一项、勾选状态跟存的值一致、切换会调 setAlwaysOnTop 对应参数。
+// 菜单里有这一项（右边一个小开关）、开没开跟存的值一致、切换会调 setAlwaysOnTop 对应参数。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { petMenuTemplate } from '../../app/pet/menu.mjs'
+import { petMenuItems } from '../../app/pet/menu.mjs'
 import { applyOnTop, createOnTop, onTopFromPlace, ON_TOP_LEVEL } from '../../app/pet/on-top.mjs'
 
 // 假的窗：只记 setAlwaysOnTop 调了什么
@@ -16,51 +16,54 @@ function fakeWindow() {
   }
 }
 
-function topItem(template) {
-  const item = template.find((one) => one.label === '置顶')
+function topItem(items) {
+  const item = items.find((one) => one.label === '置顶')
   assert.ok(item, '菜单里没有「置顶」')
   return item
 }
 
-test('右键菜单里有「置顶」这一项，是勾选项，默认勾上', () => {
-  const template = petMenuTemplate({ onTop: true })
-  const item = topItem(template)
-  assert.equal(item.type, 'checkbox')
-  assert.equal(item.checked, true)
+test('右键菜单里有「置顶」这一项，是开关，默认开着；读屏念开没开', () => {
+  const items = petMenuItems({ onTop: true })
+  const item = topItem(items)
+  assert.equal(item.toggle, true)
+  assert.equal(item.on, true)
+  assert.equal(item.say, '置顶，开')
+  assert.equal(topItem(petMenuItems({ onTop: false })).say, '置顶，关')
   // 别的项还在
   assert.deepEqual(
-    template.map((one) => one.label || one.type),
-    ['新任务', '设置', '置顶', 'separator', '退出'],
+    items.map((one) => one.label || one.id),
+    ['设置', '置顶', 'sep', '退出'],
   )
 })
 
-test('右键菜单：新闻订阅、新任务、设置、置顶、退出，没有「最近」', () => {
-  const template = petMenuTemplate({ onTop: true, news: { label: '新闻订阅', submenu: [] } })
+test('右键菜单：设置、置顶、退出；没有「最近」「新任务」，也没有「新闻」（12-11：新闻是头像栏里的伙伴，有新的小岛亮红点）', () => {
+  const items = petMenuItems({ onTop: true, news: { dot: true } })
   assert.deepEqual(
-    template.map((one) => one.label || one.type),
-    ['新闻订阅', '新任务', '设置', '置顶', 'separator', '退出'],
+    items.map((one) => one.label || one.id),
+    ['设置', '置顶', 'sep', '退出'],
   )
+  assert.equal(items.some((one) => one.dot), false)
 })
 
-test('勾选状态跟存的值一致：存了不勾就是不勾，没存过就默认勾上', () => {
+test('开没开跟存的值一致：存了关就是关，没存过就默认开着', () => {
   assert.equal(onTopFromPlace(null), true)
   assert.equal(onTopFromPlace({}), true)
   assert.equal(onTopFromPlace({ onTop: true }), true)
   assert.equal(onTopFromPlace({ onTop: false }), false)
-  assert.equal(topItem(petMenuTemplate({ onTop: false })).checked, false)
-  assert.equal(topItem(petMenuTemplate({ onTop: onTopFromPlace({ onTop: false }) })).checked, false)
+  assert.equal(topItem(petMenuItems({ onTop: false })).on, false)
+  assert.equal(topItem(petMenuItems({ onTop: onTopFromPlace({ onTop: false }) })).on, false)
 })
 
-test('点这一项会调 setAlwaysOnTop：勾上用 pop-up-menu 层级，不勾就退回普通', () => {
+test('切一下会调 setAlwaysOnTop：开着用 screen-saver 层级，关了就退回普通', () => {
   const win = fakeWindow()
   const top = createOnTop({ initial: true, getWindows: () => [win] })
-  const item = topItem(petMenuTemplate({ onTop: top.onTop, onToggleOnTop: (value) => top.set(value) }))
 
-  item.click({ checked: false })
+  top.set(!top.onTop)
   assert.deepEqual(win.calls, [[false]])
   assert.equal(top.onTop, false)
+  assert.equal(topItem(petMenuItems({ onTop: top.onTop })).on, false)
 
-  item.click({ checked: true })
+  top.set(!top.onTop)
   assert.deepEqual(win.calls, [[false], [true, ON_TOP_LEVEL]])
   assert.equal(top.onTop, true)
 })

@@ -1,64 +1,26 @@
-// 新闻主题存取：主题怎么写、存哪、报过的怎么记。
-// 纯 node 模块，不带界面，也不负责抓内容——找链接在 links.mjs，排期在 schedule.mjs。
+// 0.4 新闻主题的存取：主题怎么读、存在哪、以前生成的每一期在哪个文件夹。
+// 纯 node 模块，不带界面，也不抓内容。0.5 里 0.4 的新闻后台停了：这份文件只用来
+// 升级时把主题搬成新闻 bot 的例行（./migrate.mjs）、把以前生成的那几期列出来
+// （app/bots/materials.mjs），news.json 和 news\ 目录都不改（装回 0.4 照常用）。
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { localName } from './name.mjs'
-import { normalizeNewsLink } from './links.mjs'
 import { t } from '../copy/copy.mjs'
 
-// 主题名要当文件夹用，这些字符不能出现。
-const NAME_BAD_CHARS = /[/\\:*?"<>|]/
 // 默认的时间点。
 export const DEFAULT_AT = '08:00'
 // 主题隔几天跑一次：每天、工作日（周一到周五）、每周一。
-export const DAYS = ['daily', 'weekdays', 'monday']
 export const DEFAULT_DAYS = 'daily'
 // 「想看什么」最长写多少字（0.4 起是一句话；合并升级拼出来可能长，所以比老弹窗时代的 200 长）。
 export const WANT_MAX = 500
 // 这个主题后台生成时自动配置的权限：拒绝（deny，默认）/ 允许（allow，会话切成完全访问）。
-export const PERMISSIONS = ['deny', 'allow']
 export const DEFAULT_PERMISSION = 'deny'
 // 整个新闻页的设置：错过要不要补、好了要不要说一声、后台能不能跑命令改文件。
 export const DEFAULT_PREFS = { catchUp: true, notify: true, permission: DEFAULT_PERMISSION }
-// 排好的那一页叫这个名字，就放在当天的日期目录里；接着问时给模型指的也是它。
+// 排好的那一页叫这个名字，就放在当天的日期目录里。
 export const PAPER_FILE = t('report.file')
-// 「报过的」只留最近 90 天。
-export const REPORTED_KEEP_DAYS = 90
-
-// 名字里的字符能不能当路径用。
-export function validNameChars(name) {
-  return !NAME_BAD_CHARS.test(name)
-}
-
-// 字符个数（中文按一个字算）。
-function charLength(text) {
-  return Array.from(String(text ?? '')).length
-}
-
-// 主题 id：从名字里取出能用的部分，取不出就拿时间戳。
-export function slugify(name) {
-  return String(name ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '')
-}
-
-// 造一个没被占用的 id。
-export function makeTopicId(name, taken = []) {
-  const used = new Set(Array.isArray(taken) ? taken : [])
-  let base = slugify(name).slice(0, 34)
-  if (!base) base = Date.now().toString(36)
-  let id = `t-${base}`
-  let n = 2
-  while (used.has(id)) {
-    id = `t-${base}-${n}`
-    n += 1
-  }
-  return id
-}
 
 // 是不是合法的时间点写法。
 function validAt(at) {
@@ -69,7 +31,7 @@ function validAt(at) {
   return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59
 }
 
-// 隔几天跑一次：缺省按每天，写错的原样留着，交给校验去拦。
+// 隔几天跑一次：缺省按每天，写错的原样留着（搬例行时 monday 之外的写错都按每天搬）。
 function normalizeDays(days) {
   if (days === undefined || days === null || days === '') return DEFAULT_DAYS
   return String(days)
@@ -101,26 +63,6 @@ export function normalizeTopic(topic) {
     enabled: src.enabled !== false,
     createdAt: typeof src.createdAt === 'string' && src.createdAt ? src.createdAt : new Date().toISOString(),
   }
-}
-
-// 校验一个主题，返回中文错误数组，空数组就是没问题。
-// 名字是自动总结的，不用人填，也不查重；这里只查那句话、时间和频率。
-export function validateTopic(topic) {
-  const errors = []
-  if (!topic || typeof topic !== 'object') return [t('newsDialog.badIncomplete')]
-
-  const want = typeof topic.want === 'string' ? topic.want.trim() : ''
-  if (charLength(want) < 1 || charLength(want) > WANT_MAX) errors.push(t('newsDialog.badWant'))
-
-  // 没填的时间和格式按默认算，填错了才报错。
-  const at = topic.at === undefined || topic.at === null || topic.at === '' ? DEFAULT_AT : topic.at
-  if (!validAt(at)) errors.push(t('newsDialog.badTime'))
-
-  // 隔几天跑一次只能是每天、工作日或每周一。
-  const days = topic.days === undefined || topic.days === null || topic.days === '' ? DEFAULT_DAYS : topic.days
-  if (!DAYS.includes(days)) errors.push(t('newsDialog.badDays'))
-
-  return [...new Set(errors)]
 }
 
 // 读主题清单：文件缺了或坏了就当空的。
@@ -191,18 +133,6 @@ export function loadNewsPrefs(file) {
   return normalizePrefs(readPrefs(file))
 }
 
-// 存新闻页的设置：跟主题清单放在同一个文件里，主题不动。
-export function saveNewsPrefs(file, prefs) {
-  const next = normalizePrefs(prefs)
-  const list = loadTopics(file)
-  mkdirSync(dirname(file), { recursive: true })
-  const body = `${JSON.stringify({ version: TOPICS_VERSION, topics: list, prefs: next }, null, 2)}\n`
-  const temp = `${file}.tmp`
-  writeFileSync(temp, body, { encoding: 'utf8', mode: 0o600 })
-  renameSync(temp, file)
-  return { ok: true, prefs: next, errors: [] }
-}
-
 // 存主题清单：先写临时文件再改名顶上。文件里已有的 prefs 留着。
 export function saveTopics(file, topics) {
   const list = Array.isArray(topics) ? topics.filter((item) => item && typeof item === 'object') : []
@@ -212,14 +142,6 @@ export function saveTopics(file, topics) {
   const temp = `${file}.tmp`
   writeFileSync(temp, body, { encoding: 'utf8', mode: 0o600 })
   renameSync(temp, file)
-}
-
-// 删一个主题：清单里没有就不动。
-export function removeTopic(list, id) {
-  const base = Array.isArray(list) ? list : []
-  const found = base.some((item) => item && item.id === id)
-  if (!found) return { ok: false, list: base, errors: [t('stops.newsTopic')] }
-  return { ok: true, list: base.filter((item) => !item || item.id !== id), errors: [] }
 }
 
 // —————————————————————————————— 路径 ——————————————————————————————
@@ -238,11 +160,6 @@ export function issueDir(root, topic, date) {
   return join(topicDir(root, topic), String(date ?? '').trim())
 }
 
-// 「报过的」文件：<news>/<主题id>/reported.md
-export function reportedFile(root, topic) {
-  return join(topicDir(root, topic), 'reported.md')
-}
-
 // 已经出过几期：从新到旧，只认 YYYY-MM-DD 名字的文件夹。
 export function issueDates(low, topic) {
   let entries
@@ -258,119 +175,11 @@ export function issueDates(low, topic) {
     .reverse()
 }
 
-// —————————————————————————————— 报过的 ——————————————————————————————
-
+// 合法日期的样子：YYYY-MM-DD
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
 function isDate(text) {
   if (!DATE_PATTERN.test(String(text ?? ''))) return false
   const stamp = Date.parse(`${text}T00:00:00Z`)
   return Number.isFinite(stamp)
-}
-
-// 今天的日期，写成 YYYY-MM-DD。
-export function todayString(now = new Date()) {
-  const date = now instanceof Date ? now : new Date(now)
-  const y = date.getFullYear()
-  const m = String(date.getMonth() + 1).padStart(2, '0')
-  const d = String(date.getDate()).padStart(2, '0')
-  return `${y}-${m}-${d}`
-}
-
-// 链接里的跟踪参数（utm_*）不比：同一个链接带不带它算同一个。
-function stripTracking(url) {
-  try {
-    const parsed = new URL(url)
-    const kept = []
-    for (const [key, value] of parsed.searchParams) {
-      if (/^utm_/i.test(key)) continue
-      kept.push([key, value])
-    }
-    parsed.search = ''
-    for (const [key, value] of kept) parsed.searchParams.append(key, value)
-    return parsed.toString()
-  } catch {
-    return url
-  }
-}
-
-// 一条记录用什么当去重的钥匙：优先链接，其次标题。
-function itemKey(item) {
-  const link = normalizeNewsLink(item?.url)
-  if (link) return stripTracking(link)
-  const title = String(item?.title ?? '').trim().toLowerCase()
-  return title ? `title:${title}` : ''
-}
-
-// 读「报过的」：[{ title, url, date }]，文件没有就是空数组。
-export function readReported(root, topic) {
-  let raw
-  try {
-    raw = readFileSync(reportedFile(root, topic), 'utf8')
-  } catch {
-    return []
-  }
-  const items = []
-  let date = ''
-  for (const line of String(raw).split(/\r?\n/)) {
-    const heading = /^##\s+(\d{4}-\d{2}-\d{2})\s*$/.exec(line.trim())
-    if (heading) {
-      date = heading[1]
-      continue
-    }
-    const entry = /^\s*-\s+\[(.+)\]\((.+)\)\s*$/.exec(line)
-    if (!entry) continue
-    items.push({ title: entry[1].trim(), url: entry[2].trim(), date })
-  }
-  return items
-}
-
-// 记一批报过的：按链接去重，按日期分节写回文件，只留最近 90 天。
-export function appendReported(root, topic, items, date) {
-  const day = isDate(date) ? String(date).trim() : todayString()
-  const existing = readReported(root, topic)
-  const seen = new Set()
-  const merged = []
-
-  for (const item of existing) {
-    const key = itemKey(item)
-    if (!key || seen.has(key)) continue
-    seen.add(key)
-    merged.push({ title: item.title, url: item.url, date: isDate(item.date) ? item.date : day })
-  }
-  for (const item of Array.isArray(items) ? items : []) {
-    if (!item || typeof item !== 'object') continue
-    const key = itemKey(item)
-    if (!key || seen.has(key)) continue
-    seen.add(key)
-    merged.push({ title: String(item.title ?? '').trim(), url: String(item.url ?? '').trim(), date: day })
-  }
-
-  // 只留最近 90 天：以最新的一天为基准往前数。
-  const newest = merged.reduce((acc, item) => (item.date > acc ? item.date : acc), day)
-  const limit = Date.parse(`${newest}T00:00:00Z`) - REPORTED_KEEP_DAYS * 24 * 60 * 60 * 1000
-  const kept = merged.filter((item) => Date.parse(`${item.date}T00:00:00Z`) >= limit)
-
-  const sections = new Map()
-  for (const item of kept) {
-    if (!sections.has(item.date)) sections.set(item.date, [])
-    sections.get(item.date).push(item)
-  }
-  const dates = [...sections.keys()].sort().reverse()
-
-  const lines = ['# Reported', '']
-  for (const one of dates) {
-    lines.push(`## ${one}`, '')
-    for (const item of sections.get(one)) {
-      lines.push(`- [${item.title}](${item.url})`)
-    }
-    lines.push('')
-  }
-
-  const file = reportedFile(root, topic)
-  mkdirSync(dirname(file), { recursive: true })
-  const temp = `${file}.tmp`
-  writeFileSync(temp, `${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 })
-  renameSync(temp, file)
-  return kept
 }

@@ -65,7 +65,7 @@ test('地址写成 http、服务端要 https，说清楚要用 https，而且不
   })
   assert.equal(result.ok, false)
   assert.equal(result.kind, 'https')
-  assert.equal(result.message, '地址无效 · Si105 错误')
+  assert.equal(result.message, '地址无效')
   // 只探了一次，没有跟着跳转再发一次
   assert.equal(site.hits.length, 1)
   assert.equal(JSON.stringify(result).includes(KEY), false)
@@ -84,7 +84,7 @@ test('上游过载（529）说那边忙，不说连不上', async () => {
   })
   assert.equal(result.ok, false)
   assert.equal(result.kind, 'busy')
-  assert.equal(result.message, '服务繁忙 · Si529 错误，该模型当前访问量过大', '服务商回的 JSON 只摆里面那句话')
+  assert.equal(result.message, '服务繁忙：该模型当前访问量过大', '服务商回的 JSON 只摆里面那句话')
   // 钥匙只发给了用户填的那个地址，没往别处发
   assert.equal(site.hits.every((hit) => hit.url.startsWith('/v1')), true)
 })

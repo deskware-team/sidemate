@@ -67,15 +67,15 @@ test('缩放一档：放大往上一档、缩小往下一档，到头就没有�
 })
 
 test('分批要页：先要第 1 页，往后 2–20 一批、21–30 一批，最多 30 页', () => {
-  assert.deepEqual(pageBatches(3), [[1], [2, 3]])
-  assert.deepEqual(pageBatches(7), [[1], [2, 3, 4, 5, 6, 7]])
-  assert.deepEqual(pageBatches(30), [[1], [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], [21, 22, 23, 24, 25, 26, 27, 28, 29, 30]])
-  // 一批最多 19 张（加上第一页不超过插件 20 张的上限）
-  assert.equal(Math.max(...pageBatches(200).map((one) => one.length)), 19)
+  // 一页一页要：渲好一页就摆一页
+  assert.deepEqual(pageBatches(3), [[1], [2], [3]])
+  assert.deepEqual(pageBatches(7), [[1], [2], [3], [4], [5], [6], [7]])
+  assert.equal(Math.max(...pageBatches(200).map((one) => one.length)), 1)
   // 页数再多也只到 30 页
   const many = pageBatches(200)
   assert.deepEqual(many[0], [1])
-  assert.deepEqual(many[many.length - 1], [21, 22, 23, 24, 25, 26, 27, 28, 29, 30])
+  assert.deepEqual(many[many.length - 1], [30])
+  assert.equal(many.length, MAX_PAGES)
   assert.equal(many.flat().length, MAX_PAGES)
   // 不知道有几页
   assert.deepEqual(pageBatches(0), [])

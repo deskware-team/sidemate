@@ -10,6 +10,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { countPaperItems } from '../news/entry.mjs'
 import { PAPER_FILE } from '../news/topics.mjs'
 import { t } from '../copy/copy.mjs'
+import { askList, closeAsks } from './ask-card.mjs'
 
 // 任务名：先用第一句话的前 16 个字占位，dsh 起好名字再换上（setTitle）
 const TITLE_CHARS = 16
@@ -71,6 +72,35 @@ function chipFiles(list) {
     }))
 }
 
+// 对话里出过的成品卡：名字、路径、这一版拷下的那份（keep，没拷的空）、文件生成还是文件变动、
+// 挂在第几句话后面（after：出卡时记录里已经有几句话，这一轮的回答收尾时才记，所以卡跟着这一轮）
+function cardList(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((one) => one && typeof one === 'object' && typeof one.path === 'string' && one.path)
+    .map((one) => ({
+      name: typeof one.name === 'string' ? one.name : '',
+      path: one.path,
+      keep: typeof one.keep === 'string' ? one.keep : '',
+      kind: one.kind === 'changed' ? 'changed' : 'made',
+      after: Math.max(0, Math.floor(Number(one.after) || 0)),
+    }))
+}
+
+// 对话里要留着的灰字（照放行过的放行了、桌伴拦下了、你让我停下了）：说了什么、是不是更淡的那种（quiet）、
+// 挂在第几句话后面（after：记它时记录里已经有几句话；前面那几段回答先记上了，所以位置跟屏上一样）
+function noteList(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((one) => one && typeof one === 'object' && typeof one.text === 'string' && one.text.trim())
+    .map((one) => ({
+      text: one.text,
+      quiet: one.quiet === true,
+      // 停下的那一行（你让我停下了…）：重开时它要是最后一样，「继续」「重试」补回来（./history-open.mjs）
+      ...(one.stop === true ? { stop: true } : {}),
+      at: Number(one.at) || 0,
+      after: Math.max(0, Math.floor(Number(one.after) || 0)),
+    }))
+}
+
 // 改名时目标文件被别的程序短暂开着（杀毒、模型刚在工作区里跑过命令）：Windows 报这几种，隔一下再试
 const LOCKED = new Set(['EPERM', 'EBUSY', 'EACCES'])
 const RETRY_MS = [20, 50, 100, 200]
@@ -91,12 +121,20 @@ function renameRetry(rename, from, to) {
 
 // 建对话记录：每个任务（每一期新闻）一个文件，放在它自己那个文件夹里
 // rename 只给测试换（模拟文件被占着）
-export function createHistory({ tasksDir, newsDir, now = Date.now, rename = renameSync } = {}) {
+export function createHistory({ tasksDir, newsDir, botsDir = '', now = Date.now, rename = renameSync } = {}) {
   const taskRoot = String(tasksDir ?? '')
   const newsRoot = String(newsDir ?? '')
+  const botRoot = String(botsDir ?? '')
+
+  // bot 的文件夹：bots\<botId>，正好一层（0.5 起，一个 bot 一段对话，记录在它自己的文件夹里）
+  function isBotFolder(folder) {
+    if (!within(botRoot, folder)) return false
+    return relative(resolve(botRoot), resolve(folder)).split(/[\\/]/).filter(Boolean).length === 1
+  }
 
   // 这个文件夹能不能放记录
   function allowed(folder) {
+    if (isBotFolder(folder)) return true
     if (within(taskRoot, folder)) return true
     // 新闻：news\<主题id>\<日期>
     if (within(newsRoot, folder)) {
@@ -150,7 +188,7 @@ export function createHistory({ tasksDir, newsDir, now = Date.now, rename = rena
       title: typeof record.title === 'string' ? record.title : EMPTY_TITLE,
       folder: record.folder ?? null,
       folderName: record.folderName ?? null,
-      kind: record.kind === 'news' ? 'news' : 'task',
+      kind: record.kind === 'news' || record.kind === 'bot' ? record.kind : 'task',
       startedAt: Number(record.startedAt) || 0,
       updatedAt: Number(record.updatedAt) || 0,
       sessionId: record.sessionId ?? null,
@@ -163,25 +201,74 @@ export function createHistory({ tasksDir, newsDir, now = Date.now, rename = rena
         at: Number(m?.at) || 0,
         // 这一句带的材料（气泡里的小块）：重开对话时照这个画
         files: chipFiles(m?.files),
+        // 别的伙伴（定时任务）来的信：记着来自谁，重开时还画成来信、照回答排版（12-10 回归 r2 P1-1）
+        ...(typeof m?.from === 'string' && m.from ? { from: m.from } : {}),
       })),
       files: files.map((f) => ({
         name: typeof f?.name === 'string' ? f.name : '',
         path: typeof f?.path === 'string' ? f.path : '',
       })),
+      cards: cardList(record.cards),
+      // 升级前留下的老卡（只记了 files、没记 cards 的那几份）：升级后第一次写记录时定格（markLegacy），重开时照它摆
+      ...(Array.isArray(record.legacy) ? { legacy: cardList(record.legacy) } : {}),
+      notes: noteList(record.notes),
+      // 提问卡（./ask-card.mjs 的 askList）：问了什么、选项、点了哪个，挂在第几句话后面
+      asks: askList(record.asks),
     }
   }
 
+  // 升级前（beta.1、0.4）的记录只有 files、没有 cards：升级后第一次往记录里写东西时，把那几份老卡定格下来——
+  // 挂在现在这句话后面（after，就是升级前最后一句），各配上老位置（files\.sidemate\versions\<轮>\）里最后一版（keep）。
+  // 以后照它摆，不再跟新卡比路径去重、也不挪到第一张新卡那一轮（12-10 升级测试 P2-1：改过的那份老卡没了、没改的挪了位置）
+  function markLegacy(record) {
+    if (record.legacy || !record.files.length || record.cards.length) return
+    record.legacy = cardList(record.files.map((f) => ({ name: f.name, path: f.path, keep: lastVersion(f.path), after: record.messages.length })))
+  }
+
+  // 老位置里这个文件最后一版（轮号最大的那份）；没有就空串
+  function lastVersion(path) {
+    const dir = join(dirname(path), '.sidemate', 'versions')
+    let best = -1
+    let found = ''
+    let names = []
+    try { names = readdirSync(dir) } catch { return '' }
+    for (const name of names) {
+      const n = Number(name)
+      const file = join(dir, name, basename(path))
+      if (Number.isInteger(n) && n > best && existsSync(file)) { best = n; found = file }
+    }
+    return found
+  }
+
   // 记一条消息，文字空的就不记
-  function say(id, role, text, files) {
+  function say(id, role, text, files, from = '') {
     const good = checkId(id)
     const record = readRecord(good)
     if (!record) throw new Error(`no such conversation: ${good}`)
     const body = String(text ?? '')
     if (!body.trim()) return record
-    record.messages.push({ role: role === 'it' ? 'it' : 'me', text: clipText(body), at: now(), files: chipFiles(files) })
+    markLegacy(record)
+    const mail = typeof from === 'string' && from ? { from } : {}
+    record.messages.push({ role: role === 'it' ? 'it' : 'me', text: clipText(body), at: now(), files: chipFiles(files), ...mail })
     record.updatedAt = now()
     writeRecord(record)
     return record
+  }
+
+  // bot 的这段对话挪进归档：<bot 文件夹>\.sidemate\archive\conversation-<时间>.json，返回挪到哪（没有记录就空串）。
+  // 「清空对话」和重新开始一段时用；bot 的规矩里写着以前的对话在这里，用户问起以前的事它去翻
+  function archive(id) {
+    const good = checkId(id)
+    if (!isBotFolder(good)) return ''
+    const from = fileOf(good)
+    if (!existsSync(from)) return ''
+    const dir = join(good, '.sidemate', 'archive')
+    mkdirSync(dir, { recursive: true })
+    const stamp = new Date(now()).toISOString().replace(/[:.]/g, '-')
+    let to = join(dir, `conversation-${stamp}.json`)
+    for (let n = 2; existsSync(to); n += 1) to = join(dir, `conversation-${stamp}-${n}.json`)
+    renameRetry(rename, from, to)
+    return to
   }
 
   // 有记录的那些文件夹：任务文件夹、新闻的每一期
@@ -205,6 +292,8 @@ export function createHistory({ tasksDir, newsDir, now = Date.now, rename = rena
       const at = now()
       const id = checkId(workspace)
       if (!allowed(id)) throw new Error('conversation folder not allowed')
+      // bot 的一段对话清空以后重新开始：原来那段挪进归档，不覆盖（bot 以后还能翻）
+      if (isBotFolder(id)) archive(id)
       const record = normalize({
         id,
         title: String(title || '').trim() || makeTitle(prompt),
@@ -214,7 +303,8 @@ export function createHistory({ tasksDir, newsDir, now = Date.now, rename = rena
         model,
         startedAt: at,
         updatedAt: at,
-        messages: [{ role: 'me', text: clipText(prompt), at, files: chipFiles(files) }],
+        // 第一句空着（桌伴替伙伴开的那一轮，那句不进记录，./greet.mjs）：不记，跟 say 一样
+        messages: String(prompt ?? '').trim() ? [{ role: 'me', text: clipText(prompt), at, files: chipFiles(files) }] : [],
         files: [],
       })
       writeRecord(record)
@@ -269,16 +359,58 @@ export function createHistory({ tasksDir, newsDir, now = Date.now, rename = rena
       return record
     },
 
-    // 加一个材料文件，同一个路径不重复加
+    // 加一个交付的文件：files 同一个路径不重复加（列表、搜索看它）；
+    // cards 每出一张卡记一条（同一个文件改几轮就几条）：哪一版（keep）、挂在第几句话后面（after），重开对话时每张卡挂回原来那一轮
     addFile(id, file) {
       const good = checkId(id)
       const record = readRecord(good)
       if (!record) throw new Error(`no such conversation: ${good}`)
       const path = String(file?.path ?? '')
       if (!path) return record
+      markLegacy(record)
       if (!record.files.some((f) => f.path === path)) {
         record.files.push({ name: String(file?.name ?? ''), path })
       }
+      record.cards.push(...cardList([{ ...file, path, after: record.messages.length }]))
+      record.updatedAt = now()
+      writeRecord(record)
+      return record
+    },
+
+    // 记一行要留着的灰字（./flow-record.mjs 按屏上的先后来记）：挂在现在这句话后面，重开时摆回原处、照样是灰字 / 淡字
+    addNote(id, line) {
+      const good = checkId(id)
+      const record = readRecord(good)
+      if (!record) throw new Error(`no such conversation: ${good}`)
+      const text = String(line?.text ?? '').trim()
+      if (!text) return record
+      record.notes.push(...noteList([{ text, quiet: line?.quiet === true, stop: line?.stop === true, at: now(), after: record.messages.length }]))
+      record.updatedAt = now()
+      writeRecord(record)
+      return record
+    },
+
+    // 挂了一张提问卡（./ask-flow.mjs 等这一轮的回答记上以后记）：挂在现在这句话后面，重开时摆回原处；
+    // 前面还没答的算答过了（新卡把它顶掉了，跟屏上一样）
+    addAsk(id, card) {
+      const good = checkId(id)
+      const record = readRecord(good)
+      if (!record) throw new Error(`no such conversation: ${good}`)
+      const one = askList([{ ...card, picked: -1, answered: false, at: now(), after: record.messages.length }])
+      if (!one.length) return record
+      record.asks = [...closeAsks(record.asks), ...one]
+      record.updatedAt = now()
+      writeRecord(record)
+      return record
+    },
+
+    // 用户答了提问卡（点了选项、或者自己打字发了）：还没答的都标上答过，picked 是最后那张点了第几个（打字的是 -1）
+    answerAsks(id, { picked = -1 } = {}) {
+      const good = checkId(id)
+      const record = readRecord(good)
+      if (!record) throw new Error(`no such conversation: ${good}`)
+      if (record.asks.every((one) => one.answered)) return record
+      record.asks = closeAsks(record.asks, picked)
       record.updatedAt = now()
       writeRecord(record)
       return record
@@ -329,6 +461,9 @@ export function createHistory({ tasksDir, newsDir, now = Date.now, rename = rena
 
     // 有记录的那些文件夹：任务文件夹、新闻的每一期
     folders,
+
+    // bot 的这段对话挪进归档（清空对话）
+    archive,
 
     // 删掉一个对话（只删记录，任务文件夹留着）
     remove(id) {

@@ -59,6 +59,8 @@
     height: var(--island-h);
     background: var(--ink);
     border-radius: 10px;
+    /* 整条都能点（开 / 收任务窗）：鼠标停上去变小手（12-10 李老师：不知道它能点） */
+    cursor: pointer;
     overflow: hidden;
     transition: width var(--collapse-ms) var(--curve-in);
   }
@@ -139,7 +141,9 @@
     font-size: var(--font-size); line-height: 1; visibility: hidden;
   }
   .action {
-    font: inherit; color: var(--text); background: none; border: 0; padding: 0;
+    font: inherit; color: var(--text); background: none; border: 0;
+    /* 点击区往外扩一圈（原来只有字那么大，65×13，12-10 李老师手抖点不中），负外边距抵掉、排版不动 */
+    padding: 6px 4px; margin: -6px -4px;
     cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
   }
 
@@ -154,6 +158,8 @@
   body[data-mode="look"] #dot { opacity: 1; transform: scale(1); }
   /* 等确认：跟「要你看一眼」一样亮着红点 */
   body[data-mode="confirm"] #dot { opacity: 1; transform: scale(1); }
+  /* 伙伴回完了、还没看：有新消息，也亮（12-11：不说「做完了」，跟头像栏的新消息一样） */
+  body[data-mode="done"] #dot { opacity: 1; transform: scale(1); }
   /* 有新早报：右上角亮 6×6 的 #e0573c 红点（跟「要你看一眼」那个红不是同一种） */
   body[data-news="1"] #dot { background: #e0573c; opacity: 1; transform: scale(1); }
 

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { INTRO_HINT } from './copy.mjs'
 import { createVault } from './vault.mjs'
 import { appRoot } from '../paths.mjs'
-import { firstStep, guideView, modelConfigured, needFirstRun, probeCustom, saveCustom, saveDeepseek, saveZhipu } from './first.mjs'
+import { firstStep, guideView, modelConfigured, modelDone, needFirstRun, probeCustom, saveCustom, saveDeepseek, saveZhipu } from './first.mjs'
 import { playIntroOnce } from '../pet/intro.mjs'
 import { openSettings } from '../settings/shell.mjs'
 import { testAndSave } from '../settings/custom.mjs'
@@ -27,7 +27,7 @@ import { noteFirstRun } from '../usage/counts.mjs'
 import { app } from 'electron'
 
 // 桌伴通行证须知的版本：改了须知要加版本，用户要重新同意
-const SIDEPASS_TERMS_VERSION = '1.0'
+const SIDEPASS_TERMS_VERSION = '1.1' // 12-10 删了「也不会收取任何费用」：同意过 1.0 的下次登录时再同意一次
 // 输码没成的几种说法（码不对 / 过期 / 连不上 / 别的）
 const CODE_ERRORS = {
   bad: 'firstRun.codeError_bad',
@@ -44,6 +44,8 @@ import { zoomWindowSize } from '../main/zoom.mjs'
 const dir = dirname(fileURLToPath(import.meta.url))
 let vault
 let playIntro = async () => {}
+// 首次运行走完、小岛出场放完：打开任务窗（老引导撤了以后没人教「点那双眼睛」，12-10 王老板 P1-1）
+let afterIntro = () => {}
 let bound = false
 let firstWin
 // 内容区基准尺寸（CSS 像素）：字号档位放大的是它，超过工作区就贴工作区
@@ -114,13 +116,13 @@ function windowOptions() {
   }
 }
 
-function open() {
+function open({ replay = false } = {}) {
   if (firstWin && !firstWin.isDestroyed()) {
     firstWin.show()
     firstWin.focus()
     return
   }
-  noteFirst('opened')
+  if (!replay) noteFirst('opened')
   firstWin = new BrowserWindow(windowOptions())
   stack.addFront(firstWin)
   taskbarIcon(firstWin)
@@ -129,7 +131,14 @@ function open() {
   // 尺寸定下来以后摆到屏幕正中
   firstWin.center()
   firstWin.once('ready-to-show', () => firstWin.show())
-  firstWin.loadFile(join(dir, 'page.html'), { query: { view: 'first' } })
+  firstWin.loadFile(join(dir, 'page.html'), { query: { view: replay ? 'replay' : 'first' } })
+}
+
+// 设置 · 关于「再看一遍新手引导」（12-11）：开这个窗，只放第三屏「快速使用」那段小动画，
+// 不走选模型、不放小岛开场；看完点「知道了」或「跳过」关窗。老用户也走这里，所以先把 IPC 接上
+export function replayIntro() {
+  bind()
+  open({ replay: true })
 }
 
 function bind() {
@@ -139,14 +148,14 @@ function bind() {
   onDisplay(({ fontScale }) => applyZoomWindow(firstWin, { ...BASE_SIZE, scale: fontScale }))
   ipcMain.handle('byok:boot', () => {
     const store = useVault()
-    const ready = modelReady()
+    const resolved = resolveModel({ files: modelFiles(), keyring: openKeyring() })
+    const ready = modelConfigured(resolved)
     return {
       hint: INTRO_HINT,
-      // 已经有能用的模型：第二页的「下一步」能直接点
+      // 已经有能用的模型：第二页的「下一步」能直接点，旁边说一句配好了哪个（快速使用退回第二页时页面再问一遍）
       ready,
+      done: modelDone(resolved),
       step: firstStep({ ready, introPlayed: store.introPlayed() }),
-      // 开机自动启动开着（没记过偏好也算开着，跟关于页一样）：第三页提一句在哪关
-      loginOn: store.openAtLogin() !== false,
     }
   })
   // 第一页底下的《隐私与使用声明》：开设置窗「关于」页里的那一篇（不是关于页首页）
@@ -223,6 +232,7 @@ function bind() {
     // 首次运行走完：开场之前放过的（老用户）不记
     if (!played) noteFirstRun('done')
     await playIntroOnce(played, playIntro)
+    if (!played) { try { afterIntro() } catch { /* 开不了窗也不挡首次运行收尾 */ } }
     return INTRO_HINT
   })
   ipcMain.handle('byok:close', () => {
@@ -232,6 +242,7 @@ function bind() {
 
 export function begin(options = {}) {
   if (options.playIntro) playIntro = options.playIntro
+  if (options.afterIntro) afterIntro = options.afterIntro
   bind()
   const store = useVault()
   if (!needFirstRun({ ready: modelReady(), introPlayed: store.introPlayed() })) return false

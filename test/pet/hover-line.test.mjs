@@ -23,13 +23,12 @@ function rule(selector) {
   return found[1]
 }
 
-test('干活中：只说「执行中 · x 秒」，秒数自己走', () => {
-  const line = bubbleOf({ mode: 'work', elapsed: '42 秒' })
-  assert.equal(line.text, '执行中 · 42 秒')
-  assert.match(line.text, /^执行中 · (\d+ 分 \d+ 秒|\d+ 秒)$/)
-  assert.equal(bubbleOf({ mode: 'work', elapsed: '1 分 34 秒' }).text, '执行中 · 1 分 34 秒')
+test('干活中：只说状态行那一类（思考中 / 搜索中 / 读文件中 / 写文件中），不带计时（12-10）', () => {
+  assert.equal(bubbleOf({ mode: 'work', elapsed: '42 秒' }).text, '思考中')
+  assert.equal(bubbleOf({ mode: 'work', message: '搜索中', elapsed: '1 分 34 秒' }).text, '搜索中')
+  assert.doesNotMatch(bubbleOf({ mode: 'work', elapsed: '42 秒' }).text, / · |秒/)
   // 别的状态：定稿的几句
-  assert.equal(bubbleOf({ mode: 'done', artifact: '综述.docx' }).text, '做完了！')
+  assert.equal(bubbleOf({ mode: 'done', artifact: '综述.docx' }).text, '有新消息')
   assert.equal(bubbleOf({ mode: 'look', message: '要不要再短一点？' }).text, '在等你回一句')
   assert.equal(bubbleOf({ mode: 'fail', message: '余额不够' }).text, '出错了！')
 })

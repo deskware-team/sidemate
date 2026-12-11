@@ -3,21 +3,29 @@
 <!-- style-src 放开 'unsafe-inline'：流程图那个库把样式写进 SVG 里的 <style> 元素，
      CSP 默认不让内联样式，样式被挡下来图就没有颜色。script-src 不动。
      img-src 加上 https: 和 file:：对话里的图片有两种——网上那张（https:）直接显示，
-     工作区里那张由主进程核过路径后给一个 file: 地址（file: 只给核过的工作区文件用）。 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: https: file:">
+     工作区里那张由主进程核过路径后给一个 file: 地址（file: 只给核过的工作区文件用）。
+     img-src 加上 blob:：右边面板「浏览器」页的实时画面是页面自己把一帧帧 JPEG 包成 blob 地址显示的（只有页面自己造得出这种地址）。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: https: file: blob:">
 <title></title>
 <link rel="stylesheet" href="../assets/press.css">
 <link rel="stylesheet" href="task.css">
+<link rel="stylesheet" href="rail.css">
+<link rel="stylesheet" href="side.css">
 <div id="frame">
 <div id="panel">
+<!-- 0.5 B 方案：左边一排伙伴的头像（./rail-view.js 画），点谁跟谁说；对话那块在它右边 -->
+<nav id="rail" hidden></nav>
 <header id="top">
   <div id="where">
     <button id="where-btn" type="button">
+      <span id="where-dot" hidden></span>
       <span id="where-name"></span>
       <svg id="where-caret" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 4.5L5 7l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
   </div>
   <div id="topright">
+    <button id="browserbtn" type="button" hidden><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.33" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.67"/><path d="M8 1.33C6.29 3.13 5.33 5.52 5.33 8s.96 4.87 2.67 6.67C9.71 12.87 10.67 10.48 10.67 8S9.71 3.13 8 1.33z"/><path d="M1.33 8h13.34"/></g></svg></button>
+    <button id="sidebtn" type="button" hidden><img src="icons/side.svg" width="16" height="16" alt=""></button>
     <button id="previewbtn" type="button" hidden>
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h5.5l3 3V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9.5 2.5v3h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="10.5" cy="10" r="2.7" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M12.6 12.1 14.5 14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
     </button>
@@ -50,5 +58,6 @@
 <div id="tagmenu" hidden></div>
 <svg id="docicon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M6.5 3.5h7l4 4v13h-11z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M13.5 3.5v4h4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
 </div>
+<aside id="side" hidden></aside>
 </div>
 <script type="module" src="task.js"></script>

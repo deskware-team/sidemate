@@ -1,4 +1,4 @@
-// 「能力」页和「加一个 MCP」弹窗（界面上叫「外部工具」，不出现 MCP 这个词）：只管摆界面、收输入、调 IPC。
+// 「能力」页和「加一个 MCP」弹窗（界面上叫「外部工具（MCP）」，12-10 要写明 MCP）：只管摆界面、收输入、调 IPC。
 // 这一页跑在沙箱渲染进程里，引不了带 node 模块的文件，纯逻辑都在主进程那边，这里只 import 同目录的浏览器模块：
 // 纯逻辑都在主进程那边（app/settings/abilities.mjs），这里只管看得见的样子。
 // 样子：三张列表卡加弹窗，弹窗 480 宽、块间距 16、内边距 24、圆角 12。
@@ -10,12 +10,13 @@ import { t } from '../copy/copy.mjs'
 
 // 跟 app/settings/abilities.mjs 里同一套话（渲染进程引不了那个文件，这里抄一份）
 const MCP_EMPTY_TEXT = t('abilities.mcpEmpty')
+const SKILLS_EMPTY_TEXT = t('abilities.skillsEmpty')
 const AUTH_PLACEHOLDER = t('mcp.authPlaceholder')
 const HOW_TO_FILL_TEXT = t('mcp.howToText')
 const MCP_WARN_TEXT = t('mcp.warn')
 
-// 摆一个节点：class / text / checked / disabled / value / on 开头的事件，其余走属性
-function el(tag, props = {}, ...children) {
+// 摆一个节点：class / text / checked / disabled / value / on 开头的事件，其余走属性（权限那一块 ./perms-view.js 也用）
+export function el(tag, props = {}, ...children) {
   const node = document.createElement(tag)
   for (const [name, value] of Object.entries(props || {})) {
     if (name === 'class') node.className = value
@@ -70,7 +71,7 @@ function noteNode(row, handlers) {
 function entryRow(row, handlers) {
   const text = el('div', { class: 'text' })
   const name = el('p', { class: 'name', text: row.name || '' })
-  for (const badge of row.badges || []) name.append(el('span', { class: `tag${badge.kind === 'line' ? ' line' : ''}`, text: badge.text }))
+  for (const badge of row.badges || []) name.append(el('span', { class: 'tag', text: badge.text }))
   // 没有第二行就不摆（空的一行也占地方）
   text.append(name)
   if (row.note || row.parts?.length) text.append(noteNode(row, handlers))
@@ -102,10 +103,10 @@ function renderList(selector, rows, emptyText, handlers) {
   for (const row of rows) list.append(entryRow(row, handlers))
 }
 
-// 画整页：技能、联网搜索、MCP 三张卡
+// 画整页：技能（只有自己装的，没有就一句空状态）、联网搜索、MCP 三张卡
 export function renderAbilities(view, handlers = {}) {
   const safe = view || {}
-  renderList('#ab-skills', safe.skills, '', {
+  renderList('#ab-skills', safe.skills, safe.skillsEmptyText || SKILLS_EMPTY_TEXT, {
     onButton: (id, row) => handlers?.onSkillButton?.(id, row),
     onToggle: (row, on) => handlers?.onSkillToggle?.(row, on),
     onLink: (url, row) => handlers?.onSkillLink?.(url, row),

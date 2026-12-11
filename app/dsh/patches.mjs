@@ -17,6 +17,8 @@ const NAMES = [
   'cache.patch.yml',
   'safety.patch.yml',
   'privacy.patch.yml',
+  // 一个 bot 一个文件夹：dsh 读 bot 的几份文件和共用的 USER.md（app/bots）
+  'bots.patch.yml',
 ]
 
 export function patchFiles() {

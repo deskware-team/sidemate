@@ -18,9 +18,9 @@ const place = (panel, scale = 1, box = island, area = workArea, minPanel = MIN_H
 
 test('档位换算：窗宽和四周阴影余量都乘以系数，四舍五入', () => {
   assert.deepEqual(taskMetrics(1), { winW: WIN_W, shadowX: 12, shadowTop: 0, shadowBottom: 26 })
-  // 特大 1.3：484→629，12→16（15.6），26→34（33.8）；顶上不留余量，一直是 0
-  assert.deepEqual(taskMetrics(1.3), { winW: 629, shadowX: 16, shadowTop: 0, shadowBottom: 34 })
-  assert.deepEqual(taskMetrics(0.9), { winW: 436, shadowX: 11, shadowTop: 0, shadowBottom: 23 })
+  // 特大 1.3：540→702，12→16（15.6），26→34（33.8）；顶上不留余量，一直是 0（0.5 B 方案面板 516 = 头像 56 + 对话 460）
+  assert.deepEqual(taskMetrics(1.3), { winW: 702, shadowX: 16, shadowTop: 0, shadowBottom: 34 })
+  assert.deepEqual(taskMetrics(0.9), { winW: 486, shadowX: 11, shadowTop: 0, shadowBottom: 23 })
 })
 
 test('窗高 = 面板高 + 放大后的下面那圈余量', () => {
@@ -28,15 +28,15 @@ test('窗高 = 面板高 + 放大后的下面那圈余量', () => {
   assert.equal(winHeight(520), 520 + SHADOW_TOP + SHADOW_BOTTOM, '标准档跟原来一样')
 })
 
-test('特大那档：看得见的缝还是 0，窗宽 629，面板最低 468', () => {
+test('特大那档：看得见的缝还是 0，窗宽 702，面板最低 468', () => {
   const { bounds, panelHeight } = place(520, 1.3)
   // 面板顶边（窗顶 + 放大后的顶部余量）就是小岛底边，缝 0
   assert.equal(bounds.y + taskMetrics(1.3).shadowTop, island.y + island.height + GAP)
-  assert.equal(bounds.width, 629)
+  assert.equal(bounds.width, 702)
   assert.equal(bounds.height, winHeight(panelHeight, 1.3))
   // 面板最低高跟着放大：360×1.3 = 468
   assert.equal(place(100, 1.3).panelHeight, Math.round(MIN_H * 1.3))
-  // 面板 CSS 宽还是 460：窗宽除回系数 ≈ 面板加两边余量
+  // 面板 CSS 宽还是 516：窗宽除回系数 ≈ 面板加两边余量
   assert.ok(Math.abs(bounds.width / 1.3 - WIN_W) < 1)
 })
 

@@ -1,7 +1,8 @@
 // 权限申请：dsh 原生的 ask，桌伴把申请转到任务窗，用户点了才回。
 // 真 dsh（rc.3）+ 假模型：模型要写任务文件夹外面的文件，桌伴收到申请；
-// 回「拒绝」写不成；回「允许一次」写成、下一次写外面又来申请；回「本任务都允许」写成、
-// 同一会话再写外面不再申请，另一个会话仍要申请。
+// 回「拒绝」写不成；回「允许一次」写成、下一次写外面又来申请；回 always（卡上的「以后这类都允许」）
+// 在 dsh 这头也只当允许一次（放行清单在任务窗那头对，test/task/grants.test.mjs），不再切完全访问；
+// 以前切成完全访问的老会话，再接回来时切回工作区可写，写外面又要问。
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -46,7 +47,7 @@ const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 
 // 跑一轮：模型要写几次任务文件夹外面的文件；每来一个申请就按 answers 里的答案回
 // workspace / lowRoot 可以传进来：同一个 lowRoot 才是同一个 dsh 家目录（重启后接回同一个会话靠它）
-async function runRound({ taskId, writes = 2, answers = [], outside, workspace, lowRoot, sessionId }) {
+async function runRound({ taskId, writes = 2, answers = [], outside, workspace, lowRoot, sessionId, fullAccess }) {
   const events = []
   const permissions = []
   let step = 0
@@ -77,6 +78,7 @@ async function runRound({ taskId, writes = 2, answers = [], outside, workspace, 
     workspace,
     lowRoot,
     sessionId,
+    fullAccess,
     onEvent: (event) => {
       events.push(event)
       if (event.type === 'permission') permissions.push(event)
@@ -194,34 +196,20 @@ describe('权限申请交给用户', { concurrency: 1 }, () => {
     assert.equal(existsSync(outside), true)
   })
 
-  test('回「本任务都允许」：写成，同一会话再写外面不再申请', { timeout: 90_000 }, async (t) => {
+  test('回 always（以后这类都允许）：这一次写成；dsh 这头不切完全访问，同一会话下一次写外面照样来申请', { timeout: 90_000 }, async (t) => {
     if (!existsSync(layout.dsh)) {
       t.skip('dsh payload is not linked under ./payload')
       return
     }
     const outside = join(scratch('sidemate-permission-out-'), 'always.txt')
-    const { end, permissions } = await runRound({ taskId: 'permission-always', outside, writes: 2, answers: ['always'] })
+    const { end, permissions, events } = await runRound({ taskId: 'permission-always', outside, writes: 2, answers: ['always', 'reject'] })
     assert.equal(end.status, 'done')
-    // 只问了一次：切了完全访问以后，这个会话再写外面不用问
-    assert.equal(permissions.length, 1, `又问了 ${permissions.length} 次`)
-    assert.equal(existsSync(outside), true)
+    assert.equal(permissions.length, 2, '第二次写外面没有再来申请：会话被切成了完全访问')
+    assert.equal(existsSync(outside), true, '第一次当允许一次：写成了')
+    assert.equal(events.some((event) => event.type === 'permission' && 'program' in event), false, '写文件的申请不带 program')
   })
 
-  test('完全访问只对那个会话：另一个会话照样要申请', { timeout: 120_000 }, async (t) => {    if (!existsSync(layout.dsh)) {
-      t.skip('dsh payload is not linked under ./payload')
-      return
-    }
-    const first = join(scratch('sidemate-permission-out-'), 'first.txt')
-    const one = await runRound({ taskId: 'permission-always-1', outside: first, writes: 2, answers: ['always'] })
-    assert.equal(one.end.status, 'done')
-    assert.equal(one.permissions.length, 1)
-    const second = join(scratch('sidemate-permission-out-'), 'second.txt')
-    const two = await runRound({ taskId: 'permission-always-2', outside: second, writes: 1, answers: ['reject'] })
-    assert.equal(two.end.status, 'done')
-    assert.equal(two.permissions.length, 1, '另一个会话没有再申请')
-  })
-
-  test('「本任务都允许」以后重启 dsh：接回同一个会话，再写外面不再问', { timeout: 180_000 }, async (t) => {
+  test('老会话以前切成了完全访问（以前的版本点过「这条对话都允许」）：重启 dsh 接回来时切回工作区可写，写外面又要问', { timeout: 180_000 }, async (t) => {
     if (!existsSync(layout.dsh)) {
       t.skip('dsh payload is not linked under ./payload')
       return
@@ -231,14 +219,14 @@ describe('权限申请交给用户', { concurrency: 1 }, () => {
     // 同一个 lowRoot：dsh 的家目录（会话日志在那儿），重启后接回同一个会话靠它
     const lowRoot = scratch('sidemate-permission-low-')
     const outside = join(scratch('sidemate-permission-out-'), 'restart.txt')
-    // 第一轮：回「本任务都允许」
-    const first = await runRound({ taskId: 'permission-restart-1', workspace, lowRoot, outside, writes: 1, answers: ['always'] })
+    // 第一轮：切成完全访问（以前的版本「这条对话都允许」也是切这个模式，记在会话日志里）——写外面不来问
+    const first = await runRound({ taskId: 'permission-restart-1', workspace, lowRoot, outside, writes: 1, fullAccess: true })
     assert.equal(first.end.status, 'done', JSON.stringify(first.calls).slice(0, 800))
-    assert.equal(first.permissions.length, 1)
+    assert.equal(first.permissions.length, 0)
     assert.equal(existsSync(outside), true)
     const sessionId = first.handle.sessionId
     assert.equal(typeof sessionId, 'string')
-    // 第二轮：dsh 重新起（新的进程），接回同一个会话，再写外面
+    // 第二轮：dsh 重新起（新的进程），接回同一个会话（不是 fullAccess），再写外面
     const secondOutside = join(scratch('sidemate-permission-out-'), 'restart2.txt')
     const second = await runRound({
       taskId: 'permission-restart-2',
@@ -251,8 +239,8 @@ describe('权限申请交给用户', { concurrency: 1 }, () => {
     })
     assert.equal(second.end.status, 'done', JSON.stringify(second.calls).slice(0, 800))
     assert.equal(second.handle.sessionId, sessionId)
-    // 完全访问是 dsh 自己按会话记的（sandbox/mode 事件），重启后还在：不用再问
-    assert.equal(second.permissions.length, 0, `重启后又问了 ${second.permissions.length} 次`)
-    assert.equal(existsSync(secondOutside), true, '重启后没写出去')
+    // 开会话时切回了工作区可写：又来问，没答应就写不出去
+    assert.equal(second.permissions.length, 1, `接回老会话后问了 ${second.permissions.length} 次`)
+    assert.equal(existsSync(secondOutside), false, '没答应却写出去了')
   })
 })

@@ -8,15 +8,13 @@
 <link rel="stylesheet" href="feedback.css">
 <link rel="stylesheet" href="code-boxes.css">
 <link rel="stylesheet" href="usage.css">
-<link rel="stylesheet" href="news.css">
 <div id="winbar"><button id="win-close" type="button" data-t-title="frame.close"></button></div>
 <main>
-  <!-- 目录：用量、模型、能力、新闻、显示、关于，一道横线，通行证。字分散对齐（两个字的跟三个字的一样宽），整列居中 -->
+  <!-- 目录：用量、模型、能力、显示、关于，一道横线，通行证。字分散对齐（两个字的跟三个字的一样宽），整列居中 -->
   <nav id="menu">
     <button class="item" data-page="usage" type="button"><span data-t="nav.usage"></span></button>
     <button class="item" data-page="models" type="button"><span data-t="nav.models"></span></button>
     <button class="item" data-page="caps" type="button"><span data-t="nav.caps"></span></button>
-    <button class="item" data-page="news" type="button"><span data-t="nav.news"></span></button>
     <button class="item" data-page="display" type="button"><span data-t="nav.display"></span></button>
     <button class="item" data-page="about" type="button"><span data-t="nav.aboutPage"></span></button>
     <hr class="menu-line">
@@ -29,8 +27,6 @@
       <div class="card usage-card">
         <div id="usage-months"></div>
         <div id="usage-detail"></div>
-        <h3 data-t="usage.recent"></h3>
-        <ul id="usage-recent"></ul>
       </div>
     </div>
     <!-- 通行证：由 user-view.js 画（没登录：两个入口；登录了：权益、电脑） -->
@@ -66,30 +62,13 @@
       <p class="add-row">
         <button id="ab-mcp-add" class="btn" type="button" data-t="mcp.titleAdd"></button>
       </p>
-    </div>
-    <div id="page-news" class="page" hidden>
-      <h1 data-t="newsPage.title"></h1>
-      <p id="news-notice" class="fine"></p>
-      <h2 class="ab-h" data-t="newsPage.listTitle"></h2>
-      <!-- 每个主题一张白卡，由 news-view.js 画（名字和开关、一句话、频率和时间、状态行和删除） -->
-      <div id="news-cards"></div>
-      <p class="add-row">
-        <button id="news-add" class="btn" type="button" data-t="newsPage.add"></button>
-      </p>
-      <p id="news-message" class="fine"></p>
-      <!-- 提醒和权限（跟上面的订阅分成两块，各有小标题；这两项放进一张卡） -->
-      <h2 class="ab-h" data-t="newsPage.prefsTitle"></h2>
-      <div class="card news-prefs">
-        <div class="pref-row">
-          <label class="pref-label" for="news-notify-input" data-t="newsPage.notify"></label>
-          <span class="switch" id="news-notify"><input type="checkbox" id="news-notify-input"><span class="track"></span></span>
-        </div>
-        <div class="pref-row">
-          <label class="pref-label" for="news-perm-input" data-t="newsPage.permLabel"></label>
-          <span class="switch" id="news-perm"><input type="checkbox" id="news-perm-input"><span class="track"></span></span>
-        </div>
-        <p class="news-hint" data-t="newsPage.permNote"></p>
-      </div>
+      <!-- 权限（照 Grok Bot 的权限页）：始终允许、允许过一次的，由 perms-view.js 画 -->
+      <h2 class="ab-h" data-t="permPage.title"></h2>
+      <p class="fine perm-intro" data-t="permPage.intro"></p>
+      <h3 class="perm-h" data-t="permPage.keepTitle"></h3>
+      <ul id="perm-keep" class="card"></ul>
+      <h3 class="perm-h" data-t="permPage.onceTitle"></h3>
+      <ul id="perm-once" class="card"></ul>
     </div>
     <div id="page-display" class="page" hidden>
       <h1 data-t="nav.display"></h1>

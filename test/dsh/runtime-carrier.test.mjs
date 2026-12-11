@@ -1,7 +1,7 @@
 // 随包 Python 接到 dsh 的工作区依赖上：<桌伴>\runtime\dependencies\python 是一个指到随包 python 的联接。
 // 联接坏了（被换成空目录、指到的地方没了）要自己重接，不然 load_workspace_dependencies 找不到 python.exe。
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -50,6 +50,26 @@ test('联接指到的地方没了（换了安装位置）：拆掉指到现在�
     writeFileSync(join(s.py, 'runtime.json'), '{"python":"3.12"}\n')
     assert.equal(runtimeCarrier(s.py, s.dest), s.dest)
     assert.equal(existsSync(join(s.dest, 'dependencies', 'python', EXE)), true)
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true })
+  }
+})
+
+test('联接还通、但指的是旧的那份 Python（换了安装目录、旧目录还在）：拆掉重接到这一版的（12-10 升级测试 P3-2）', () => {
+  const s = stage()
+  try {
+    const old = join(s.dir, 'old-python')
+    mkdirSync(join(old, 'bin'), { recursive: true })
+    writeFileSync(join(old, 'runtime.json'), '{"python":"3.11"}\n')
+    writeFileSync(join(old, EXE), 'old-exe')
+    runtimeCarrier(old, s.dest)
+    assert.equal(readFileSync(join(s.dest, 'dependencies', 'python', EXE), 'utf8'), 'old-exe')
+    assert.equal(runtimeCarrier(s.py, s.dest), s.dest)
+    assert.equal(readFileSync(join(s.dest, 'dependencies', 'python', EXE), 'utf8'), 'exe', '现在指到这一版的 python')
+    assert.equal(existsSync(join(old, EXE)), true, '旧目录不动')
+    // 再起一次：已经指对了，不拆
+    assert.equal(runtimeCarrier(s.py, s.dest), s.dest)
+    assert.equal(readFileSync(join(s.dest, 'dependencies', 'python', EXE), 'utf8'), 'exe')
   } finally {
     rmSync(s.dir, { recursive: true, force: true })
   }

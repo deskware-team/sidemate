@@ -217,8 +217,8 @@ function licenseOf(file) {
 }
 
 // 技能目录里带来的第三方许可文件：清单里要提这些文件名。
-// 自带技能的惯例是 licenses/ 子目录；推荐技能照上游的摆法，LICENSE 放技能根下，两种都认。
-// 技能里随包带的第三方代码（推荐技能 vendor 目录里的 npm 包）也各有自己的 LICENSE，一并提。
+// 自带技能的惯例是 licenses/ 子目录；照上游摆法把 LICENSE 放技能根下的也认（12-10 起随包技能都在 app/skills）。
+// 技能里随包带的第三方代码（vendor 目录里的 npm 包）也各有自己的 LICENSE，一并提。
 export function scanSkillLicenses(root = repoRoot) {
   const out = []
   const collect = (base, relBase) => {
@@ -268,7 +268,6 @@ export function scanSkillLicenses(root = repoRoot) {
     }
   }
   collect(join(root, 'app', 'skills'), 'app/skills')
-  collect(join(root, 'app', 'skills-recommended'), 'app/skills-recommended')
   return out
 }
 

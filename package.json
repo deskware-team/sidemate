@@ -1,6 +1,6 @@
 {
   "name": "sidemate",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "main": "app/main/main.mjs",
@@ -16,6 +16,7 @@
     "electron-builder": "26.18.0"
   },
   "dependencies": {
-    "koffi": "^3.1.1"
+    "koffi": "^3.1.1",
+    "ws": "8.23.1"
   }
 }

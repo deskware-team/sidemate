@@ -1,10 +1,10 @@
 /* 预览窗的皮：左边文件栏，右边标题条 + 画布 + 底条。
-   颜色跟设置窗、任务窗同一套（#f5f1e8 底、#e3ded3 线、#22201c 墨、#5f5a52 次、#9a9284 淡、#c53a22 红）。 */
+   颜色跟设置窗、任务窗同一套（#f5f1e8 底、#e3ded3 线、#22201c 墨、#5f5a52 次、#736c5f 淡、#c53a22 红）。 */
 
 :root {
   --ink: #22201c;
   --sub: #5f5a52;
-  --faint: #9a9284;
+  --faint: #736c5f; /* 小字也看得清（米色底上 4.6:1） */
   --line: #e3ded3;
   --face: #ffffff;
   --red: #c53a22;
@@ -158,14 +158,17 @@ button.btn:disabled { color: #c6bfb3; cursor: default; }
 #content .webbar { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--sub); }
 #content .webnote { flex: 1; min-width: 0; }
 #content iframe.web { width: 100%; flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--face); }
-/* CSV：排成表，第一行是表头；比画布宽就在卡片里横着滚 */
+/* CSV：排成表，第一行是表头；比画布宽就在卡片里横着滚。
+   每列照内容宽（至少 4 个字、最多 20 个字，再长折行），表不再被硬塞进画布宽：
+   原来 14 列塞进 555px，一格挤成一两个字、竖着排（12-09 测试） */
 #content .csv-wrap { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 #content .csv-card { width: 100%; overflow-x: auto; background: var(--face); border: 1px solid var(--line); border-radius: 8px; }
-table.csv { border-collapse: collapse; font-size: 12px; line-height: 18px; color: var(--ink); }
+table.csv { width: max-content; border-collapse: collapse; font-size: 12px; line-height: 18px; color: var(--ink); }
 table.csv th, table.csv td {
   border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
-  padding: 4px 8px; text-align: left; vertical-align: top; white-space: pre-wrap; max-width: 360px;
+  padding: 4px 8px; text-align: left; vertical-align: top; white-space: pre-wrap;
 }
+table.csv .cv { min-width: 4em; max-width: 20em; overflow-wrap: anywhere; }
 table.csv th { background: var(--bg); font-weight: 500; }
 table.csv tr > :last-child { border-right: 0; }
 table.csv tbody tr:last-child > * { border-bottom: 0; }
@@ -239,6 +242,19 @@ table.csv tbody tr:last-child > * { border-bottom: 0; }
   box-shadow: 0 1px 4px rgba(0, 0, 0, .08);
 }
 .page-card img { display: block; height: auto; }
+/* 还没渲好的那一页：跟真页一样大的白卡，中间一个转圈和一行小字；没渲出来时写一句、给「重试」 */
+.page-wait {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  box-sizing: border-box; min-height: 160px; background: var(--face); color: var(--faint); font-size: 12px; line-height: 18px;
+}
+.page-wait .spinner { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--sub); animation: page-spin .9s linear infinite; }
+@keyframes page-spin { to { transform: rotate(360deg); } }
+.page-wait .wait-retry {
+  height: 28px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--face); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer;
+}
+.page-wait .wait-retry:hover { background: var(--bg); }
+@media (prefers-reduced-motion: reduce) { .page-wait .spinner { animation: none; border-top-color: var(--sub); } }
 /* 页数太多时最后一页下面那一句 */
 .more { margin: 0; font-size: 11px; color: var(--sub); }
 .sheet-card {
@@ -304,3 +320,9 @@ table.csv tbody tr:last-child > * { border-bottom: 0; }
   max-width: calc(100% - 32px); padding: 6px 12px; border-radius: 6px;
   background: rgba(34, 32, 28, 0.86); color: #fff; font-size: 11px; line-height: 16px; pointer-events: none;
 }
+/* 嵌在任务窗侧栏那个位置（0.5 伙伴的对话，页面地址带 embed=1）：不画标题栏和左边那列文件，
+   「在文件夹里显示」收到成品卡的右键里，关闭钮挪到右上角那一排的最后 */
+body.embed #winbar, body.embed #files, body.embed #btn-reveal { display: none; }
+/* 视图透明、不切角：页面自己画底色，只圆右边两个角（左边贴着对话那一块），圆角跟任务窗一样 14 */(body.embed), body.embed { background: transparent; }
+body.embed main { height: 100vh; background: var(--bg); border-radius: 0 14px 14px 0; overflow: hidden; }
+body.embed #win-close { position: relative; top: auto; right: auto; flex: none; align-self: center; margin-left: 2px; }

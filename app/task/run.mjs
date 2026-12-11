@@ -23,6 +23,18 @@ import { isSavedTextName, pasteDir, restoreText, saveImage, saveText } from './p
 import { recentTasks } from './recent-tasks.mjs'
 import { appPaths, dataPaths } from '../paths.mjs'
 import { t } from '../copy/copy.mjs'
+import { kindText, THINKING } from './status-kind.mjs'
+import { readGrants, revokeGrant, watchGrants } from './grants.mjs'
+import { botDir } from '../bots/index.mjs'
+import { INTRO_BOTS, createGreeter } from './greet.mjs'
+
+// 后台那一轮没做完：出错、停在半路（忙、服务出错、一直没回）、干活的程序中途断了（St608）。
+// 左边头像都摆「没做成」，不能当成做完了的「有新消息」（12-10 回归 r2 P1-2）；用户自己点的停下不算
+export function unfinished(state) {
+  if (!state || state.phase === 'error' || state.phase === 'paused') return Boolean(state)
+  const last = Array.isArray(state.flow) ? state.flow[state.flow.length - 1] : null
+  return state.phase === 'stopped' && last?.kind === 'note' && last.text === t('St608')
+}
 
 export function createRunner(deps = {}) {
   const log = deps.log || (() => {})
@@ -35,13 +47,42 @@ export function createRunner(deps = {}) {
   let running = 0 // 上回告诉小岛的「几个在跑」
   let lastSig = '' // 上次告诉界面的状态签名
   const sessions = [] // 正看着的那条，加上切走了还留着的（在跑的、在后台跑完还没回来看的）
+  // 在后台做完了一轮、还没切过去看的那几条（切过去就清掉）。
+  // 0.5 的 bot 对话一直留在表里，不能拿「不在眼前」当「没看」：去过一次再切走的 bot 会一直挂着新消息的点
+  const unread = new Set()
 
   const make = () => {
     const one = createSession({ deps, log, newRunId, onChange, onSettled, onFolderStart })
     sessions.push(one)
     return one
   }
-  let shown = make()
+
+  // 0.5 起：一个 bot 一段对话（deps.bots 给 bot 列表、现在看哪个）。每个 bot 在表里一条固定的会话，
+  // 第一次用到时从它文件夹里的对话记录接上（重启以后接着聊）；切走了也不拆，回来就是原样。
+  function sessionFor(id) {
+    const known = sessions.find((one) => one.bot()?.id === id)
+    if (known) return known
+    const bot = deps.bots?.get(id)
+    if (!bot) return null
+    const one = createSession({ deps, log, newRunId, onChange, onSettled, onFolderStart, bot: { id: bot.id, name: bot.name } })
+    let record = null
+    try { record = deps.history ? deps.history.get(bot.dir) : null } catch (error) { log('history-failed', { action: 'get', error: error?.message || '' }) }
+    if (record) one.restore(record)
+    sessions.push(one)
+    return one
+  }
+  let shown = (deps.bots && sessionFor(deps.bots.current())) || make()
+  // 「＋」里新建的伙伴：切过去以后它先开口打招呼、问分工（./greet.mjs）
+  const greeter = createGreeter({ deps, log, newRunId, find: (id) => sessions.find((one) => one.bot()?.id === id) || null })
+  // 桌伴、新闻（./greet.mjs 的 INTRO_BOTS）：对话还空着、第一次给用户看到（任务窗到前台、切过去）就先开口自我介绍（12-11）。
+  // 一个进程里每个只试一次；有对话记录的不打（还空着、用户先开口了由 greeter 自己看）。真窗口才开（deps.introduce），测试里的不开
+  const introduced = new Set()
+  function introduce(one) {
+    const bot = deps.introduce === true ? one?.bot() : null
+    if (!bot || !INTRO_BOTS.has(bot.id) || introduced.has(bot.id) || one.historyId()) return
+    introduced.add(bot.id)
+    greeter.later(bot)
+  }
 
   // 在一个文件夹里真开干了：记进右键「最近」（只拖进来不记）
   function onFolderStart(dir) {
@@ -65,7 +106,7 @@ export function createRunner(deps = {}) {
 
   // 这些对话各是什么状态：在跑的在眼前看的，都摆成一份清单（判断在 ./history-view.mjs）
   function statusRows() {
-    return sessions.map((one) => ({ id: one.historyId() || '', running: one.running(), shown: one === shown }))
+    return sessions.map((one) => ({ id: one.historyId() || '', running: one.running(), shown: one === shown, unread: unread.has(one) }))
   }
 
   // 一条对话现在的状态：'running' 在跑、'unread' 在后台跑完了还没回来看、'' 没有
@@ -75,10 +116,18 @@ export function createRunner(deps = {}) {
     return statusMap(statusRows())[id] || ''
   }
 
+  // 一个 bot 那段对话是不是「后台做完了还没回来看」（小岛的新闻红点照它；没那段对话就是没有）
+  function botUnread(botId) {
+    const one = sessions.find((each) => each.bot()?.id === String(botId ?? ''))
+    return one ? !one.running() && unread.has(one) : false
+  }
+
   // 状态签名：哪些对话在跑、哪些跑完了还没看。变了界面就知道要重新要列表
   function statusSig() {
     const map = statusMap(statusRows())
-    return Object.keys(map).sort().map((id) => `${id}:${map[id]}`).join(',')
+    // 后台挂着权限卡也算一种状态：左边头像要冒「等你确认」，不然一直是「思考中」（12-10 回归 r4 P1-2）
+    const asking = sessions.filter((one) => one.state().flow.some((each) => each.kind === 'permission')).map((one) => one.historyId() || '').sort()
+    return Object.keys(map).sort().map((id) => `${id}:${map[id]}`).join(',') + `|ask:${asking.join(',')}`
   }
 
   // 一条对话这一轮收场了：不在眼前（切走了、在后台跑完的）、而且是干完了的，就收拾它的临时文件，产出留着。
@@ -86,6 +135,16 @@ export function createRunner(deps = {}) {
   // 停在「继续」「等你回答」「已停止」、出错停下的，对话流里有装技能卡的，也先不收拾：
   // 回来点「继续」要接着用之前写的草稿，点「安装」要读工作区里的方案。等用户离开它或者收下时再收拾
   function onSettled(one) {
+    // bot 这一轮做完了：排着给它的信马上送（不等信箱的兜底定时器）
+    if (one.bot()) deps.bots?.idle?.(one.bot().id)
+    // 没人看着时做完的：记成有新消息（顶栏切换下拉的点、小岛的新闻红点照它）。
+    // 「没人看着」= 不在眼前，或者在眼前但任务窗没在前台（收起来了、在用别的程序）——
+    // 看完新闻 bot 就关窗，第二天早上的早报送进来，也得亮红点
+    if (one !== shown || !foreground) {
+      unread.add(one)
+      onChange(one)
+      deps.onUnread?.()
+    }
     if (one === shown) return
     const now = one.state()
     if (now.phase !== 'done' || now.flow.some((item) => item.kind === 'install')) return
@@ -102,7 +161,42 @@ export function createRunner(deps = {}) {
     const place = shown.state().place || {}
     const preview = deps.previewInfo ? deps.previewInfo(place.dir || '') : { path: '', count: 0 }
     const sig = statusSig()
-    return { ...toTaskView(shown.state(), { root, recent, recentTasks: tasks, allTasks, historyId: shown.historyId() || '', exists: (p) => Boolean(p) && existsSync(p), unseen, hasVision, preview, starter }), statusSig: sig }
+    const rows = botRows()
+    // 它的浏览器起着没有（顶栏那个小图标照它露不露；平时不露）
+    const browser = shown.bot() ? deps.browserOf?.(shown.bot().id) || null : null
+    return { ...toTaskView(shown.state(), { root, recent, recentTasks: tasks, allTasks, historyId: shown.historyId() || '', exists: (p) => Boolean(p) && existsSync(p), unseen, hasVision, preview, starter, bots: rows, side: sideNow(rows), palette: deps.bots?.palette?.() || [], asks: shown.bot() ? deps.bots?.asks?.of(shown.bot().id) : null, browser }), statusSig: sig }
+  }
+
+  // 右边那块侧栏（0.5 起，只有伙伴有）：开没开、在哪一页、在不在预览哪份文件；开着时问主进程要这个伙伴的资料和定时任务。
+  // 预览（12-08 定稿 ⑪）：点成品卡、资料里的文件，侧栏那个位置换成这份文件的预览（宽一点），点 × 回到侧栏
+  let side = { open: false, tab: 'activity', preview: '' }
+  function sideNow(rows = null) {
+    const bot = shown.bot()
+    if (!bot || !side.open) return null
+    let info = {}
+    try { info = deps.bots?.side?.(bot.id) || {} } catch (error) { log('side-failed', { error: error?.message || '' }) }
+    // 齿轮里「删除这个伙伴」：叫什么（rows 是刚读的伙伴列表，改过名的照新名字）、能不能删（桌伴不能）、在不在干活（在干活不让删）
+    const name = rows?.find((one) => one.id === bot.id)?.name || bot.name
+    // 「动态」里「放行过的」那一节：伙伴目录里的 grants.json（./grants.mjs）
+    const grants = readGrants(grantsDir(bot.id))
+    return { ...side, ...info, bot: bot.id, name, grants, removable: deps.bots?.removable?.(bot.id) === true, busy: shown.running() }
+  }
+  // 设置 · 能力 · 权限里收回、改成始终允许了：侧栏开着就重画（「放行过的」每次画都现读）
+  const unwatchGrants = watchGrants(() => { if (side.open && shown.bot()) deps.onView?.(view()) })
+  // 伙伴自己的目录（grants.json 在这儿，不在 files\ 里）：没有数据根就空着（读出来是空清单）
+  function grantsDir(id) {
+    const root = deps.root?.() || ''
+    try { return root ? botDir(root, id) : '' } catch { return '' }
+  }
+  function setSide(next) {
+    if (!shown.bot()) return
+    const open = next.open !== undefined ? next.open === true : side.open
+    const tab = typeof next.tab === 'string' ? next.tab : side.tab
+    // 关了、换了页签：预览收掉；给了新的那份就换成它
+    const preview = !open || typeof next.tab === 'string' ? '' : typeof next.preview === 'string' ? next.preview : side.preview
+    side = { open, tab, preview }
+    deps.onSide?.(open, preview)
+    deps.onView?.(view())
   }
 
   // 现在看着的这条对话用的模型自己看不看得了图
@@ -124,31 +218,185 @@ export function createRunner(deps = {}) {
     const old = shown
     if (old === next) return
     if (old.running()) old.feed({ type: 'window', foreground: false })
-    else {
+    // bot 的那段对话一直留在表里（回来就是原样）；0.4 那种任务没在跑就收拾掉、不留了
+    else if (!old.bot()) {
       old.tidy()
       sessions.splice(sessions.indexOf(old), 1)
     }
     shown = next
+    // 侧栏里正在预览上一个伙伴的文件：收掉，回到侧栏
+    if (side.preview) { side = { ...side, preview: '' }; deps.onSide?.(side.open, '') }
+    unread.delete(next) // 切过来看了：新消息算看过
     if (!sessions.includes(next)) sessions.push(next)
     next.feed({ type: 'window', foreground })
     log('switch', { historyId: next.historyId() || '', background: sessions.filter((one) => one !== next && one.running()).length })
     lastSig = statusSig()
     deps.onView?.(view())
     deps.onSees?.(sees())
+    paintPet()
   }
 
-  // 「＋ 新任务」：看着的这条在跑就留在后台接着跑，另开一条空的；没在跑就照旧收下、清空
+  // 小岛是你最后跟哪个 bot 说话就是哪个的颜色（0.5 定稿：桌伴照旧墨色，别的用自己的颜色；0.4 那种任务也是墨色）
+  function paintPet() {
+    const bot = shown.bot()
+    let color = ''
+    try { color = (bot && deps.bots?.get(bot.id)?.color) || '' } catch { /* 读不出来就墨色 */ }
+    deps.onPet?.({ type: 'bot', color })
+  }
+
+  // 「＋ 新任务」（只有 0.4 那种任务有）：看着的这条在跑就留在后台接着跑，另开一条空的；没在跑就照旧收下、清空。
+  // 伙伴的那段对话不清空（12-08 起「清空对话」去掉了）：一直接着说，长了 dsh 自己压缩
+  //（compaction-basic），压缩前先让它把要紧的事记进记忆（./flush.mjs），跟 OpenClaw 一个做法
   function fresh() {
+    if (shown.bot()) return
     if (shown.running()) switchTo(make())
     else shown.feed({ type: 'new' })
     deps.onSees?.(sees())
+  }
+
+  // 换去看另一个 bot：现在看着的在干活就留在后台接着干
+  function showBot(id) {
+    const next = typeof id === 'string' ? sessionFor(id) : null
+    if (!next) return { ok: false }
+    deps.bots?.setCurrent?.(id)
+    switchTo(next)
+    deps.onSees?.(sees())
+    if (foreground) introduce(next)
+    return { ok: true }
+  }
+
+  // 这个 bot 开了新的一轮（用户说了话、来了信、清空对话）：上一轮给的「下一步」「要登录」作废（./bot-asks.mjs）
+  function dropAsks(one) {
+    const bot = one?.bot()
+    if (bot) deps.bots?.asks?.clear(bot.id)
+  }
+
+  // 人在右边浏览器里登好了点「交还」：这个 bot 刚好在等登录、也没在干活，就替人说一句「登好了」让它接着做
+  function loginBack(botId) {
+    if (!deps.bots?.asks?.dropLogin(botId)) return
+    const one = sessions.find((each) => each.bot()?.id === botId)
+    if (!one || one.running()) return
+    dropAsks(one)
+    one.feed({ type: 'send', text: t('flow.loginDone'), runId: newRunId() })
+  }
+
+  // 这个 bot 的浏览器页面列表来了（宿主那边报的）：记在它那段对话的这一轮上，
+  // 这一轮用过浏览器、或者模型叫了 show_page，做完就在这一轮后面挂一张网页卡
+  function notePages(botId, pages) {
+    const one = sessions.find((each) => each.bot()?.id === String(botId ?? ''))
+    if (one) one.notePages(pages)
+  }
+
+  // 信箱报上来的动静（app/mailbox 的 onEvent）：某个 bot 主动发了一封信，就记在它正在跑的这一轮上（回答下面挂「问了谁」）
+  function noteMail(event) {
+    if (event?.type !== 'queued' || event.kind !== 'message') return
+    count('feature.mail')
+    const from = sessions.find((one) => one.bot()?.id === event.from)
+    const to = deps.bots?.get(event.to)
+    if (from && to) from.noteAsked(to.name)
+  }
+
+  // 信箱往某个 bot 的会话里送一封信（app/mailbox 的 deliver）：那个 bot 不在干活就开一轮，等这一轮做完把回答交回去；
+  // 正在干活（用户刚好在跟它说话）就立刻回 busy：信箱把信放回队首，等它这一轮做完（kick）再送，这期间不占名额。
+  // text 是带信头的整封信（给模型），said 是界面上那句。
+  // files：随信来的成品（定时任务这一期做出来的，12-09 u4 P1-7）：这一轮收场时挂成成品卡、记进对话记录（第一轮的对话记录要等开工才有），
+  // 点了照常在侧栏预览；模型自己已经交过同一份的不重复挂
+  async function deliverTo(botId, text, { said, from, files = [] } = {}) {
+    const one = sessionFor(botId)
+    if (!one) return { text: '', error: t('bots.wire.noSuchBot', { id: botId }) }
+    const wait = one.mail(text, { said, from })
+    if (!wait) return { text: '', busy: true }
+    dropAsks(one)
+    const taskId = one.state().runId
+    const answer = await wait
+    const now = one.state()
+    if (now.runId !== taskId) return answer
+    const have = new Set(now.cards.filter((card) => card.round === now.round).map((card) => key(card.to || '')))
+    for (const path of Array.isArray(files) ? files : []) {
+      if (typeof path !== 'string' || !path || have.has(key(path)) || !existsSync(path)) continue
+      have.add(key(path))
+      one.feed({ type: 'output', taskId, name: baseName(path), to: path, kind: 'made' })
+    }
+    return answer
+  }
+
+  // 这个 bot 那段对话正在干活：信箱先不挑它的信
+  function botBusy(botId) {
+    return sessions.some((one) => one.bot()?.id === botId && one.running())
+  }
+
+  // 新建一个 bot：名字和颜色，建一个空白的。「＋」里的现成伙伴 12-10 去掉了，带 preset 也只看名字。
+  // 颜色是弹层里选的那个（默认选中用得最少的，12-10）；没带、不是 #RRGGBB 就不传，create 自己挑用得最少的。
+  // 空名字不建；建不出来记一行日志，界面不动
+  function newBot({ name, color } = {}) {
+    if (typeof deps.bots?.create !== 'function') return { ok: false }
+    const clean = typeof name === 'string' ? name.trim() : ''
+    if (!clean) return { ok: false }
+    const fields = /^#[0-9a-fA-F]{6}$/.test(String(color ?? '')) ? { name: clean, color } : { name: clean }
+    let bot = null
+    try { bot = deps.bots.create(fields) } catch (error) { log('bot-create-failed', { error: error?.message || '' }) }
+    if (!bot) return { ok: false }
+    log('bot-create', { bot: bot.id })
+    // 建了几个（只记次数，不记名字）
+    count('feature.botNew')
+    const went = showBot(bot.id)
+    // 建好、切过去了：隔一小会儿它先开口（只有新建这一次；用户先开口了就不打，./greet.mjs）
+    if (went.ok) greeter.later(bot)
+    return went
+  }
+
+  // 删一个伙伴（12-09 u4 P1-4）：桌伴不能删、正在干活不能删（齿轮里那一行也灰着）。
+  // 记号、它的定时任务、同事名单由 deps.bots.remove 收拾（app/task/bots-wire.mjs）；它做过的文件、对话记录都留在磁盘上。
+  // 删完切回桌伴（列表第一个），它那段对话从表里拿掉
+  function removeBot(id) {
+    const one = sessions.find((each) => each.bot()?.id === id)
+    if (one?.running() || deps.bots?.removable?.(id) !== true) return { ok: false }
+    let ok = false
+    try { ok = deps.bots.remove?.(id) === true } catch (error) { log('bot-remove-failed', { error: error?.message || '' }) }
+    if (!ok) return { ok: false }
+    log('bot-remove', { bot: id })
+    deps.bots.asks?.clear?.(id)
+    const main = deps.bots.list()[0]
+    if (main && one === shown) showBot(main.id)
+    if (one && one !== shown) {
+      unread.delete(one)
+      sessions.splice(sessions.indexOf(one), 1)
+    }
+    deps.onView?.(view())
+    deps.onUnread?.()
+    return { ok: true }
+  }
+
+  // 左边一排头像要的伙伴列表：每个伙伴的名字、颜色、管什么，和它那段对话现在的状态
+  // （在干活 / 后台做完了没回来看 / 后台出错了没回来看——12-09 u3 P1-1，原来出错也算「有新消息」）。
+  // say：状态一变它头像旁边冒的那一句——在干活就是它这会儿在干哪一类（思考中、搜索中……），做完了没回来看是「有新消息」，出错了是「没做成」
+  function botRows() {
+    if (!deps.bots) return null
+    const SAY = { unread: 'top.botUnread', error: 'top.botError' }
+    const map = statusMap(statusRows())
+    return deps.bots.list().map((bot) => {
+      const one = sessions.find((each) => each.bot()?.id === bot.id)
+      let status = one ? (one.running() ? 'running' : map[one.historyId() || ''] || '') : ''
+      if (status === 'unread' && unfinished(one.state())) status = 'error'
+      const asking = status === 'running' && one.state().flow.some((each) => each.kind === 'permission')
+      const say = asking ? t('perm.wait') : status === 'running' ? kindText(one.state().step) || t(THINKING) : SAY[status] ? t(SAY[status]) : ''
+      return { id: bot.id, name: bot.name, color: bot.color, about: bot.about, current: one === shown, status, say }
+    })
   }
 
   // 事件的总口：带 taskId 的（干活那头报的）送到那一条对话；不带的（窗上的）送到看着的那条
   function feed(event) {
     if (!event || typeof event.type !== 'string') return null
     if (event.type === 'new') return fresh()
-    if (event.type === 'window') foreground = event.foreground === true
+    if (event.type === 'window') {
+      foreground = event.foreground === true
+      if (foreground) introduce(shown)
+      // 任务窗回到前台：眼前这条的新消息算看过
+      if (foreground && unread.delete(shown)) {
+        onChange(shown)
+        deps.onUnread?.()
+      }
+    }
     const one = event.taskId ? sessions.find((each) => each.owns(event.taskId)) : shown
     if (!one) return null
     const step = one.feed(event)
@@ -164,6 +412,12 @@ export function createRunner(deps = {}) {
     const got = dropFiles(paths, deps.extensions)
     if (!got) return
     if (dragged) count('feature.drop')
+    // bot 的那段对话：拖进来的（拖文件夹就拆成里面认得的那几份）一律挂在这段对话上，跟下一句一起发。
+    // 不另开、不清空：0.4 那种「从小岛拖来就换新任务」放在 bot 上等于悄悄把对话清掉
+    if (shown.bot()) {
+      feed({ type: 'drop', files: got.files, skip: got.skip })
+      return
+    }
     // skip：收不下的那几份和原因，小签上灰着写出来（./drop.mjs）
     if (got.folder) {
       // 只是拖进来不记「最近」：真在这个文件夹里开干了才记（见 onFolderStart）
@@ -222,24 +476,72 @@ export function createRunner(deps = {}) {
     if (type === 'send' && typeof action.text === 'string') {
       if (refuse('send')) return
       starter = false
-      feed({ type: 'send', text: action.text, runId: newRunId() })
+      dropAsks(shown)
+      // 人开口了：bot 之间的来回重新数（信箱的轮数上限）
+      if (shown.bot()) deps.bots?.userSpoke?.(shown.bot().id)
+      // pick：点的是提问卡上第几个选项（跟打字发出去走同一条路，./ask-card.mjs 照它标上点了哪个）
+      feed({ type: 'send', text: action.text, runId: newRunId(), pick: action.pick })
     } else if (type === 'steer' && typeof action.text === 'string') {
       if (refuse('steer')) return
       shown.steer(action.text)
     } else if (type === 'retry') {
       if (refuse('retry')) return
+      dropAsks(shown)
       feed({ type: 'retry', runId: newRunId() })
     } else if (type === 'continue') {
       if (refuse('continue')) return
+      dropAsks(shown)
       feed({ type: 'continue', runId: newRunId() })
     }
     // 换模型：选中的模型管下一轮
     else if (type === 'model') feed({ type: 'model', entry: action.entry, model: action.model, effort: action.effort ?? null })
     else if (type === 'stop' || type === 'accept' || type === 'dismiss' || type === 'new') feed({ type })
+    // 换去看另一个 bot（顶栏的切换）；新建一个 bot（切换下拉最下面那一行），建好就切过去
+    else if (type === 'bot') showBot(action.id)
+    else if (type === 'new-bot') newBot({ name: action.name, color: action.color })
+    // 侧栏齿轮里改名字和颜色：只改现在看着的这个伙伴
+    else if (type === 'bot-edit' && shown.bot()) {
+      try { deps.bots?.update?.(shown.bot().id, { name: action.name, color: action.color }) } catch (error) { log('bot-edit-failed', { error: error?.message || '' }) }
+      deps.onView?.(view())
+      paintPet()
+    }
+    // 侧栏齿轮里「删除这个伙伴」：只删现在看着的这个（页面带着 id，对不上不删）
+    else if (type === 'bot-delete' && shown.bot() && action.id === shown.bot().id) removeBot(action.id)
+    // 右边侧栏：开、关、换页签；预览看完点 ×（preview: ''）回到侧栏
+    else if (type === 'side') setSide({ open: action.open, tab: action.tab, preview: action.preview === '' ? '' : undefined })
+    // 「要登录」卡：「我来登录」开它的浏览器窗口、人接管；「不用了」卡收掉
+    else if (type === 'login-go' && shown.bot() && deps.bots?.asks?.going(shown.bot().id)) deps.takeover?.()
+    else if (type === 'login-skip' && shown.bot()) deps.bots?.asks?.dropLogin(shown.bot().id)
+    // 抽屉里浏览器那一页的「打开」：单开它的浏览器窗口看；网页卡点开：看卡上那一页
+    else if (type === 'browser-open' && shown.bot()) deps.openBrowser?.(typeof action.url === 'string' && action.url ? { url: action.url } : undefined)
+    // 例行那一行的开关：只认这个 bot 自己的例行
+    else if (type === 'routine-on' && shown.bot()) {
+      try { deps.bots?.setRoutine?.(shown.bot().id, String(action.id ?? ''), action.on === true) } catch (error) { log('routine-on-failed', { error: error?.message || '' }) }
+      deps.onView?.(view())
+    }
+    // 定时任务那一行的 ×：删掉这一条（只认这个伙伴自己的）
+    else if (type === 'routine-delete' && shown.bot()) {
+      try { deps.bots?.removeRoutine?.(shown.bot().id, String(action.id ?? '')) } catch (error) { log('routine-delete-failed', { error: error?.message || '' }) }
+      deps.onView?.(view())
+    }
+    // 「放行过的」那一行点了「收回」（侧栏里已经问过一句）：从这个伙伴的 grants.json 里删掉，以后同类的又弹卡
+    else if (type === 'grant-revoke' && shown.bot()) {
+      const dir = grantsDir(shown.bot().id)
+      if (dir && revokeGrant(dir, String(action.id ?? ''), { log })) log('grant-revoke', { bot: shown.bot().id })
+      deps.onView?.(view())
+    }
+    // 资料里点一个文件：在侧栏那个位置预览它（没有侧栏预览的壳就单开预览窗）。路径只认侧栏上列出来的（含新闻伙伴那组「以前的新闻」）
+    else if (type === 'side-file') {
+      const now = sideNow()
+      const path = typeof action.path === 'string' ? action.path : ''
+      if (!now || ![...(now.made || []), ...(now.given || []), ...(now.old || [])].some((one) => one.path === path)) return
+      if (deps.sidePreview) setSide({ preview: path })
+      else deps.openPreview?.(path)
+    }
     else if (type === 'remove') feed({ type: 'remove', path: action.path })
     else if (type === 'install-skill') shown.install(action.id)
     else if (type === 'install-drop') shown.decline(action.id)
-    // 权限卡上的三个钮：允许一次 / 这条对话都允许 / 拒绝
+    // 权限卡上的钮：允许一次 / 以后这类都允许（'always'，会话那头记一条放行）/ 拒绝
     else if (type === 'permission') {
       const id = typeof action.id === 'string' ? action.id : ''
       const decision = typeof action.decision === 'string' ? action.decision : ''
@@ -276,7 +578,9 @@ export function createRunner(deps = {}) {
     // 预览：预览这份文件（预览窗还没做好，主进程那边先退回成用系统程序打开）
     else if (type === 'preview') {
       const path = knownPath(action.path)
-      if (path) deps.openPreview?.(path)
+      // 成品卡点开：伙伴的对话在侧栏那个位置看（12-08 定稿 ⑪，不另开窗）；0.4 那种任务单开预览窗
+      if (path && shown.bot() && deps.sidePreview) setSide({ open: true, preview: path })
+      else if (path) deps.openPreview?.(path)
     }
   }
 
@@ -306,7 +610,8 @@ export function createRunner(deps = {}) {
     if (typeof detail.taskId === 'string' && detail.taskId) {
       const one = sessions.find((each) => each.owns(detail.taskId))
       if (one) switchTo(one)
-    } else if (detail.fresh === true) fresh()
+    // 小岛右键「新任务」：0.4 那种开一条新的；bot 只是把窗打开，不清对话（清空只走顶栏那个钮）
+    } else if (detail.fresh === true) { if (!shown.bot()) fresh() }
     else if (typeof detail.recent === 'string' && recent.includes(detail.recent)) drop([detail.recent])
     else if (Array.isArray(detail.paths)) drop([...detail.paths, ...savedImages(detail.images)], { fresh: true, dragged: true })
   }
@@ -324,8 +629,10 @@ export function createRunner(deps = {}) {
     return paths
   }
 
-  // 关桌伴：每条对话正在跑的那一轮都收手
+  // 关桌伴：每条对话正在跑的那一轮都收手；新建的伙伴还没开口的不开了
   function quit() {
+    greeter.stop()
+    unwatchGrants()
     for (const one of sessions) one.quit()
   }
 
@@ -383,6 +690,20 @@ export function createRunner(deps = {}) {
 
   return {
     view, feed, act, drop, opened, quit, openHistory, pasteImages, pasteText, restorePaste, recent: () => recent.slice(),
+    // 换去看另一个 bot；现在看着的是哪个 bot（0.4 那种任务是空串）
+    showBot,
+    // 信箱往某个 bot 的会话里送信；这个 bot 在不在干活；信箱报上来的动静
+    deliverTo,
+    botBusy,
+    noteMail,
+    // 这个 bot 的浏览器页面列表来了：记在它那段对话的这一轮上
+    notePages,
+    // 「下一步」「要登录」变了：重画；人登好了点「交还」
+    redraw: () => deps.onView?.(view()),
+    loginBack,
+    currentBot: () => shown.bot()?.id || '',
+    // 起来时告诉小岛现在是哪个 bot 的颜色（小岛在任务窗之后才起来，壳等一拍再调）
+    paintPet,
     // 正在跑的任务在用哪些模型 / 中断它们（设置那边改模型、删模型时用）
     inUse,
     interrupt,
@@ -397,5 +718,7 @@ export function createRunner(deps = {}) {
     busy: () => sessions.some((one) => one.running()),
     // 一条对话现在的状态：'running' 在跑、'unread' 在后台跑完了还没回来看、'' 没有
     statusOf,
+    // 一个 bot 那段对话是不是「后台做完了还没回来看」（小岛的新闻红点照它）
+    botUnread,
   }
 }

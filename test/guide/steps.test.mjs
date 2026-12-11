@@ -92,24 +92,33 @@ test('接线：小岛因全屏程序收成小把手时引导卡藏起来，回�
   assert.match(pet, /tucked: \(\) => scene === 'line', log \}/)
 })
 
-test('接线：开场那一行冒 2 秒就收回小条再出第 1 步；任务窗已经开着时跳过「点一下会打开任务窗」那步', () => {
-  const main = readFileSync(new URL('../../app/main/main.mjs', import.meta.url), 'utf8')
-  assert.match(main, /setTimeout\(\(\) => \{ pet\?\.endIntro\?\.\(\); guide\?\.start\(\) \}, 2000\)/)
+test('接线：任务窗已经开着时（关于页「再看一遍」常这样）跳过「点一下会打开任务窗」那步', () => {
   const shell = readFileSync(new URL('../../app/guide/shell.mjs', import.meta.url), 'utf8')
   assert.match(shell, /if \(STEPS\[next\] === 'click' && safe\(taskBounds\)\) next = advance\(next, 'click'\)/)
   assert.equal(advance(1, 'click'), STEPS.indexOf('drop'), '跳过以后落在「拖文件」那步')
 })
 
-test('接线：小岛出场以后接着走引导（三处出场都改了）；点小岛、拖文件告诉引导；关于页能再看一遍', () => {
+test('接线：0.5 起小岛出场以后不再自己弹引导（首次运行的「快速使用」教过了，不教两遍）；关于页能再看一遍；点小岛、拖文件告诉引导', () => {
   const main = readFileSync(new URL('../../app/main/main.mjs', import.meta.url), 'utf8')
-  assert.equal((main.match(/introThenTour/g) || []).length, 4, '定义一处 + 首次运行两处 + 配好模型后第一次出场一处')
-  assert.doesNotMatch(main, /playIntro: \(\) => pet\.playIntro\(\)/, '不能再有不带引导的出场')
+  // 出场只有一个口子：首次运行两处、配好模型后第一次出场一处都用它，里面不开引导
+  const intro = main.match(/function playIntro\(\) \{[\s\S]*?\n\}/)?.[0] || ''
+  assert.match(intro, /pet\?\.playIntro\?\.\(\)/)
+  assert.doesNotMatch(main, /guide\?\.start\(\)|introThenTour|endIntro/, '不能再有出场后自己弹的引导')
+  assert.equal((main.match(/begin\(\{ playIntro, afterIntro: \(\) => task\?\.open\(\) \}\)/g) || []).length, 2, '首次运行两处（出场放完打开任务窗，12-10 王老板）')
+  assert.match(main, /void playIntro\(\)/, '配好模型后第一次出场')
+  assert.doesNotMatch(readFileSync(new URL('../../app/pet/shell.mjs', import.meta.url), 'utf8'), /endIntro/, '给引导让位的「先收回小条」用不上了')
   assert.match(main, /guide\?\.saw\('click'\)/)
   assert.match(main, /guide\?\.saw\('drop'\)/)
   const preload = readFileSync(new URL('../../app/settings/preload.cjs', import.meta.url), 'utf8')
   assert.match(preload, /tourReplay: \(\) => ipcRenderer\.send\('guide:replay'\)/)
   const guide = readFileSync(new URL('../../app/guide/shell.mjs', import.meta.url), 'utf8')
-  assert.match(guide, /ipcMain\.on\('guide:replay', \(\) => start\(\)\)/)
+  // 再看一遍放的是首次运行的「快速使用」动画（12-11），不是这四步卡
+  assert.match(guide, /ipcMain\.on\('guide:replay', \(\) => replayIntro\(\)\)/)
+  const byokShell = readFileSync(new URL('../../app/byok/shell.mjs', import.meta.url), 'utf8')
+  assert.match(byokShell, /export function replayIntro\(\) \{\s*bind\(\)\s*open\(\{ replay: true \}\)/)
+  assert.match(byokShell, /view: replay \? 'replay' : 'first'/)
+  const byokPage = readFileSync(new URL('../../app/byok/page.js', import.meta.url), 'utf8')
+  assert.match(byokPage, /const REPLAY = new URLSearchParams\(location\.search\)\.get\('view'\) === 'replay'/)
   // 卡上两个按钮只认自己那个窗口发来的
   assert.match(guide, /ipcMain\.on\('guide:next', \(event\) => \{ if \(mine\(event\)\) go\('next'\) \}\)/)
   assert.match(guide, /ipcMain\.on\('guide:skip', \(event\) => \{ if \(mine\(event\)\) stop\('skip'\) \}\)/)

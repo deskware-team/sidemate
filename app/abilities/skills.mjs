@@ -172,14 +172,13 @@ function skillDirsIn(root) {
   return dirs.sort()
 }
 
-// 列出三种来历的技能，带开关状态和能不能删。
-// 没记过的一律默认开：能力默认全开，用户自己关过的照旧关着。
+// 列出两种来历的技能（随包自带的、用户自己装的），带开关状态和能不能删。
+// 自带的一直开着（12-10：用户关不掉，以前存过的「关」也不认）；自己装的没记过默认开，关过的照旧关着。
 export function listSkills(options = {}) {
-  const { bundledDir, recommendedDir, userDir, stateFile } = options
+  const { bundledDir, userDir, stateFile } = options
   const state = stateFile ? loadState(stateFile) : { skills: {} }
   const roots = [
     { source: 'bundled', root: bundledDir },
-    { source: 'recommended', root: recommendedDir },
     { source: 'mine', root: userDir },
   ]
   const list = []
@@ -189,8 +188,8 @@ export function listSkills(options = {}) {
       const skill = readSkill(dir)
       const key = stateKey(source, skill.id)
       const recorded = state.skills[key]
-      // 记过的照记的走；没记过的一律默认开（能力默认全开）。
-      const enabled = typeof recorded === 'boolean' ? recorded : true
+      // 自带的一直开；自己装的记过的照记的走，没记过的默认开
+      const enabled = source === 'bundled' || typeof recorded !== 'boolean' ? true : recorded
       // 记过显示名的（导入时名字被改过的）：界面上显示用户自己起的那个名
       const shown = state.names && typeof state.names === 'object' ? state.names[key] : ''
       // 导入时记下的来处：{ kind: 'folder' | 'zip', name }，没记过（老的、AI 装的）就没有
@@ -235,7 +234,7 @@ export function recordSkillName(stateFile, source, id, name) {
   saveState(stateFile, state)
 }
 
-// 记住一个技能的开关状态。
+// 记住一个技能的开关状态（自带的记了也不认，见 listSkills）。
 export function setEnabled(stateFile, source, id, on) {
   const state = loadState(stateFile)
   state.skills[stateKey(source, id)] = on === true

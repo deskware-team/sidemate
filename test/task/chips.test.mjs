@@ -220,7 +220,11 @@ test('4 图片那块带缩略图，点一下发出去的打开请求指向工作
   // 别的文件带图标 + 文件名
   const second = chipOf(el, 1)
   assert.equal(second.find((one) => one.tagName === 'IMG'), null)
-  assert.equal(second.find((one) => one.className === 'nm').textContent, '报销单扫描件.pdf')
+  // 名字整个摆上（主名和扩展名分开，窄了按宽度省主名、留扩展名），停上去看全名
+  const nm = second.find((one) => one.className.split(' ').includes('nm'))
+  assert.equal(nm.textContent, '报销单扫描件.pdf')
+  assert.equal(nm.title, '报销单扫描件.pdf')
+  assert.equal(second.title, '报销单扫描件.pdf')
   // 点一下：发出去的打开请求指向工作区里的那份拷贝
   first.click()
   assert.deepEqual(opened, ['C:/ws/发票照片1.jpg'])
@@ -276,7 +280,7 @@ test('6 拷贝不在了：灰着，鼠标停上去说为什么；原件也不在
   chip2.click()
   return delay(1).then(() => {
     assert.equal(chip2.classList.contains('gone'), true)
-    assert.equal(chip2.title, '')
+    assert.equal(chip2.title, '发票照片1.jpg', '开不了时不另说原因，停上去还是全名')
   })
 })
 
@@ -446,4 +450,19 @@ test('9 历史对话里也有这些小块（全部对话里点开的也是这一
   assert.equal(block.files[0].name, '发票照片1.jpg')
   assert.equal(block.files[0].thumb, true)
   assert.equal(block.files[0].missing, false)
+})
+
+test('9b 别的伙伴（定时任务）来的信：记录里记着来自谁，重开还是来信、不变成「我说的」（12-10 回归 r2 P1-1）', () => {
+  const root = tempDir('chips-mail')
+  const history = createHistory({ tasksDir: root, newsDir: join(root, 'news') })
+  const id = history.start({ workspace: join(root, 'tasks', '20261210000000'), prompt: '先聊一句', folder: '', folderName: '', kind: 'task', files: [] })
+  history.say(id, 'me', '今天的新闻：[某条](https://example.com)', [], '新闻')
+  const record = history.get(id)
+  assert.equal(record.messages[1].from, '新闻')
+  assert.equal('from' in record.messages[0], false, '用户自己说的不带 from')
+  const state = restoreState(record, {})
+  const users = state.flow.filter((one) => one.kind === 'user')
+  assert.equal(users[1].from, '新闻')
+  const block = toTaskView(state, { exists: () => true }).blocks.filter((one) => one.kind === 'user')[1]
+  assert.ok(block.from, '视图上还是来信（有「来自」那一行）')
 })

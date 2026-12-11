@@ -40,6 +40,8 @@ export const INCLUDE = [
   'docs/release-0.4.2.en.md',
   'docs/release-0.4.3.md',
   'docs/release-0.4.3.en.md',
+  'docs/release-0.5.0.md',
+  'docs/release-0.5.0.en.md',
   // 发版说明的标准模板
   'docs/release-template.md',
 ]

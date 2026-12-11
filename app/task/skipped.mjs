@@ -52,3 +52,16 @@ export function skippedLine(list, { folder = false } = {}) {
   if (inner > 0) parts.push(t('St412.folders', { count: inner }))
   return parts.join('；')
 }
+
+// 拖进来的文件夹里收不下、没挂小签的那几份（./drop.mjs 记在 skip 里、路径不在 files 里的）：
+// 挂小签时输入框上方说一句，跟发出去以后那行灰字同一个说法。'type' 类型不认；'subfolder:N' 子文件夹，里面 N 份
+export function leftLine(skip, taken = []) {
+  const have = new Set((Array.isArray(taken) ? taken : []).map((one) => String(one)))
+  const list = []
+  for (const [path, why] of Object.entries(skip && typeof skip === 'object' ? skip : {})) {
+    if (have.has(path) || typeof why !== 'string') continue
+    if (why.startsWith('subfolder:')) list.push({ path, reason: 'subfolder', count: Number(why.slice(10)) || 0 })
+    else if (why === 'type') list.push({ path, reason: 'wrong-type' })
+  }
+  return skippedLine(list, { folder: true })
+}

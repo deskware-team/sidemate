@@ -2,8 +2,7 @@
 // 拖动不用 app-region：那块会被当成标题栏，页面收不到拖放；这里手动跟鼠标。
 // 完整路径在 preload 里用 webUtils.getPathForFile 拿。
 
-import { app, BrowserWindow, Menu, Notification, Tray, ipcMain, screen, shell, systemPreferences } from 'electron'
-import { dotIcon, withDots } from './menu-dot.mjs'
+import { app, BrowserWindow, Menu, Notification, Tray, ipcMain, screen, systemPreferences } from 'electron'
 import { setAppId } from '../main/app-id.mjs'
 import { createResize } from './resize.mjs'
 import { appendFileSync } from 'node:fs'
@@ -12,10 +11,12 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bubbleOf, elapsedText } from './bubble.mjs'
 import { cubicBezier } from './ease.mjs'
-import { petMenuTemplate, popupPetMenu, trayMenuTemplate } from './menu.mjs'
+import { createPetMenu, petMenuItems, trayMenuTemplate } from './menu.mjs'
+import { createMenuView } from './menu/shell.mjs'
 import { applyOnTop, createOnTop, onTopFromPlace } from './on-top.mjs'
 import { createRecaller } from './recall.mjs'
 import { readPlace, writePlace } from './place-store.mjs'
+import { createInk } from './ink.mjs'
 import { createExpect } from './expect.mjs'
 import { watchNear } from './near.mjs'
 import { watchBusy } from './busy.mjs'
@@ -31,11 +32,10 @@ import { newsDotOf } from './news.mjs'
 import { theme, applyFont, bubbleBoxWidth } from './theme.mjs'
 import { BASE, visibleStripHeight } from './layout.mjs'
 import { currentDisplay, onDisplay } from '../main/display.mjs'
-import { menuOpen, trackMenu } from '../main/menu-state.mjs'
+import { menuOpen } from '../main/menu-state.mjs'
 import { stack } from '../main/stack.mjs'
 import { dataPaths, ensureDataDir } from '../paths.mjs'
 import { t } from '../copy/copy.mjs'
-import { todayString } from '../news/topics.mjs'
 import { iconPath } from '../assets/icon.mjs'
 import { startTestHook } from './test-hook.mjs'
 
@@ -48,6 +48,7 @@ let introBusy = null, introGen = 0, introPhase = 'idle', introTimers = [], state
 let openTask = () => {}, toggleTask = () => 'opened', openSettings = () => {}
 let scene = 'strip', bubbleWidth = 0, stopWatch = null, lineHoldUntil = 0
 let rendererReady = false
+const ink = createInk((payload) => send('pet:color', payload))
 let workSince = 0, workTimer = null
 let topper = null
 let setTaskTop = () => {}
@@ -61,12 +62,13 @@ let nearWatch = { sync: () => {}, stop: () => {} }
 let busyWatch = null
 // 接文件·期待：进来先弹一下等 250ms 再张托；拖走取消；这 250ms 里松手直接处理
 let expectTray = { enter: () => {}, leave: () => {}, drop: () => {}, stop: () => {} }
-// 早报入口：菜单数据和未读在 newsEntry（壳传进来），红点亮不亮这边记
-let newsEntry = null, newsPending = false, newsDot = false
+// 新闻红点：主进程算好「新闻 bot 有没有后台做完了还没回来看的东西」传进来（newsAlert），这边管什么时候亮
+let newsPending = false, newsDot = false
+// 新闻红点亮着时点小岛干什么：打开任务窗、切到新闻 bot（main.mjs 接上）
 let newsOpen = () => {}
-// 右键新闻订阅里「更多…」：开任务窗「全部对话」、筛到新闻、只看那个主题（main.mjs 接上）
-let newsMore = () => {}
 let busyOf = () => false
+// 任务窗开着、看得见：做完了这些不上小岛、不弹通知（./state.mjs 的 IN_WINDOW）；main.mjs 接上
+let taskOpen = () => false
 // 叫回小岛时临时置顶着：别让别的置顶窗一激活就把它压回去
 let tempTop = false
 // 显示偏好里的小岛大小：档位变了整套尺寸重算（订阅在 startPet 里接上）
@@ -115,29 +117,11 @@ function artifactName() {
 
 function push() {
   const artifact = artifactName()
-  // 点了「立即生成」的新闻在跑、手头没别的事：小岛做出干活的样子，冒「在找「…」的新闻…」。
-  // 有任务在跑（或者停在要你看的几种状态）时以任务为准，新闻的不盖任务
-  if (newsWorkingName && state.mode === 'idle') {
-    send('pet:state', { mode: 'work', message: '', artifact: '', phase: '' })
-    send('pet:bubble', { text: t('island.newsWorking', { name: newsWorkingName }), actions: [] })
-    return
-  }
   send('pet:state', { mode: state.mode, message: state.message, artifact, phase: state.phase || '' })
   send('pet:bubble', bubbleOf({ ...state, artifact, news: newsDot, elapsed: elapsedText(workSince ? Date.now() - workSince : 0) }))
 }
 
-// 手动生成的新闻在跑：name 是那个主题的名字；跑完了给空串，小岛回到原来的样子
-let newsWorkingName = ''
-function setNewsWorking(name) {
-  const next = String(name ?? '')
-  if (next === newsWorkingName) return
-  newsWorkingName = next
-  push()
-  // 看你（眼睛跟着鼠标）只在待命时开：干活的样子时停掉，跑完了再开
-  nearWatch?.sync?.()
-}
-
-// 有新早报的红点：有没看的早报、且用户手头没在干活才亮；正在干活的先等，
+// 有新新闻的红点：有没看的、且用户手头没在干活才亮；正在干活的先等，
 // 活干完（apply 每次都会再走一遍）才亮。亮起来那一下眨两下眼（渲染进程那边放）。
 function syncNewsDot() {
   const plan = newsDotOf({ pending: newsPending, busy: busyOf() })
@@ -147,27 +131,18 @@ function syncNewsDot() {
   push() // 停上来冒的那行要跟着换
 }
 
-// 「新闻订阅」子菜单：右键菜单弹出来那一刻现算。整个是一项，子菜单里才是主题。
-// 有没看的主题前面一个红点（不写「● 新」那几个字）：模板里标 dot，这里换成图标；
-// 哪个主题有新的，「新闻订阅」这一项前面也亮一个，一眼看得到
-// 这次右键菜单里点的项开了窗（任务窗、设置）：菜单收起来就别把前台还回去（见 ./menu.mjs 的 keep）
-let menuOpened = false
-const opening = (fn) => (...args) => { menuOpened = true; return fn(...args) }
+// 右键菜单（自己画的小窗，见 ./menu.mjs、./menu/shell.mjs）：startPet 里建好。
+// 「新闻」那项点了打开任务窗、切到新闻 bot；红点亮着时那一项后面也亮一个，一眼看得到
+let menu = null
 
-function newsMenu() {
-  if (!newsEntry) return null
-  const submenu = withDots(newsEntry.menu({
-    today: todayString(new Date()),
-    onOpenIssue: opening((topicId, date) => { log('menu', { item: 'news-issue', topicId, date }); newsOpen({ topicId, date }) }),
-    onMore: opening((topicId) => { log('menu', { item: 'news-more', topicId }); newsMore(topicId) }),
-    onManage: opening(() => { log('menu', { item: 'news-manage' }); openSettings('news') }),
-  }))
-  return { label: t('menu.news'), submenu, ...(submenu.some((one) => one.icon) ? { icon: dotIcon() } : {}) }
+// 收菜单，怎么收的记一行（点了哪项另记 menu）。how：同一种收法里再细分（blur 是失焦还是在外面按了鼠标）
+function shutMenu(why, how = why) {
+  if (!menu) return
+  if (menu.isOpen()) log('menu-close', { why: how })
+  menu.close(why)
 }
 
-
-
-// 干活中那行后面的秒数自己走
+// 干活中每秒重发一次悬停那行：等重试时倒数的秒数自己走（干活那句 0.5 起不带计时）
 function syncClock() {
   if (state.mode === 'work') {
     if (!workSince) workSince = Date.now()
@@ -191,11 +166,12 @@ const stillNow = () => Date.now() - stillCheckedAt > 2000
   ? (stillCheckedAt = Date.now(), stillChecked = stillMotion())
   : stillChecked
 const nearActive = () => Boolean(pet && !pet.isDestroyed() && pet.isVisible())
-  && !dragging && !introBusy && state.mode === 'idle' && !newsWorkingName
+  && !dragging && !introBusy && state.mode === 'idle'
   && (scene === 'strip' || scene === 'expanded') && !stillNow()
 
 function apply(event) {
-  const step = reduce(state, event)
+  if (ink.take(event)) return // 任务窗换了 bot：小岛换成它的颜色（./ink.mjs）
+  const step = reduce(state, taskOpen() ? { ...event, open: true } : event)
   state = step.state
   if (step.notify) notify(state.notice || state.message)
   syncClock()
@@ -216,12 +192,6 @@ function resetHeld() {
   push()
   syncClock()
   return true
-}
-
-function taskOpened(detail) {
-  if (detail) openTask(detail)
-  else openTask()
-  resetHeld()
 }
 
 // 窗子跟着样子改大小
@@ -302,22 +272,17 @@ function collapse() {
 
 function showMenu() {
   log('menu-open')
-  menuOpened = false
-  // 菜单开着的时候任务窗别往最前面提（见 app/main/menu-state.mjs）
-  const menu = trackMenu(Menu.buildFromTemplate(petMenuTemplate({
-    news: newsMenu(),
-    onTop: topper ? topper.onTop : true,
-    onToggleOnTop: (value) => {
-      log('menu', { item: t('menu.onTop'), onTop: value })
-      setTop(value)
-    },
-    onNewTask: opening(() => { log('menu', { item: t('menu.newTask') }); taskOpened({ fresh: true }) }),
-    onSettings: opening(() => { log('menu', { item: t('menu.settings') }); openSettings() }),
-    onQuit: () => app.quit(),
-  })))
-  // 菜单归小岛这个窗口管：所属窗口不是前台时 Windows 上弹不出来（见 app/pet/menu.mjs）
   // 弹失败记一行就算了，别让异常从 IPC 处理里冒到主进程把桌伴带走
-  try { popupPetMenu({ window: pet, menu, user32: readyUser32(), before: lastFrontWindow(), keep: () => menuOpened }) } catch (error) { log('menu-failed', { error: error?.message || '' }) }
+  try { menu?.show(cursorPoint()) } catch (error) { log('menu-failed', { error: error?.message || '' }) }
+}
+
+// 菜单里点了哪项（置顶切了菜单不收，别的菜单先收了再做，见 ./menu.mjs 的 pick）
+function menuAct(id) {
+  const onTop = topper ? topper.onTop : true
+  log('menu', id === 'onTop' ? { item: id, onTop: !onTop } : { item: id })
+  if (id === 'settings') openSettings()
+  else if (id === 'onTop') setTop(!onTop)
+  else if (id === 'quit') app.quit()
 }
 
 // 托盘单击：把小岛叫回最前
@@ -339,13 +304,8 @@ function createTray() {
 
 // 位置记住：下次启动还在那块屏的顶边
 // display：那块屏的 id；displayBounds：那份 bounds，id 变了（拔了重插）还找得回来；x：相对那块屏工作区左边的偏移
-function placeFile() {
-  return join(app.getPath('userData'), 'pet-place.json')
-}
-
-function loadPlace() {
-  return readPlace(placeFile())
-}
+const placeFile = () => join(app.getPath('userData'), 'pet-place.json')
+const loadPlace = () => readPlace(placeFile())
 
 function savePlace() {
   const display = homeDisplay(), work = display.workArea
@@ -496,11 +456,6 @@ function showIntroLine(gen, tries = 0) {
   }, introTiming.holdMs))
 }
 
-// 新手引导要开始了：开场那一行还张着就先收回小条（鼠标再停上去照常会张开）
-function endIntro() {
-  if (introPhase === 'hold' && scene === 'expanded') collapse()
-}
-
 function whenReady(gen, cb) {
   if (rendererReady) { cb(); return }
   const timer = setTimeout(function poll() {
@@ -557,6 +512,7 @@ function bind() {
       news: newsDot,
       busy: Boolean(busyWatch?.busy),
       bubble: bubbleOf({ ...state, artifact, news: newsDot }),
+      ink: ink.current(), // 小岛的颜色（./ink.mjs）
     }
   })
   ipcMain.on('pet:jank', (_event, payload) => {
@@ -605,6 +561,8 @@ function bind() {
     if (scene === 'expanded') resize.set(targetBounds())
   })
   ipcMain.on('pet:drag-start', () => {
+    // 小岛被拖走：菜单收了（拖着别还前台，见 ./menu.mjs 的 keep）
+    shutMenu('drag')
     if (scene === 'tray' || introBusy) return
     dragging = true
     const point = cursorPoint()
@@ -673,12 +631,14 @@ function bind() {
   })
   // 点小岛：任务窗开着就收起来，收起不到半秒的别再弹出来
   ipcMain.on('pet:click', () => {
+    // 菜单开着时按在小岛上把菜单收了：这一下只算收菜单（跟原生菜单一样），不开关任务窗
+    if (menu?.justDismissed()) { log('click', { what: 'menu-dismissed' }); return }
     // 停在做完了 / 要你看一眼 / 没干成：把那一轮交给任务窗，打开就切到那条对话（可能在后台，不是眼前这条）
     const held = heldTask(state)
     const what = petClick({
       toggle: () => toggleTask(held),
       clearAsk: resetHeld,
-      // 红点亮着：点一下去开最新那份早报的对话，不走开关任务窗
+      // 红点亮着：点一下去开新闻 bot（跟右键菜单那一项同一条路），不走开关任务窗
       news: newsDot,
       openNews: () => newsOpen(),
       // 小岛被点那一下：缩到 0.96 再弹回
@@ -690,14 +650,8 @@ function bind() {
   ipcMain.on('pet:action', (_event, payload) => {
     const id = typeof payload === 'string' ? payload : payload?.id
     log('action', { id })
-    if (id === 'open') {
-      // 成品留在任务文件夹里：在资源管理器里选中这份文件
-      if (state.artifact) { void shell.showItemInFolder(state.artifact); return }
-      taskOpened(heldTask(state))
-      return
-    }
-    // 通行证退出了的「重新登录」开通行证页
-    if (id === 'settings' || id === 'pass') openSettings(id === 'pass' ? 'user' : undefined)
+    // 通行证退出了的「重新登录」开通行证页；配置类的错的「去设置」开模型页（不再落到默认的用量页）
+    if (id === 'settings' || id === 'pass') openSettings(id === 'pass' ? 'user' : 'models')
   })
   // 页面量好那一行、准备好了：这时才把小岛张开
   ipcMain.on('pet:intro-line', () => {
@@ -743,10 +697,9 @@ export function startPet(options) {
   openTask = options.openTask
   if (typeof options.toggleTask === 'function') toggleTask = options.toggleTask
   openSettings = options.openSettings ?? (() => {})
-  newsEntry = options.news ?? null
   if (typeof options.isBusy === 'function') busyOf = options.isBusy
   if (typeof options.openNews === 'function') newsOpen = options.openNews
-  if (typeof options.openNewsHistory === 'function') newsMore = options.openNewsHistory
+  if (typeof options.taskOpen === 'function') taskOpen = options.taskOpen
   if (typeof options.setTaskTop === 'function') setTaskTop = options.setTaskTop
   if (typeof options.raiseTask === 'function') raiseTask = options.raiseTask
   if (typeof options.relayoutTask === 'function') relayoutTask = options.relayoutTask
@@ -782,6 +735,16 @@ export function startPet(options) {
     applyIslandScale(islandScale)
   })
   createWindow()
+  // 右键菜单：自己画的小窗挂在小岛名下；收起时前台怎么交接在 ./menu.mjs
+  menu = createPetMenu({
+    view: createMenuView({ owner: () => pet, onPick: (id) => menu.pick(id), onDismiss: (why) => shutMenu(why), onBlur: (how) => shutMenu('blur', how), user32: readyUser32, log }),
+    items: () => petMenuItems({ onTop: topper ? topper.onTop : true }),
+    act: menuAct,
+    island: () => pet,
+    user32: readyUser32,
+    before: lastFrontWindow,
+    keep: () => dragging,
+  })
   // 叫回小岛的一摊
   recaller = createRecaller({
     getScene: () => scene,
@@ -844,12 +807,12 @@ export function startPet(options) {
   }
   // clearHeld：任务窗打开了，小岛那三种状态收回去，回待命
   // refreshTop：任务窗收起来了，小岛再说一遍层级
-  // newsAlert(pending)：有没看的早报在等（壳那边算好传进来），这边管红点什么时候亮
-  // newsWorking(name)：手动生成的新闻在跑（name 是主题名，跑完给空串）
-  return { ingest: apply, playIntro, endIntro, getState: () => state, anchor, clearHeld: resetHeld, refreshTop, newsAlert: setNewsAlert, newsWorking: setNewsWorking, trayBounds: () => tray?.getBounds?.() ?? null, tucked: () => scene === 'line', log }
+  // newsAlert(pending)：新闻 bot 有后台做完了还没回来看的东西（主进程照任务窗对话表算好传进来），这边管红点什么时候亮
+  // closeMenu：任务窗弹出来了，右键菜单开着就收（不还前台，任务窗要焦点）
+  return { ingest: apply, playIntro, getState: () => state, anchor, clearHeld: resetHeld, refreshTop, newsAlert: setNewsAlert, closeMenu: () => shutMenu('task'), trayBounds: () => tray?.getBounds?.() ?? null, tucked: () => scene === 'line', log }
 }
 
-// 有没看的早报来了 / 都看完了：亮不亮红点在这里定（正在干活的等活干完）
+// 有没看的来了 / 都看完了：亮不亮红点在这里定（正在干活的等活干完）
 function setNewsAlert(pending) {
   newsPending = pending === true
   syncNewsDot()

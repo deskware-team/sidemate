@@ -373,9 +373,8 @@ test('错误码表里的 Si 码一个不少，停工那句都找得到', () => {
     assert.ok(['block', 'notice'].includes(codes[code].level), `${code} 没写 level（block / notice）`)
     assert.ok(BOOKS.errors.stops[codes[code].stop], `${code} 的停工那句「${codes[code].stop}」不在 stops 里`)
   }
-  // 显示的样子：停工那句 · Si 码 错误，原文
-  assert.equal(t('line', { stop: '模型请求失败，已保存执行进度', code: 'Si429', raw: 'Rate limit reached for requests' }), '模型请求失败，已保存执行进度 · Si429 错误，Rate limit reached for requests')
-  assert.equal(t('line.short', { stop: '干活的程序没起来', code: 'Si301' }), '干活的程序没起来 · Si301 错误')
+  // 显示的样子：停工那句：人话原话（没有人话原话时整行就是停工那句本身，见 line.mjs；码不进界面）
+  assert.equal(t('line', { stop: '模型请求失败，已保存执行进度', raw: '该模型当前访问量过大' }), '模型请求失败，已保存执行进度：该模型当前访问量过大')
 })
 
 test('状态码 v5 里的 St 码一个不少', () => {
@@ -386,7 +385,7 @@ test('状态码 v5 里的 St 码一个不少', () => {
     'St301', 'St303', 'St304', 'St305', 'St306',
     'St407',
     'St502', 'St601', 'St607',
-    'St701', 'St702', 'St703', 'St704', 'St705', 'St706', 'St707', 'St708',
+    'St702', 'St703', 'St704', 'St705', 'St706', 'St707', 'St708',
     'St802', 'St803',
   ]
   for (const code of want) assert.ok(BOOKS.status[code], `少了 ${code}`)
@@ -394,8 +393,9 @@ test('状态码 v5 里的 St 码一个不少', () => {
   for (const code of ['St401', 'St402', 'St403', 'St404', 'St405', 'St604', 'St801']) assert.equal(BOOKS.status[code], undefined, `${code} 删了，别写回来`)
   // 几句照 v5 的原话
   assert.equal(t('St301', { after: t('St301.after', { left: 37 }), nth: 5, max: 10 }), '模型忙，37 秒后自动重试（第 5 次，最多 10 次）')
-  assert.equal(t('St701', { elapsed: '1 分 20 秒' }), '执行中 · 1 分 20 秒')
-  assert.equal(t('St708', { count: 2 }), '执行中 · 2 个任务')
+  // 小岛悬停：0.5 起照状态行说那四类（St701「执行中 · 计时」删了），两件以上不用「x · y」写法
+  assert.equal(BOOKS.status.St701, undefined)
+  assert.equal(t('St708', { count: 2 }), '同时在做 2 件事')
   // 小岛等重试那行：头一截跟任务窗一样按错的种类说，后面接 St702.after
   assert.equal(t('St702.after', { left: 37 }), '37 秒后重试')
 })
@@ -407,7 +407,7 @@ test('报错那一行只有一份实现：截 80 个字、拼那一行只在 app
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8')
     if (/['"]line\.(text|short)['"]/.test(src)) hits.push(`${rel}  自己拼了报错那一行`)
     if (/\bRAW_MAX\b/.test(src)) hits.push(`${rel}  自己写了截 80 个字`)
-    if (/function\s+(errorLine|errorLineText|codeTail|rawText)\b/.test(src)) hits.push(`${rel}  自己写了报错行的函数`)
+    if (/function\s+(errorLine|errorLineText|errorTail|rawText)\b/.test(src)) hits.push(`${rel}  自己写了报错行的函数`)
   }
   assert.deepEqual(hits, [], `报错行的写法只许在 app/copy/line.mjs 一处：\n${hits.join('\n')}`)
 })
@@ -419,7 +419,7 @@ test('copy.mjs：找不到的键报错，变量照填，没给的变量原样留
   assert.equal(t('St207'), '读《{name}》中')
   assert.deepEqual(around('St301', 'after', { nth: 2, max: 10 }), ['模型忙，', '（第 2 次，最多 10 次）'])
   // 「{ }」这种不是变量
-  assert.match(t('news.sample', { skeleton: '{}' }), /最外层必须是 \{ \}/)
+  assert.match(t('newsMove.task', { name: '甲', want: '乙' }), /「甲」/)
 })
 
 test('copy.mjs 页面也能用：只引同目录的几个文案文件，不引 node: 也不引 electron', () => {
@@ -436,7 +436,7 @@ test('copy.py 读出来的跟 JS 一模一样', (ctx) => {
     `spec = importlib.util.spec_from_file_location("sidemate_copy", ${JSON.stringify(path.join(ROOT, 'app', 'copy', 'copy.py'))})`,
     'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
     `books = {n: m.parse_book((m.HERE / f"{n}.mjs").read_text(encoding="utf-8")) for n in ${JSON.stringify(NAMES)}}`,
-    'print(json.dumps([books, m.t("agents.text"), m.t("continue.text"), m.t("stops.saveFailed"), m.lines("news.prompt")], ensure_ascii=False))',
+    'print(json.dumps([books, m.t("agents.text"), m.t("continue.text"), m.t("stops.saveFailed"), m.lines("routines.weekNames")], ensure_ascii=False))',
   ].join('\n')
   const run = spawnSync(python, ['-c', script], { encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' } })
   if (run.error || run.status !== 0) {
@@ -445,7 +445,7 @@ test('copy.py 读出来的跟 JS 一模一样', (ctx) => {
   }
   const [books, ...some] = JSON.parse(run.stdout)
   assert.deepEqual(books, Object.fromEntries(NAMES.map((name) => [name, BOOKS[name]])))
-  assert.deepEqual(some, [t('agents.text'), t('continue.text'), t('stops.saveFailed'), t('news.prompt').split('\n')])
+  assert.deepEqual(some, [t('agents.text'), t('continue.text'), t('stops.saveFailed'), t('routines.weekNames').split('\n')])
 })
 
 // ---------------------------------------------------------------- 代码里散写的字
@@ -503,7 +503,7 @@ test('剩下的散写中文里没有错误码、状态码、给模型的话', ()
 // ---------------------------------------------------------------- 文案键：用到的都在，没人用的不留
 //
 // 写死的键：JS 里 t / raw / entry / around / errorLine 的第一个参数（三元式里的几个字面量也算），
-// stopKeyOf / errorText / codeTail 的码（换成 codes.<码>）；Python 里 COPY.t / COPY.lines / marks.t / t 的第一个参数；
+// stopKeyOf / errorText 的码（换成 codes.<码>）；Python 里 COPY.t / COPY.lines / marks.t / t 的第一个参数；
 // 页面上 data-t / data-t-placeholder / data-t-title（paint() 只认这三种）；app/copy 里每个 @键。
 // 拼出来的键（`stops.${…}`、`codes.${…}`、`files.${…}`、`news.fix.${…}`）按前缀算，前缀后面只算一节。
 // 没人用的条目：代码里没以字面量出现（表里存着的 'St201' 也算出现）、没被 @ 指到、也不在拼键的前缀下面。
@@ -607,7 +607,7 @@ export function jsTokens(src) {
 }
 
 const KEY_CALLS = new Set(['t', 'raw', 'entry', 'around', 'errorLine'])
-const CODE_CALLS = new Set(['stopKeyOf', 'errorText', 'codeTail'])
+const CODE_CALLS = new Set(['stopKeyOf', 'errorText'])
 const PY_CALL = /(?:\bCOPY\.(?:t|lines)|\bmarks\.t|(?<![\w.])t)\s*\(\s*$/
 const DATA_T = /\bdata-t(?:-([\w-]+))?\s*=\s*["']([^"']*)["']/g
 const PAINTED = new Set(['', 'placeholder', 'title'])

@@ -44,6 +44,11 @@ test('回车发消息不跳顶：重画时记住滚动位置，发完一定到�
   assert.match(page, /const back = el\.scrollTop[\s\S]*?el\.scrollTop = back/)
   // 发完消息滚到底：干活中发出去的是插进去的那一句，不干活时是新的一轮
   assert.match(page, /forceBottom = true[^\n]*\n[^\n]*act\(\{ type: view\.phase === 'working' \? 'steer' : 'send', text \}\)/)
-  // 来了新内容按离底多远决定
-  assert.match(page, /scrollDecision\(\{ distance, force: forceBottom \}\)/)
+  // 来了新内容：原本贴着底的接着到底，往上翻着的按离底多远决定（12-10 回归：横幅、小签行撑开时一下矮 96px）
+  assert.match(page, /scrollDecision\(\{ distance, force: forceBottom \|\| stick \}\)/)
+})
+
+test('只有真往上滚才松开贴底：对话区自己变矮时程序滚到底那次晚到的 scroll 不算用户翻看', () => {
+  assert.match(page, /if \(atBottom\(\)\) stick = true\s+else if \(top < lastTop - 1\) stick = false/)
+  assert.equal(/stick = atBottom\(\)/.test(page), false)
 })

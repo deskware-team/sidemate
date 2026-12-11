@@ -8,6 +8,7 @@ import { basename, dirname, join } from 'node:path'
 import test, { after } from 'node:test'
 import { amountText, bindUsageStore, createUsageStore, formatCount, monthKey, noteUsage, taskTitle, usageTotal, usageView } from '../../app/usage/index.mjs'
 import { createRunner } from '../../app/task/run.mjs'
+import { t } from '../../app/copy/copy.mjs'
 
 const roots = []
 
@@ -72,15 +73,21 @@ test('用到的工具：联网搜索、读网页（含读打不开的网页）�
   const nov = view.months.at(-1)
   assert.deepEqual(nov.tools.map((one) => [one.name, one.tag, one.times]), [
     ['联网搜索', '', '6 次'],
-    ['高德地图', '外部工具', '5 次'],
+    ['高德地图', '外部工具（MCP）', '5 次'], // 小标跟能力页那块同一个叫法（12-10 写明 MCP）
     ['读网页', '', '3 次'],
     ['识别扫描件', '', '1 次'],
-    ['gone', '外部工具', '1 次'], // 删掉了的外部工具：写服务名
+    ['gone', '外部工具（MCP）', '1 次'], // 删掉了的外部工具：写服务名
   ])
   assert.equal(view.months.at(-2).tools[0].times, '7 次')
   assert.deepEqual(view.months[0].tools, [], '没用过的月不列')
   // 界面上不再有钱
   assert.equal(/¥|约 /.test(JSON.stringify(view)), false)
+})
+
+test('用到的工具：bot 的内置浏览器写「内置浏览器」、不打外部工具标（不显示服务名 browser）；信箱那套（同事发信、下一步）不列', () => {
+  const records = [row({ at: at(2026, 11, 2), inputTokens: 1000, tools: { mcp__browser__browser_navigate: 5, mcp__browser__browser_click: 3, mcp__sidemate__send_to_bot: 2, mcp__sidemate__suggest_next: 4 } })]
+  const nov = usageView(records, at(2026, 11, 15)).months.at(-1)
+  assert.deepEqual(nov.tools.map((one) => [one.name, one.tag, one.times]), [['内置浏览器', '', '8 次']])
 })
 
 test('记录文件：tools 存下来（名字截 80 字、次数取整、不认的扔掉），没有就不写这个字段', () => {
@@ -136,24 +143,11 @@ test('按月看：最近 6 个月一月一根柱子；每月的组成（缓存�
   assert.equal(view.months[4].rounds, 0)
 })
 
-test('最近 10 条按时间倒序，每条 任务名 · 日期 · 用量', () => {
-  const records = []
-  for (let i = 1; i <= 12; i += 1) records.push(row({ at: at(2026, 11, i), name: `第${i}天的活`, inputTokens: i * 1000 }))
-  const view = usageView(records, at(2026, 11, 20))
-  assert.equal(view.recent.length, 10)
-  assert.deepEqual(view.recent[0], { name: '第12天的活', date: '11 月 12 日', usage: '1.2 万词元' })
-  assert.equal(view.recent[9].name, '第3天的活')
-  assert.equal(view.recent[9].date, '11 月 3 日')
-  assert.equal(view.recent[9].usage, '3000 词元')
-})
-
 test('视图对坏行和没名字的行不崩', () => {
   const view = usageView([null, { at: 'x' }, { at: NOV }, { at: NOV, name: '', inputTokens: 12345 }], at(2026, 11, 9))
   assert.equal(view.total, '1.2 万词元')
-  assert.deepEqual(view.recent, [
-    { name: '未命名任务', date: '11 月 8 日', usage: '0 词元' },
-    { name: '未命名任务', date: '11 月 8 日', usage: '1.2 万词元' },
-  ])
+  // 认不出是哪个伙伴的并成「其他」；用量 0 的那轮不单列
+  assert.deepEqual(view.months.at(-1).bots, [{ name: '其他', total: '1.2 万词元', share: 100, rounds: 2 }])
 })
 
 test('记录文件：add 落成 JSON，read 读回，searches 也存着', () => {
@@ -259,7 +253,7 @@ test('run.mjs 那一处调用：一轮结束真的写进 userData 下的 usage.j
   assert.equal(rows[0].searches, 3)
   const view = usageView(rows, at(2026, 11, 8))
   assert.equal(view.total, '124.6 万词元')
-  assert.equal(view.recent[0].date, '11 月 8 日')
+  assert.equal(view.months.at(-1).rounds, 1)
 })
 
 test('usage.json 存的形状一眼能看懂', () => {
@@ -398,7 +392,7 @@ test('用量记录在主进程起来时就绑上，不等设置窗打开（开�
   assert.match(ready.slice(0, 2000), /bindUsageStore\(dataPaths\(\)\.dir\)/)
 })
 
-test('用量页看得懂（P2-8）：用量 0 的不列；模型 ID 换成显示名；哪条线路都不算钱；截断的任务名补「…」', () => {
+test('用量页看得懂（P2-8）：用量 0 的不列；模型 ID 换成显示名；哪条线路都不算钱', () => {
   const peak = Date.UTC(2026, 10, 2, 2)
   const off = Date.UTC(2026, 10, 7, 2)
   const records = [
@@ -420,8 +414,27 @@ test('用量页看得懂（P2-8）：用量 0 的不列；模型 ID 换成显示
   assert.equal('cost' in nov, false)
   assert.equal(nov.models.some((m) => 'cost' in m), false)
   assert.equal(nov.models.some((m) => m.name === 'broken-model'), false, '用量 0 的不列')
-  assert.equal(view.recent[0].name, '帮我写一份下周五团建的通知，做成 Wor…')
-  assert.equal(view.recent[1].name, '汇成本周周报', '没截的不补')
   // 界面上的字里没有 token
   assert.equal(JSON.stringify(view).toLowerCase().includes('token'), false)
+})
+
+test('按伙伴（12-11，替掉最近 10 个任务）：记录里的 task 是伙伴编号，按伙伴合计、用得多的在前；认不出的并成「其他」排最后；每个月各算各的', () => {
+  const now = new Date(2026, 11, 11, 10).getTime()
+  const rows = [
+    { name: '帮我写材料', at: now - 1000, inputTokens: 1000, outputTokens: 0, task: 'b1' },
+    { name: '再改一稿', at: now - 1500, inputTokens: 2000, outputTokens: 0, task: 'b1' },
+    { name: '团建通知', at: now - 2000, inputTokens: 500, outputTokens: 0, task: 'desk' },
+    { name: '老任务', at: now - 3000, inputTokens: 9000, outputTokens: 0, task: 'C:/任务/老任务' },
+    { name: '删掉的伙伴', at: now - 4000, inputTokens: 500, outputTokens: 0, task: 'bgone' },
+    { name: '上个月的', at: new Date(2026, 10, 3).getTime(), inputTokens: 700, outputTokens: 0, task: 'desk' },
+  ]
+  const view = usageView(rows, now, { botNames: { b1: '小周', desk: '桌伴' } })
+  assert.deepEqual(view.months.at(-1).bots.map((one) => [one.name, one.total, one.share, one.rounds]), [
+    ['小周', '3000 词元', 23.1, 2],
+    ['桌伴', '500 词元', 3.8, 1],
+    ['其他', '9500 词元', 73.1, 2],
+  ])
+  assert.deepEqual(view.months.at(-2).bots.map((one) => [one.name, one.rounds]), [['桌伴', 1]])
+  assert.equal('recent' in view, false, '最下面那个「最近 10 个任务」不要了')
+  assert.equal(t('usage.bots'), '按伙伴')
 })

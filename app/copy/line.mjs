@@ -1,4 +1,4 @@
-// 错误码那一行：前一句 · Si 码 错误，原文
+// 报错那一行：只说人话（出了什么事），码不进界面——码只留在日志、统计和诊断里。
 //
 // 这一份是唯一的：截 80 个字、拼那一行、灰字那截，都只在这里写。
 // 主进程和页面都能引（不引 node: 也不引 electron）。
@@ -13,10 +13,6 @@ import { entry, t } from './copy.mjs'
 
 // 原文最多 80 个字（按字算，不切坏）
 export const RAW_MAX = 80
-
-// 两种码：桌伴自己的 Si 码（Si429）和模型请求的 dsh 码（RATE_LIMIT 429）。
-// 显示的样子不一样：Si 码那行中间有「错误」两个字，dsh 码那行没有。
-const SI_CODE = /^Si\d{3}$/
 
 // 服务商回的是一整段 JSON（{"error":{"message":"…"}} 这种）：只取里面那句话，壳子对用户没用。
 // 不是 JSON、或者认不出那句话的，原样不动
@@ -52,30 +48,22 @@ export function stopKeyOf(code, own) {
   return `stops.${one.stop}`
 }
 
-// 整行：前一句 · Si 码 错误，原文。没有原文（桌伴自己查出来的错）只到「错误」
+// 整行：停工那句；服务商回的是人话（带汉字的原话）时接在后面。码不进这一行（只进日志）
 export function errorLine(stopKey, code, raw = '', vars = {}) {
   const stop = t(stopKey, vars)
   return errorLineText(stop, code, raw)
 }
 
-// 跟前一句一样，只是前一句已经拼好了（比如带上了网址），不再去查表
+// 跟前一句一样，只是前一句已经拼好了（比如带上了网址），不再去查表。
+// code 参数没用了：留着是让调用处少改（码只进日志，这一行不带）
 export function errorLineText(stop, code, raw = '') {
-  const one = rawText(raw)
-  // 模型请求的错：dsh 的码（码 + HTTP 状态），不是 Si 码
-  if (!SI_CODE.test(String(code ?? ''))) {
-    return t(one ? 'dshLine' : 'dshLineShort', { stop: String(stop ?? ''), code, raw: one })
-  }
-  return t(one ? 'line.text' : 'line.short', { stop: String(stop ?? ''), code, raw: one })
+  const one = humanRaw(raw)
+  if (!one) return String(stop ?? '')
+  return t('line', { stop: String(stop ?? ''), raw: one })
 }
 
-// 停工那句后面那截灰字（任务窗横幅）：「· Si429 错误」；原文是人话（带汉字）才接在后面。
-// 模型请求的错是 dsh 的码：「· RATE_LIMIT 429」。英文原文留在横幅数据的 raw 里，不摆出来。
-// 跟停工那句之间的空白由页面的样式给
-export function codeTail(code, raw = '') {
-  if (!code) return ''
-  const one = humanRaw(raw)
-  if (!SI_CODE.test(String(code ?? ''))) {
-    return t(one ? 'dshLine' : 'dshLineShort', { stop: '', code, raw: one }).trimStart()
-  }
-  return t(one ? 'line.text' : 'line.short', { stop: '', code, raw: one }).trimStart()
+// 停工那句后面那截灰字（任务窗横幅）：只回人话原文（带汉字的服务商原话），没有就空串。
+// 英文技术原文留在横幅数据的 raw 里，不摆出来；码不进界面。跟停工那句之间的空白由页面的样式给
+export function errorTail(raw = '') {
+  return humanRaw(raw)
 }

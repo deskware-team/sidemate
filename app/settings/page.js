@@ -1,7 +1,7 @@
 import { openCustomDialog, showDetail } from './custom-view.js'
 import { openAskDialog, withAsk } from './ask-view.js'
 import { openMcpDialog, renderAbilities, renderImportProblems } from './abilities-view.js'
-import { initNews, refreshNews } from './news-page.js'
+import { renderPerms } from './perms-view.js'
 import { renderLoginItem, renderUpdate } from './about-view.js'
 import { renderDoc } from './doc-view.js'
 import { renderDisplay } from './display-view.js'
@@ -19,7 +19,7 @@ document.getElementById('win-close').addEventListener('click', () => window.clos
 // 链接右边那个小箭头：画一个 svg，不用 emoji
 const ARROW_SVG = '<svg class="arrow" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 7.5L7.5 2.5M7.5 2.5H3.5M7.5 2.5v4" fill="none" stroke="currentColor" stroke-width="1.2"></path></svg>'
 
-const PAGES = ['usage', 'models', 'caps', 'news', 'display', 'about', 'user']
+const PAGES = ['usage', 'models', 'caps', 'display', 'about', 'user']
 
 const wanted = new URLSearchParams(location.search).get('page')
 const initial = PAGES.includes(wanted) ? wanted : 'usage'
@@ -32,8 +32,6 @@ function showPage(id) {
     item.classList.toggle('active', item.dataset.page === id)
   }
   window.settings.pageSeen(id)
-  // 切到新闻页就重新问一遍主进程：别处刚配好钥匙或工具，这一页立刻能用
-  if (id === 'news') refreshNews()
   // 切到通行证页：额度重新问一遍；切到用量页：刚干完的活立刻算进去
   if (id === 'user') refreshUser()
   if (id === 'usage') initUsage()
@@ -492,12 +490,25 @@ async function initModels() {
   document.querySelector('#models-add').addEventListener('click', () => openCustom(null, null))
 }
 
-// 能力页：技能、联网搜索、MCP 三张卡，加、删、改和开关都走主进程，回来重画这一页
+// 能力页：技能、联网搜索、MCP 三张卡，加、删、改和开关都走主进程，回来重画这一页；最下面权限那一块跟着重读
 async function refreshAbilities() {
   const view = await window.settings.abilitiesList()
   abData = view || abData
   renderAbilities(abData, abHandlers)
+  refreshPerms()
 }
+
+// 权限那一块：每次都现读伙伴目录里的放行清单（任务窗侧栏收回了、对话里点了允许一次，这里回来就对得上）
+const permHandlers = {
+  onAct: (kind, row) => window.settings.permsAct(kind, row.bot, row.id).then((view) => renderPerms(view, permHandlers)),
+}
+function refreshPerms() {
+  window.settings.perms().then((view) => renderPerms(view, permHandlers)).catch(() => {})
+}
+// 设置窗开着、在能力页，用户去任务窗点了权限卡或收回又切回来：重读一遍
+window.addEventListener('focus', () => {
+  if (!document.querySelector('#page-caps').hidden) refreshPerms()
+})
 
 async function openMcpDialogFor(id) {
   const payload = await window.settings.abilitiesMcpForm(id || null)
@@ -576,6 +587,5 @@ const aboutReady = initAbout()
 const wantedDoc = new URLSearchParams(location.search).get('doc')
 if (initial === 'about' && wantedDoc) aboutReady.then(() => openDoc(wantedDoc))
 initModels()
-initNews()
 initAbilities()
 initDisplay()

@@ -13,6 +13,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createTask, reduceTask, toTaskView } from '../../app/task/state.mjs'
 import { pasteDir, restoreText, saveImage, saveText } from '../../app/task/paste.mjs'
 import { charsText } from '../../app/task/paste-plan.mjs'
+import { t } from '../../app/copy/copy.mjs'
+
+// 贴进来存成的文件名：前缀照 app/copy（tag.imageName / tag.textName），后面跟编号
+const IMAGE_NAME = `${t('tag.imageName')}1.png`
+const TEXT_NAME = `${t('tag.textName')}1.md`
 
 // 一张 1×1 的真 PNG：nativeImage 解得出、存下来的文件头也是真的
 const PNG_BUF = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
@@ -35,9 +40,9 @@ const PASTE_METER = `(() => {
   }
 })()`
 
-// 长文字小签的右键菜单：多了「改回文字」
+// 长文字小签的右键菜单：多了「还原为文字」
 const PASTE_MENU = `(() => {
-  const tag = [...document.querySelectorAll('#tags .tag')].find((el) => (el.dataset.path || '').includes('贴的文字'))
+  const tag = [...document.querySelectorAll('#tags .tag')].find((el) => (el.dataset.path || '').includes(${JSON.stringify(t('tag.textName'))}))
   if (!tag) return []
   tag.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
   return [...document.querySelectorAll('#tagmenu button')].map((one) => one.textContent)
@@ -103,10 +108,10 @@ export async function pasteScene({ w, show, settle, opts }) {
   // 存下来的文件真在贴的目录里、内容一字不差
   const dir = pasteDir(root)
   checks.files = {
-    image: existsSync(join(dir, '贴的图-1.png')),
-    text: existsSync(join(dir, '贴的文字-1.md')),
-    textChars: existsSync(join(dir, '贴的文字-1.md')) ? Array.from(readFileSync(join(dir, '贴的文字-1.md'), 'utf8')).length : 0,
-    imageBytes: existsSync(join(dir, '贴的图-1.png')) ? readFileSync(join(dir, '贴的图-1.png')).length : 0,
+    image: existsSync(join(dir, IMAGE_NAME)),
+    text: existsSync(join(dir, TEXT_NAME)),
+    textChars: existsSync(join(dir, TEXT_NAME)) ? Array.from(readFileSync(join(dir, TEXT_NAME), 'utf8')).length : 0,
+    imageBytes: existsSync(join(dir, IMAGE_NAME)) ? readFileSync(join(dir, IMAGE_NAME)).length : 0,
   }
   await show('17-贴了图和长文字', view())
   rmSync(root, { recursive: true, force: true })

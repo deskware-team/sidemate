@@ -23,7 +23,7 @@ function scratch() {
   return mkdtempSync(join(tmpdir(), 'sidemate-skills-'))
 }
 
-// 仓库根：随包的推荐目录在 app/skills-recommended 下
+// 仓库根
 function repoRoot() {
   return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 }
@@ -132,7 +132,7 @@ test('没有 frontmatter 就用文件夹名和正文第一行', () => {
   }
 })
 
-test('三种来历都列出来，没记过的一律默认开', () => {
+test('两种来历都列出来（「推荐」12-10 去掉了，给了那个目录也不认），没记过的一律默认开', () => {
   const dir = scratch()
   try {
     const bundled = join(dir, 'bundled')
@@ -146,7 +146,6 @@ test('三种来历都列出来，没记过的一律默认开', () => {
       list.map((item) => [item.id, item.source, item.enabled, item.removable]),
       [
         ['bundled-one', 'bundled', true, false],
-        ['rec-one', 'recommended', true, false],
         ['mine-one', 'mine', true, true],
       ],
     )
@@ -155,24 +154,21 @@ test('三种来历都列出来，没记过的一律默认开', () => {
   }
 })
 
-test('记过关的照记的走：关过的还是关着', () => {
+test('自己装的记过关的照记的走；自带的记过关也不认（12-10：一直开，关不掉）', () => {
   const dir = scratch()
   try {
     const bundled = join(dir, 'bundled')
-    const recommended = join(dir, 'recommended')
     const user = join(dir, 'user')
     makeSkill(bundled, 'bundled-one')
-    makeSkill(recommended, 'rec-one')
     makeSkill(user, 'mine-one')
     const stateFile = join(dir, 'state', 'skills.json')
-    setEnabled(stateFile, 'recommended', 'rec-one', false)
+    setEnabled(stateFile, 'bundled', 'bundled-one', false)
     setEnabled(stateFile, 'mine', 'mine-one', false)
-    const list = listSkills({ bundledDir: bundled, recommendedDir: recommended, userDir: user, stateFile })
+    const list = listSkills({ bundledDir: bundled, userDir: user, stateFile })
     assert.deepEqual(
       list.map((item) => [item.id, item.enabled]),
       [
         ['bundled-one', true],
-        ['rec-one', false],
         ['mine-one', false],
       ],
     )
@@ -181,12 +177,11 @@ test('记过关的照记的走：关过的还是关着', () => {
   }
 })
 
-test('推荐目录不存在就当空', () => {
+test('目录不存在就当空', () => {
   const dir = scratch()
   try {
     const list = listSkills({
       bundledDir: join(dir, 'bundled'),
-      recommendedDir: join(dir, 'nope'),
       userDir: join(dir, 'user'),
     })
     assert.deepEqual(list, [])
@@ -199,26 +194,25 @@ test('开关记在状态文件里，下次还认', () => {
   const dir = scratch()
   try {
     const bundled = join(dir, 'bundled')
-    const recommended = join(dir, 'recommended')
     const user = join(dir, 'user')
     makeSkill(bundled, 'bundled-one')
-    makeSkill(recommended, 'rec-one')
     makeSkill(user, 'mine-one')
+    makeSkill(user, 'mine-two')
     const stateFile = join(dir, 'state', 'skills.json')
-    setEnabled(stateFile, 'recommended', 'rec-one', true)
-    setEnabled(stateFile, 'bundled', 'bundled-one', false)
-    const list = listSkills({ bundledDir: bundled, recommendedDir: recommended, userDir: user, stateFile })
+    setEnabled(stateFile, 'mine', 'mine-one', false)
+    setEnabled(stateFile, 'mine', 'mine-two', true)
+    const list = listSkills({ bundledDir: bundled, userDir: user, stateFile })
     assert.deepEqual(
       list.map((item) => [item.id, item.enabled]),
       [
-        ['bundled-one', false],
-        ['rec-one', true],
-        ['mine-one', true],
+        ['bundled-one', true],
+        ['mine-one', false],
+        ['mine-two', true],
       ],
     )
     assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')).skills, {
-      'recommended:rec-one': true,
-      'bundled:bundled-one': false,
+      'mine:mine-one': false,
+      'mine:mine-two': true,
     })
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -606,23 +600,22 @@ test('skillsPatchYaml 只挂开着的技能目录', () => {
   const dir = scratch()
   try {
     const bundled = join(dir, 'bundled')
-    const recommended = join(dir, 'recommended')
     const user = join(dir, 'user')
     makeSkill(bundled, 'bundled-on')
-    makeSkill(bundled, 'bundled-off')
-    makeSkill(recommended, 'rec-on')
+    makeSkill(bundled, 'bundled-was-off')
     makeSkill(user, 'mine-on')
+    makeSkill(user, 'mine-off')
     const stateFile = join(dir, 'skills.json')
-    setEnabled(stateFile, 'bundled', 'bundled-off', false)
-    setEnabled(stateFile, 'recommended', 'rec-on', true)
-    const list = listSkills({ bundledDir: bundled, recommendedDir: recommended, userDir: user, stateFile })
+    setEnabled(stateFile, 'bundled', 'bundled-was-off', false)
+    setEnabled(stateFile, 'mine', 'mine-off', false)
+    const list = listSkills({ bundledDir: bundled, userDir: user, stateFile })
     const patch = skillsPatchYaml(list)
     assert.match(patch, /- id: skill-filesystem/)
     assert.match(patch, /customSkillDirs:/)
     assert.ok(patch.includes(JSON.stringify(join(bundled, 'bundled-on'))))
-    assert.ok(patch.includes(JSON.stringify(join(recommended, 'rec-on'))))
+    assert.ok(patch.includes(JSON.stringify(join(bundled, 'bundled-was-off'))), '自带的记过关也照样挂')
     assert.ok(patch.includes(JSON.stringify(join(user, 'mine-on'))))
-    assert.equal(patch.includes('bundled-off'), false)
+    assert.equal(patch.includes('mine-off'), false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

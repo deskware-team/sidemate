@@ -115,14 +115,14 @@ describe('五种故障', { concurrency: 1 }, () => {
     assert.equal(events.some((one) => one.type === 'reply' && one.text.includes('好了')), true)
   })
 
-  test('连接断了：dsh 说是 TRANSPORT，说「模型连接中断」', { timeout: 120_000 }, async () => {
+  test('连接断了：dsh 说是 TRANSPORT，说「连不上模型服务」', { timeout: 120_000 }, async () => {
     const { end, events, calls, seconds } = await runFault('drop')
     assert.equal(end.status, 'error', JSON.stringify(events.map((one) => one.type)))
     const failure = events.find((one) => one.type === 'error')
     assert.equal(failure?.reason, 'network', JSON.stringify(failure))
     assert.equal(failure?.dshCode, 'TRANSPORT', JSON.stringify(failure))
     assert.equal(codeOf(failure), 'TRANSPORT')
-    assert.equal(stopText(failure, codeOf(failure)), '模型连接中断，已保存执行进度')
+    assert.equal(stopText(failure, codeOf(failure)), '连不上模型服务，已保存执行进度')
     // 1 次 + 重试 5 次
     assert.equal(calls, 6)
     assert.ok(seconds < 300, `${seconds} 秒`)

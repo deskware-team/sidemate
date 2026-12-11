@@ -42,7 +42,7 @@ test('指着网页：那边回的不是这个工具服务，说「连接失败�
   const result = await probeMcp({ url: site.url(), auth: { kind: 'none', name: '' } })
   assert.equal(result.ok, false)
   assert.equal(result.kind, 'other')
-  assert.equal(result.message, '连接失败 · Si110 错误')
+  assert.equal(result.message, '连接失败')
   assert.equal(JSON.stringify(result).includes(KEY), false)
 })
 
@@ -54,5 +54,5 @@ test('端口没人听：说「连接失败」，码是 Si601', async () => {
   const result = await probeMcp({ url, auth: { kind: 'none', name: '' } })
   assert.equal(result.ok, false)
   assert.equal(result.kind, 'network')
-  assert.equal(result.message, '连接失败 · Si601 错误')
+  assert.equal(result.message, '连接失败')
 })

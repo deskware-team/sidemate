@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { after } from 'node:test'
-import { abilityFiles, abilitiesForTask, readTools, webPatchYaml, withAbilities } from '../../app/abilities/launch.mjs'
+import { abilityFiles, abilitiesForTask, readTools, withAbilities } from '../../app/abilities/launch.mjs'
 import { saveMcp } from '../../app/abilities/mcp.mjs'
 import { importSkill, listSkills, setEnabled } from '../../app/abilities/skills.mjs'
 
@@ -77,7 +77,7 @@ function webText(files) {
 test('abilityFiles：目录都按 repo 和程序数据根算，开关和 mcp 分两个文件', () => {
   const files = abilityFiles({ repo: join('C:', 'repo'), deskRoot: join('C:', 'desk') })
   assert.equal(files.bundledDir, join('C:', 'repo', 'app', 'skills'))
-  assert.equal(files.recommendedDir, join('C:', 'repo', 'app', 'skills-recommended'))
+  assert.equal(files.recommendedDir, undefined, '「推荐」这一类 12-10 去掉了')
   assert.equal(files.userDir, join('C:', 'desk', 'skills'))
   assert.equal(files.stateFile, join('C:', 'desk', 'ability.json'))
   assert.equal(files.mcpFile, join('C:', 'desk', 'mcp.json'))
@@ -94,12 +94,13 @@ test('没有能力.json：自带和我加的技能都挂上，没有外部工具
   assert.deepEqual(out.env, {})
 })
 
-test('关掉一个技能后，它的目录不进补丁', () => {
+test('关掉一个自己装的技能后，它的目录不进补丁；自带的记了关也照挂（12-10：一直开）', () => {
   const { files, bundled, mine } = makeDesk()
+  setEnabled(files.stateFile, 'mine', 'mine-one', false)
   setEnabled(files.stateFile, 'bundled', 'bundled-one', false)
   const text = abilitiesForTask({ files, keyring: fakeKeyring() }).patchTexts.join('')
-  assert.equal(text.includes(JSON.stringify(bundled)), false, '关掉的技能不挂')
-  assert.equal(text.includes(JSON.stringify(mine)), true, '开着的照挂')
+  assert.equal(text.includes(JSON.stringify(mine)), false, '关掉的技能不挂')
+  assert.equal(text.includes(JSON.stringify(bundled)), true, '自带的关不掉')
 })
 
 test('外部工具：随会话参数交给 dsh，不进补丁也不进环境变量', () => {
@@ -128,53 +129,21 @@ test('外部工具：随会话参数交给 dsh，不进补丁也不进环境变�
   assert.deepEqual(out.mcpSecrets, [KEY_HEADER, KEY_QUERY])
 })
 
-test('联网搜索和读网页：没有 tools 字段 → 不放 tool-web 补丁', () => {
+test('联网搜索和读网页（12-11 并成一行、没有开关）：不放 tool-web 补丁，以前存下的 search / fetch: false 不再认', () => {
   const { files } = makeDesk()
+  assert.equal(webText(files).includes('tool-web'), false, '没有 tools 字段：dsh 原样都开')
+  writeToolsFile(files, { search: false, fetch: false })
+  assert.equal(webText(files).includes('tool-web'), false, '以前关掉过也照样开')
   const out = abilitiesForTask({ files, keyring: fakeKeyring() })
   assert.equal(out.patchTexts.length, 2, '技能补丁加拦本机/局域网的插件补丁')
-  assert.equal(out.patchTexts.join('').includes('tool-web'), false, '都开的时候不动 dsh 原来的行为')
 })
 
-test('联网搜索和读网页：开关都写 true → 同样不放补丁', () => {
-  const { files } = makeDesk()
-  writeToolsFile(files, { search: true, fetch: true })
-  const text = webText(files)
-  assert.equal(text.includes('tool-web'), false, '都开的时候不动 dsh 原来的行为')
-})
-
-test('联网搜索和读网页：没钥匙的事不用桌伴管，dsh 自己撤掉 web_search', () => {
-  const { files } = makeDesk()
-  writeToolsFile(files, { search: true, fetch: true })
-  const text = webText(files)
-  assert.equal(text.includes('tool-web'), false, '桌伴不再按钥匙改搜索开关')
-})
-
-test('联网搜索和读网页：关掉读网页 → 补丁里 fetch 是 false', () => {
-  const { files } = makeDesk()
-  writeToolsFile(files, { search: true, fetch: false })
-  const text = webText(files)
-  assert.equal(text.includes('- id: tool-web'), true)
-  assert.equal(text.includes('fetch: false'), true)
-  assert.equal(text.includes('search: true'), true)
-  assert.equal(text.includes('searchTimeoutMs: 60000'), true)
-})
-
-test('联网搜索 0.4.1 起没有开关：以前存下的 search: false 不认，读网页关了照样关', () => {
-  const { files } = makeDesk()
-  writeToolsFile(files, { search: false, fetch: false })
-  const text = webText(files)
-  assert.equal(text.includes('search: true'), true)
-  assert.equal(text.includes('fetch: false'), true)
-  assert.equal(text.includes('searchTimeoutMs: 60000'), true)
-})
-
-test('联网搜索和读网页：能力.json 坏了 → 当两个都开', () => {
+test('能力.json 坏了：当本机网络关着，不放 tool-web 补丁', () => {
   const { files } = makeDesk()
   mkdirSync(dirname(files.stateFile), { recursive: true })
   writeFileSync(files.stateFile, '{ 这不是 JSON', 'utf8')
-  assert.deepEqual(readTools(files.stateFile), { search: true, fetch: true, localNet: false })
-  const text = webText(files)
-  assert.equal(text.includes('tool-web'), false, '文件坏了当没记过开关')
+  assert.deepEqual(readTools(files.stateFile), { localNet: false })
+  assert.equal(webText(files).includes('tool-web'), false, '文件坏了当没记过开关')
 })
 
 test('允许访问本地网络：默认关着就挂拦本机/局域网的插件，打开了就不挂', () => {
@@ -199,21 +168,13 @@ test('能力.json 没有：照默认，不记日志（常事）；读坏了才�
   assert.equal(logs[0].includes('abilities web skipped'), true)
 })
 
-test('readTools：字段缺了就当开，文件没了也算开', () => {
+test('readTools：只认 localNet，字段缺了、文件没了都当关着', () => {
   const { files } = makeDesk()
-  writeToolsFile(files, { search: false })
-  assert.deepEqual(readTools(files.stateFile), { search: true, fetch: true, localNet: false })
-  assert.deepEqual(readTools(join(files.stateFile, '没这个文件')), { search: true, fetch: true, localNet: false })
-})
-
-test('webPatchYaml：都开返回空串，否则给一整段 tool-web 配置', () => {
-  assert.equal(webPatchYaml({ search: true, fetch: true }), '')
-  assert.equal(webPatchYaml({}), '')
-  const text = webPatchYaml({ search: false, fetch: true })
-  assert.equal(text.includes('- id: tool-web'), true)
-  assert.equal(text.includes('    search: false'), true)
-  assert.equal(text.includes('    fetch: true'), true)
-  assert.equal(text.includes('    searchTimeoutMs: 60000'), true)
+  writeToolsFile(files, { search: false, fetch: false })
+  assert.deepEqual(readTools(files.stateFile), { localNet: false })
+  writeToolsFile(files, { localNet: true })
+  assert.deepEqual(readTools(files.stateFile), { localNet: true })
+  assert.deepEqual(readTools(join(files.stateFile, '没这个文件')), { localNet: false })
 })
 
 test('withAbilities：能力的补丁排在模型补丁后面，环境变量合并，外部工具的服务表也合并', () => {

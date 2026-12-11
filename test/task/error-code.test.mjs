@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { codeFor, codeLine, codeOf, dshOutcome, errorCodeLine, errorText, httpOf, isCode, reasonForDsh, scrub, statusOf, stopText } from '../../app/task/codes.mjs'
 // 拼那一行、截 80 个字只写在 app/copy/line.mjs（唯一一份）
-import { codeTail, errorLineText, rawText } from '../../app/copy/line.mjs'
+import { errorTail, errorLineText, rawText } from '../../app/copy/line.mjs'
 import { createRunner } from '../../app/task/run.mjs'
 import { createTask, reduceTask } from '../../app/task/state.mjs'
 import { waitHead } from '../../app/task/wait.mjs'
@@ -46,11 +46,12 @@ test('reason 换码：桌伴自己查出来的有固定的码，模型服务回�
   assert.equal(httpOf('no number here'), 0)
 })
 
-test('停工那一行：停工那句 · Si 码 错误，原文（原文截到 80 个字，没有原文只到「错误」）', () => {
-  assert.equal(errorLineText('模型请求失败，已保存执行进度', 'Si429', 'Rate limit reached for requests'), '模型请求失败，已保存执行进度 · Si429 错误，Rate limit reached for requests')
-  assert.equal(errorLineText('干活的程序没起来', 'Si301'), '干活的程序没起来 · Si301 错误')
-  assert.equal(codeTail('Si301'), '· Si301 错误')
-  assert.equal(codeTail(''), '')
+test('停工那一行：只有停工那句，人话原话接在后面，码和英文原文不摆', () => {
+  assert.equal(errorLineText('模型请求失败，已保存执行进度', 'Si429', 'Rate limit reached for requests'), '模型请求失败，已保存执行进度')
+  assert.equal(errorLineText('干活的程序没起来', 'Si301'), '干活的程序没起来')
+  assert.equal(errorLineText('模型请求失败，已保存执行进度', 'Si429', '该模型当前访问量过大'), '模型请求失败，已保存执行进度：该模型当前访问量过大')
+  assert.equal(errorTail('Rate limit reached for requests'), '')
+  assert.equal(errorTail(''), '')
   // 截了的末尾补「…」，看得出后面还有；没截的不补
   const long = 'x'.repeat(200)
   assert.equal(rawText(long), `${'x'.repeat(80)}…`)
@@ -67,13 +68,13 @@ test('停工那一行：停工那句 · Si 码 错误，原文（原文截到 80
   assert.equal(isCode('Si999'), false)
 })
 
-test('码表里没有的 HTTP 码：照样写成 Si + 那个码，停下那句说「模型请求失败」，不落 Si901', () => {
+test('码表里没有的 HTTP 码：照样记成 Si + 那个码（只进日志），停下那句说「模型请求失败」，不落 Si901', () => {
   assert.equal(httpOf('418 I am a teapot'), 418)
   assert.equal(codeFor('other', '418 I am a teapot'), 'Si418')
   assert.equal(stopText({ reason: 'other', raw: '418 I am a teapot' }), '模型请求失败，已保存执行进度')
   assert.equal(
     errorLineText(stopText({ reason: 'other', raw: '418 I am a teapot' }), 'Si418', '418 I am a teapot'),
-    '模型请求失败，已保存执行进度 · Si418 错误，418 I am a teapot',
+    '模型请求失败，已保存执行进度',
   )
   // 码表里有的照旧用码表里的那个
   assert.equal(codeFor('other', 'status 413 request too large'), 'Si413')
@@ -84,24 +85,25 @@ test('停工那句：忙就是忙，事件点名了就用点名的', () => {
   assert.equal(stopText({ reason: 'busy' }), '模型忙，已保存执行进度')
   assert.equal(stopText({ reason: 'busy', biz: 1302 }), '模型忙，已保存执行进度')
   assert.equal(stopText({ reason: 'noreply' }), '模型响应超时，已保存执行进度')
-  assert.equal(stopText({ reason: 'badreply' }), '模型响应无效，已保存执行进度')
+  assert.equal(stopText({ reason: 'badreply' }), '模型回的内容不完整，已保存执行进度')
   assert.equal(stopText({ reason: 'locked', name: '周报.docx' }), '文件被锁定：周报.docx')
-  assert.equal(stopText({ reason: 'crash' }), '程序崩溃')
+  assert.equal(stopText({ reason: 'crash' }), '干活的程序意外退出了')
   // 事件里自带码表里的码就用它
   assert.equal(codeOf({ reason: 'other', code: 'Si206' }), 'Si206')
 })
 
-test('模型请求的错：dsh 的码和 HTTP 状态，显示成「停下那句 · dsh 码 状态，原文」', () => {
+test('模型请求的错：dsh 的码和 HTTP 状态只进日志，界面上只有停下那句', () => {
   const event = { type: 'error', reason: 'busy', dshCode: 'RATE_LIMIT', status: 429, raw: 'Too Many Requests' }
   assert.equal(codeOf(event), 'RATE_LIMIT 429')
   assert.equal(stopText(event, codeOf(event)), '模型忙，已保存执行进度')
-  assert.equal(codeTail(codeOf(event), event.raw), '· RATE_LIMIT 429')
+  // 横幅整行（停工那句 + 后面那截灰字）没有码，也没有英文原文
+  assert.equal(`${stopText(event, codeOf(event))}${errorTail(event.raw)}`, '模型忙，已保存执行进度')
   // 没有状态：就只有码
   assert.equal(codeOf({ dshCode: 'EMPTY_RESPONSE' }), 'EMPTY_RESPONSE')
   assert.equal(stopText({ dshCode: 'EMPTY_RESPONSE' }, 'EMPTY_RESPONSE'), '模型请求失败，已保存执行进度')
   // dsh 的各种码 → 停下那句
   assert.equal(stopText({ dshCode: 'AUTH', status: 401 }), '密钥无效')
-  assert.equal(stopText({ dshCode: 'TRANSPORT' }), '模型连接中断，已保存执行进度')
+  assert.equal(stopText({ dshCode: 'TRANSPORT' }), '连不上模型服务，已保存执行进度')
   assert.equal(stopText({ dshCode: 'TIMEOUT' }), '模型响应超时，已保存执行进度')
   assert.equal(stopText({ dshCode: 'SERVER', status: 503 }), '模型请求失败，已保存执行进度')
   assert.equal(stopText({ dshCode: 'MISSING_CREDENTIAL' }), '密钥未填写')
@@ -109,7 +111,7 @@ test('模型请求的错：dsh 的码和 HTTP 状态，显示成「停下那句 
   assert.equal(codeOf({ reason: 'crash' }), 'Si301')
 })
 
-test('模型请求的错：横幅上带的是 dsh 的码，后面那截灰字也照它拼', () => {
+test('模型请求的错：横幅数据里带着 dsh 的码（只进日志），横幅上没有码', () => {
   let state = createTask()
   state = { ...state, runId: 'r1', phase: 'working', round: 1 }
   const step = reduceTask(state, { type: 'error', reason: 'busy', dshCode: 'RATE_LIMIT', status: 429, raw: 'Too Many Requests', taskId: 'r1' })
@@ -119,7 +121,8 @@ test('模型请求的错：横幅上带的是 dsh 的码，后面那截灰字也
   assert.equal(item.code, 'RATE_LIMIT 429')
   const block = toTaskView(step.state, { root: '' }).banner
   assert.equal(block.code, 'RATE_LIMIT 429')
-  assert.equal(codeTail(block.code, block.raw), '· RATE_LIMIT 429')
+  assert.equal(errorTail(block.raw), '')
+  assert.ok(!/[A-Z_]{4,}( \d{3})?/.test(block.text + errorTail(block.raw)), '横幅上还有 dsh 码')
   // 日志里那一行：码、HTTP 状态、原文
   const line = errorCodeLine({ reason: 'busy', dshCode: 'RATE_LIMIT', status: 429, raw: 'Too Many Requests' })
   assert.equal(line.code, 'RATE_LIMIT 429')
@@ -143,7 +146,7 @@ test('日志那一行：码 + 哪一步 + 细节，HTTP 码、原文全文都记
 })
 
 // 界面那一行：停工那句，码和原文在后面那截灰字
-test('报错那行：停工那句 + 码 + 原文', () => {
+test('报错那行：只有停工那句，码不进横幅', () => {
   let state = createTask()
   state = { ...state, runId: 'r1', phase: 'working', round: 1 }
   const step = reduceTask(state, { type: 'error', reason: 'key', raw: '401 Unauthorized: Authentication Fails', taskId: 'r1' })
@@ -153,7 +156,41 @@ test('报错那行：停工那句 + 码 + 原文', () => {
   assert.equal(item.text, '密钥无效')
   assert.equal(item.code, 'Si401')
   assert.equal(item.raw, '401 Unauthorized: Authentication Fails')
-  // 页面不在对话流里画它，画成输入框上方的红色横幅（报错级）\n  const view = toTaskView(step.state, { root: '' })\n  assert.equal(view.blocks.some((one) => one.kind === 'error'), false)\n  const block = view.banner\n  assert.equal(block.level, 'block')\n  assert.equal(block.code, 'Si401')\n  assert.equal(codeTail(block.code, block.raw), '· Si401 错误，401 Unauthorized: Authentication Fails')
+  // 页面不在对话流里画它，画成输入框上方的红色横幅（报错级）
+  const view = toTaskView(step.state, { root: '' })
+  assert.equal(view.blocks.some((one) => one.kind === 'error'), false)
+  const block = view.banner
+  assert.equal(block.level, 'block')
+  assert.equal(block.code, 'Si401')
+  // 横幅整行（停工那句 + 后面那截灰字）没有码，英文原文也不摆
+  assert.equal(block.text + errorTail(block.raw), '密钥无效')
+})
+
+// 总的一条：几种典型停工，界面上（横幅整行）两种码都不许出现，日志那行照旧带着码
+test('界面上不出现码：只说人话；errorCodeLine 写日志的那行还带着码', () => {
+  const cases = [
+    ['忙（Si429）', { type: 'error', reason: 'busy', taskId: 'r1' }],
+    ['密钥（Si401，英文原文）', { type: 'error', reason: 'key', raw: '401 Unauthorized: Authentication Fails', taskId: 'r1' }],
+    ['没归上类（Si901）', { type: 'error', reason: 'other', taskId: 'r1' }],
+    ['带中文原文的 429（Si429）', { type: 'error', reason: 'busy', raw: '{"error":{"message":"该模型当前访问量过大"}}', taskId: 'r1' }],
+    ['带英文原文的 500（Si500）', { type: 'error', reason: 'server', raw: '500 Internal Server Error', taskId: 'r1' }],
+    ['dsh 的码（RATE_LIMIT 429）', { type: 'error', reason: 'busy', dshCode: 'RATE_LIMIT', status: 429, raw: 'Too Many Requests', taskId: 'r1' }],
+  ]
+  for (const [name, event] of cases) {
+    let state = createTask()
+    state = { ...state, runId: 'r1', phase: 'working', round: 1 }
+    const step = reduceTask(state, event)
+    const block = toTaskView(step.state, { root: '' }).banner
+    assert.ok(block, `${name}：没有横幅`)
+    // 横幅整行：停工那句 + 后面那截灰字
+    const line = block.text + errorTail(block.raw)
+    assert.ok(!/Si\d{3}/.test(line), `${name}：界面上还有 Si 码（${line}）`)
+    assert.ok(!/[A-Z_]{4,}( \d{3})?/.test(line), `${name}：界面上还有 dsh 码（${line}）`)
+    // 日志里那一行照旧带着码
+    const log = errorCodeLine(event)
+    assert.ok(log, `${name}：日志里没有 error-code 那一行`)
+    assert.match(log.code, /^(Si\d{3}|[A-Z][A-Z0-9_]*( \d{3})?)$/, `${name}：日志那行没有码`)
+  }
 })
 
 // 一份最简的壳：只够走到开工前那几步（模型算不通、任务文件夹建不起来）
@@ -202,7 +239,7 @@ test('不能在原件所在的文件夹里干活：真走到了算没归上类�
   await until(() => h.runner.view().phase === 'error')
   const block = h.runner.view().banner
   assert.equal(block.code, 'Si901')
-  assert.equal(block.text, '未知错误')
+  assert.equal(block.text, '这一步没做成，再试一次看看')
   assert.equal(isCode('Si205'), false)
   const line = h.seen.log.find(([event]) => event === 'error-code')
   assert.ok(line, '日志里没有 error-code 那一行')
@@ -210,16 +247,16 @@ test('不能在原件所在的文件夹里干活：真走到了算没归上类�
   assert.match(line[1].detail, /folder of the originals/)
 })
 
-test('界面上显示的报错都带 Si 码：粘贴、打开对话、装能力', () => {
-  // 停下那句照码表查，拼成「那句 · Si 码 错误」
-  assert.equal(errorText('Si702'), '图片格式不支持 · Si702 错误')
-  assert.equal(errorText('Si704'), '粘贴失败 · Si704 错误')
-  assert.equal(errorText('Si902'), '对话打开失败 · Si902 错误')
-  assert.equal(errorText('Si906'), '安装失败 · Si906 错误')
-  // 有原文的带原文（装能力失败的原因也当原文）
-  assert.equal(errorText('Si906', 'GitHub 连接失败'), '安装失败 · Si906 错误，GitHub 连接失败')
+test('界面上显示的报错只有那句：粘贴、打开对话、装能力', () => {
+  // 停下那句照码表查；码不进这一行
+  assert.equal(errorText('Si702'), '图片格式不支持')
+  assert.equal(errorText('Si704'), '粘贴失败')
+  assert.equal(errorText('Si902'), '对话打开失败')
+  assert.equal(errorText('Si906'), '安装失败')
+  // 有人话原话的接在后面（装能力失败的原因也当原话）
+  assert.equal(errorText('Si906', 'GitHub 连接失败'), '安装失败：GitHub 连接失败')
   // 码表里没有的码：停下那句说「模型请求失败」
-  assert.equal(errorText('Si418'), '模型请求失败，已保存执行进度 · Si418 错误')
+  assert.equal(errorText('Si418'), '模型请求失败，已保存执行进度')
   assert.equal(errorText(''), '')
 })
 
@@ -241,7 +278,7 @@ test('输入框上方那一条：报错和提示都有时只给报错；提示�
   // 这一轮又停了：只给报错
   const stopped = reduceTask(state, { type: 'error', reason: 'crash', taskId: 'n1' }).state
   const banner = toTaskView(stopped).banner
-  assert.deepEqual([banner.level, banner.text, banner.code], ['block', '程序崩溃', 'Si301'])
+  assert.deepEqual([banner.level, banner.text, banner.code], ['block', '干活的程序意外退出了', 'Si301'])
   // 点重来：横幅和提示都收起
   const again = reduceTask(stopped, { type: 'retry', runId: 'n2' }).state
   assert.equal(toTaskView(again).banner, null)
@@ -256,7 +293,7 @@ test('dsh 给了失败那一行：HTTP 状态只信它给的，没有就是 0（
   const event = { reason: 'network', dshCode: failure.code, status: statusOf(failure, ''), raw: failure.message }
   assert.equal(event.status, 0)
   assert.equal(codeOf(event), 'TRANSPORT')
-  assert.equal(stopText(event), '模型连接中断，已保存执行进度')
+  assert.equal(stopText(event), '连不上模型服务，已保存执行进度')
   const line = errorCodeLine(event)
   assert.equal(line.code, 'TRANSPORT')
   assert.equal(line.http, undefined, '没有 HTTP 状态就不写')

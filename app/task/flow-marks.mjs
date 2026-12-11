@@ -15,6 +15,14 @@ export function markedReplies(blocks, phase) {
   return out
 }
 
+// 「本回答由 AI 生成……」那句只挂在最近做完的那段回答下面（0.5：不用每轮都挂一遍）。
+// 前几轮的那一行只留「记住了」「问了谁」的小图标（有才留）。marks 是 markedReplies 的结果，没有返回 -1
+export function latestMark(marks) {
+  let out = -1
+  for (const index of marks || []) if (index > out) out = index
+  return out
+}
+
 // 我说的话：超过这么多行、这么多字就折起来（打字、输入法上屏的长文字不会变成小签）
 export const LONG_LINES = 12
 export const LONG_CHARS = 600

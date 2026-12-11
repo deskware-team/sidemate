@@ -7,12 +7,31 @@ import { appPaths } from '../paths.mjs'
 import { pendingFiles } from './pending.mjs'
 import { chipNote, whyText } from './skipped.mjs'
 import { t } from '../copy/copy.mjs'
-// 静了多久算「没动静」：跟后台报 pulse 的那个数一致
-import { QUIET_MS } from '../dsh/pulse.mjs'
+import { workLine } from './status-kind.mjs'
+import { sideView } from './side-view.mjs'
+import { letterOf } from '../bots/materials.mjs'
+import { dayText } from '../settings/day.mjs'
+import { grantWhat } from './grants.mjs'
+import { ASK_KIND, askBlock } from './ask-card.mjs'
 
 
 // 图片的扩展名：小签带缩略图、第二行写「图片」
 const IMAGE_EXT = /\.(png|jpe?g|webp)$/i
+
+// 空对话里摆的那几句：0.4 那种任务只有新用户第一次摆三个例子；
+// 0.5 每个 bot 的对话空着（头一回、清空以后）都摆：它是谁，默认的两个（照 id 认）再加它自己的几个例子。
+// 自己建的（含 12-10 以前照「＋」里现成伙伴建的）不摆例子，名字下面一行灰字告诉用户怎么开头（12-10 r5：原来只有名字，不知道说什么）
+const DESK_EXAMPLES = ['starter.news', 'starter.word', 'starter.ppt']
+export function examplesOf(bot) {
+  if (bot.id === 'desk') return DESK_EXAMPLES.map((one) => t(one))
+  return bot.id === 'news' ? [t('starter.bots.news.a'), t('starter.bots.news.b'), t('starter.bots.news.c')] : []
+}
+function starterOf(state, options, bot) {
+  if (state.phase !== 'empty' || state.flow.length || state.files.length) return null
+  if (!bot) return options.starter === true ? { title: t('starter.title'), items: DESK_EXAMPLES.map((one) => t(one)) } : null
+  const items = examplesOf(bot)
+  return { name: bot.name, color: bot.color || '', title: t(items.length ? 'starter.title' : 'starter.own'), items }
+}
 
 // 原始事件流给测试和日志看：只有四个字段，形状不变
 const publicItem = (one) => ({
@@ -32,7 +51,8 @@ function tagOf(entry, lock) {
   return {
     path: entry.path,
     name: entry.name,
-    label: fitName(entry.name, 16),
+    // 整个名字：页面按签的宽度省（保留扩展名，./name-view.js），停上去看全名。原来按 16 个字宽截，「关于召…知.docx」两份分不清
+    label: entry.name,
     kind,
     sub: why || (kind === 'text' ? (entry.sub || '') : kind === 'image' ? t('tag.image') : ''),
     thumb: kind === 'image',
@@ -51,12 +71,19 @@ function cardOf(c, newer = false, exists = () => true) {
   // 卡的标题：新写出来的写「文件生成」，交过以后又改了的写「文件变动」，停下时已经写出来的写「没做完」
   const kind = CARD_TITLE[c.kind] ? c.kind : 'made'
   const title = t(CARD_TITLE[kind])
+  const path = newer && c.keep && exists(c.keep) ? c.keep : c.to
   return {
     id: c.id,
+    // 0.5 成品卡（12-08 定稿）：上面一行文件名（页面按宽度省、留扩展名），下面一行「点击预览」；停下时写出来的半截写「没做完」
     name: c.name,
-    // 标题是「文件生成」/「文件变动」；文件名单独一行
+    // 文件已经不在了（删了、挪走了）：第二行写这个，卡上不出下载钮（12-10 r5：原来照样写「点击预览」、点下载照样弹框）
+    sub: !exists(path) ? t('output.gone') : kind === 'partial' ? title : t('output.tap'),
+    gone: !exists(path),
+    // 后来又出过同名的新版、这张开的是当时拷下的那一版：第二行后面挂个小字「历史版本」，别当成改失败了
+    older: path !== c.to ? { text: t('output.older'), tip: t('output.olderTip') } : null,
+    // 「文件生成」/「文件变动」：卡上不写了，右键菜单、日志、测试照旧看它
     label: title,
-    path: newer && c.keep && exists(c.keep) ? c.keep : c.to,
+    path,
     line: pages ? `${fitName(c.name, 30)} · ${pages}` : fitName(c.name, 30),
     old: !!c.old,
     round: c.round,
@@ -86,7 +113,7 @@ function filesOf(files, options = {}) {
     const there = typeof options.exists === 'function' ? options.exists(path) === true : true
     return {
       name,
-      label: fitName(name, 16),
+      label: name,
       path,
       kind,
       thumb: kind === 'image',
@@ -102,7 +129,7 @@ function filesOf(files, options = {}) {
 const FILE_ACTIONS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor'])
 
 // 命令要做的事认得出来（app/dsh/permission.mjs 的 commandGist）：删除 / 改动 / 运行 哪个文件
-const GIST = { delete: 'perm.delete', change: 'perm.change', run: 'perm.launch' }
+const GIST = { delete: 'perm.delete', trash: 'perm.trash', change: 'perm.change', run: 'perm.launch' }
 function gistOf(p) {
   const files = Array.isArray(p.files) ? p.files.filter((f) => typeof f === 'string' && f) : []
   if (!GIST[p.act] || !files.length) return ''
@@ -112,7 +139,8 @@ function gistOf(p) {
 }
 
 // 权限卡：先一句人话（写文件的工具：要写入哪个文件；跑命令的：删除 / 改动 / 运行什么，认不出就「要执行命令」），
-// 第二行是模型自己给的理由（有才显示），跑命令的整段命令收在能展开的一块里，写共几行
+// 第二行是模型自己给的理由（有才显示），跑命令的整段命令收在能展开的一块里，写共几行。
+// 能长期放行的（./grants.mjs 的 grantScope，主进程算好带来的 grant）多一个钮，keep 是钮下面那行小字和悬停看的全路径
 function permissionOf(one) {
   const p = one && typeof one === 'object' ? one : {}
   const action = typeof p.action === 'string' ? p.action : ''
@@ -123,12 +151,14 @@ function permissionOf(one) {
   const command = file ? '' : target
   const text = file ? `${verb}${where}${target}` : gistOf(p) || verb
   const reason = typeof p.justification === 'string' ? p.justification : ''
+  const grant = p.grant && typeof p.grant === 'object' ? p.grant : null
   return {
     id: typeof p.id === 'string' ? p.id : '',
     text,
     reason: reason ? t('perm.reason', { reason }) : '',
     command,
     more: command ? t('perm.lines', { count: command.split(/\r?\n/).length }) : '',
+    keep: grant ? { note: t('perm.keepNote', { what: grantWhat(grant), tab: t('side.activity') }), full: grant.folder || grant.program || '' } : null,
   }
 }
 
@@ -142,50 +172,73 @@ function blocksOf(state, cards, options = {}) {
     byRound.set(card.round, list)
   }
   const blocks = []
+  // 提问卡（./ask-card.mjs）：只有最后一张、没答过、不在干活时能点
+  const lastAsk = items.findLastIndex((one) => one.kind === ASK_KIND)
   for (const [index, one] of items.entries()) {
-    if (one.kind === 'user') blocks.push({ kind: 'user', round: one.round, text: one.text, files: filesOf(one.files, options) })
+    if (one.kind === 'user') blocks.push({ kind: 'user', round: one.round, text: one.text, files: filesOf(one.files, options), at: Number(one.at) || 0, ...(one.from ? { from: t('flow.mailFrom', { name: one.from }) } : {}) })
     else if (one.kind === 'steer') {
       // 「已发送，正在等待模型响应」只在还没回音时写：模型在这句后面说了话、或者这一轮干完了，就不写了
       const answered = state.phase !== 'working' || items.slice(index + 1).some((next) => next.kind === 'reply')
       blocks.push({ kind: 'steer', round: one.round, text: one.text, status: answered ? '' : one.status || '', files: filesOf(one.files, options) })
     }
     else if (one.kind === 'reply') blocks.push({ kind: 'reply', round: one.round, text: one.text })
-    else if (one.kind === 'note') blocks.push({ kind: 'note', round: one.round, text: one.text, buttons: one.buttons || [] })
+    else if (one.kind === 'note') blocks.push({ kind: 'note', round: one.round, text: one.text, buttons: one.buttons || [], ...(one.quiet ? { quiet: true } : {}) })
     else if (one.kind === 'wait') blocks.push({ kind: 'wait', round: one.round, text: one.text, until: one.until || 0, head: one.head || '', tail: one.tail || '', buttons: one.buttons || [] })
     else if (one.kind === 'install') blocks.push(installBlockOf(one, state.phase === 'working'))
     else if (one.kind === 'permission') blocks.push({ kind: 'permission', round: one.round, permission: permissionOf(one.permission) })
+    else if (one.kind === ASK_KIND) blocks.push(askBlock(one, index === lastAsk && !one.card.answered && state.phase !== 'working'))
     // 停工那一行不在流里画：画成输入框上方的横幅（bannerOf）
   }
-  // 产出卡跟在它那一轮的最后一块后面
+  // 产出卡跟在它那一轮的最后一块后面；那一块是提问卡的话，提问卡挪到成品卡、网页卡后面（问的是下一步，挨着输入框）
   const out = []
   for (let i = 0; i < blocks.length; i++) {
     const one = blocks[i]
-    out.push(one)
     const next = blocks[i + 1]
-    if (one.round == null) continue
-    if (next && next.round === one.round) continue
-    for (const card of byRound.get(one.round) || []) out.push({ kind: 'card', round: one.round, card })
+    const last = one.round != null && !(next && next.round === one.round)
+    if (!last || one.kind !== 'ask') out.push(one)
+    if (!last) continue
+    // 成品卡左边写文件类型的字母（W、X、P…），跟右边面板资料列表一个样子
+    for (const card of byRound.get(one.round) || []) out.push({ kind: 'card', round: one.round, card: { ...card, letter: letterOf(card.name || card.path || '') } })
+    // 这一轮用过内置浏览器：最后挂一张网页卡（做完才出，点了在内置浏览器里看那一页）
+    const web = (state.webCards || {})[one.round]
+    if (web) out.push({ kind: 'web', round: one.round, web: { ...web, tip: t('webCard.view'), moreText: web.more > 0 ? t('webCard.more', { n: web.more }) : '' } })
+    if (one.kind === 'ask') out.push(one)
   }
   // 干活中：最下面一行，干完就没了。正在等重试的时候，那行等待就是它，两行不同时出现
   const waiting = items.some((one) => one.kind === 'wait')
-  if (state.phase === 'working' && !waiting) out.push(workingOf(state))
-  return out
+  // 权限卡挂着：是在等用户点，状态行写「等你确认」而不是「思考中」（12-10 王老板 P1-5：看着「思考中」干等了 301 秒）
+  const confirming = items.some((one) => one.kind === 'permission')
+  if (state.phase === 'working' && !waiting) out.push(confirming ? { kind: 'working', round: state.round, text: t('perm.wait') } : workingOf(state))
+  return markDays(out, Number(options.now) || Date.now())
 }
 
-// 状态区那一行只说一种状态，不带计时：
-// 等待模型响应 St101 / 思考中 St102 / 执行中 St103（模型在写、认不出在干什么）/ 调工具和壳自己的步骤直接写在干什么（St2xx）。
-// 静了 20 秒以上：「还需要更长时间」「等待模型响应」每 30 秒换一次，quiet 是开始静下来的那一刻，页面自己换
-// 前面一直有个小转圈（页面画）。：这一轮模型已经出了字（回话正一个字一个字冒），
-// 等回话、在想、在写、没动静都不再写字，只留转圈；去调工具、壳自己在拷文件时照样写在干什么
-const PULSE_CODE = { wait: 'St101', think: 'St102', write: 'St103' }
+// 对话按天分隔：bot 的对话一直留着（新闻 bot 每天一期），往上翻得知道是哪天的。
+// 每天第一句（用户说的、别的 bot 和定时任务的来信）带上 day：「今天」「昨天」「12 月 5 日」，页面在它上面画一条。
+// 全是今天说的就一条都不标（一天之内的对话不用分）；没记时间的（很老的记录）不标
+export function markDays(blocks, now = Date.now()) {
+  const keyOf = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}` }
+  const dated = blocks.filter((one) => one.kind === 'user' && one.at > 0)
+  const today = keyOf(now)
+  if (!dated.length || dated.every((one) => keyOf(one.at) === today)) return blocks
+  const back = new Date(now)
+  back.setDate(back.getDate() - 1)
+  const yesterday = keyOf(back.getTime())
+  let last = ''
+  return blocks.map((one) => {
+    if (one.kind !== 'user' || !(one.at > 0)) return one
+    const key = keyOf(one.at)
+    if (key === last) return one
+    last = key
+    const day = key === today ? t('history.today') : key === yesterday ? t('history.yesterday') : dayText(one.at, { now })
+    return { ...one, day }
+  })
+}
+
+// 状态区那一行只说一种状态，不带计时。0.5 起只说四类：思考中、搜索中、读文件中、写文件中（./status-kind.mjs 归类）。
+// 只有调工具、壳自己在拷文件时照它在干什么归类；等回话、在想、在写回答（出没出过字都一样）、静了好一会儿一律「思考中」。
+// 干活中这一行一直有字：原来出过字以后只留小脑袋，一轮里 75-80% 的时间没有字，看不出它在干嘛（12-09 测试）
 function workingOf(state) {
-  const base = { kind: 'working', round: state.round, quiet: 0 }
-  const spoke = state.flow.some((one) => one.kind === 'reply' && one.round === state.round && one.text)
-  if (spoke) return { ...base, text: state.step && !state.quietSince && (state.pulse === 'tool' || !state.pulse) ? state.step : '' }
-  if (state.quietSince) return { ...base, text: t('St104'), quiet: state.quietSince + QUIET_MS }
-  if (PULSE_CODE[state.pulse]) return { ...base, text: t(PULSE_CODE[state.pulse]) }
-  if (state.step) return { ...base, text: state.step }
-  return { ...base, text: t(state.pulse === 'tool' ? 'St103' : 'St101') }
+  return { kind: 'working', round: state.round, text: workLine(state) }
 }
 
 // 输入框上方那句话：还没发出去的图、扫描的 PDF，现在的模型看不了内容。
@@ -226,6 +279,24 @@ function inputOf(phase) {
   return { mode: 'continue', hint, button: 'send', canSend: true, focus: false }
 }
 
+// bot 这一轮问了哪些同事、记下了什么 → { 轮次: { asked: '问了新闻、公文', remembered: '记住了关于你的事' } }
+function notesOf(notes) {
+  const out = {}
+  for (const [round, one] of Object.entries(notes || {})) {
+    // 「问了谁」那个小图标 12-08 去掉了，只留「记住了」
+    const remembered = (one.remembered || []).map((key) => t(key === 'user' ? 'flow.rememberedUser' : 'flow.rememberedSelf')).join('；')
+    if (remembered) out[round] = { remembered }
+  }
+  return out
+}
+
+// 「要登录」（app/task/bot-asks.mjs 给的）→ 页面要的字；在干活、什么都没有就是 null
+function asksOf(asks, phase) {
+  if (!asks || phase === 'working') return null
+  const one = asks.login
+  return one ? { login: { text: one.going ? t('flow.loginGoing') : t('flow.loginAsk', { site: one.site }), going: one.going === true, go: t('flow.loginGo'), skip: t('flow.loginSkip') } } : null
+}
+
 // 卡二只认这个形状，页面上每个字都从这里出
 export function toTaskView(state, options = {}) {
   const root = options.root || ''
@@ -254,6 +325,11 @@ export function toTaskView(state, options = {}) {
   // 拦着：现在的模型看不了图，而这几份还没发出去：发送钮灰着，回车也发不出去
   const input = inputOf(phase)
   if (remind && remind.block) input.canSend = false
+  // 0.5 起一个 bot 一段对话：胶囊上写现在这个 bot 的名字（带它的颜色），点开是切换列表；
+  // 右上那个钮是「清空对话」（在干活时灰着：干到一半不能清）
+  const bots = Array.isArray(options.bots) ? options.bots : null
+  const bot = bots ? bots.find((one) => one.current) || null : null
+  if (bot) path = { ...path, text: bot.name }
   return {
     phase,
     title: t('sidemate'),
@@ -269,13 +345,30 @@ export function toTaskView(state, options = {}) {
         allTasks: typeof options.allTasks === 'string' ? options.allTasks : '',
       },
       newTask: t('top.newTask'),
+      // 伙伴列表（0.4 那种没有）：左边一排头像，一个伙伴一个；say 是状态一变它旁边冒的那句
+      bots: bots ? bots.map((one) => ({ id: one.id, name: one.name, color: one.color, about: one.about || '', current: one.current === true, status: one.status || '', say: one.say || '' })) : null,
+      bot: bot ? { id: bot.id, name: bot.name, color: bot.color } : null,
+      // 顶栏右边那个面板图标停上去的提示（只有 bot 有面板）
+      sideTip: bot ? t('top.side') : '',
+      // 它的浏览器（学 Grok Bot 那三层：状态、看一眼、接管）：平时不露；浏览器起着才露一个小图标，
+      // 它在干活时点亮（busy）；点了单开浏览器窗口看。接管走对话里「要登录」那张卡、或者窗口里的「我来」
+      browser: bot && options.browser?.on === true
+        ? { busy: phase === 'working', tip: t(phase === 'working' ? 'top.browserBusy' : 'top.browser') }
+        : null,
+      // 侧栏左上角齿轮（只有伙伴有）：改名字和颜色那个小框的字；palette 是能挑的颜色
+      menu: bot ? { edit: t('top.editBot'), save: t('top.editSave'), cancel: t('top.editCancel'), namePlaceholder: t('top.newBotName') } : null,
+      palette: bot && Array.isArray(options.palette) ? options.palette : [],
     },
+    // 右边那块面板（只有 bot 有；没开是 null），算法在 ./side-view.mjs
+    side: bot ? sideView(options.side) : null,
+    // 每一轮回答下面灰字右边的两个小图标：停上去看的那句（没有就不挂）
+    roundNotes: notesOf(state.roundNotes),
+    // bot 这一轮做完给的：对话最后的「要登录」卡（干活时不摆）
+    asks: asksOf(options.asks, state.phase),
     tags,
     remind,
-    // 新用户第一次打开、对话还空着：几个能点的例子，点了填进输入框（不替用户发）
-    starter: options.starter === true && phase === 'empty' && !state.flow.length && !state.files.length
-      ? { title: t('starter.title'), items: [t('starter.news'), t('starter.word'), t('starter.ppt')] }
-      : null,
+    // 对话还空着：几个能点的例子，点了填进输入框（不替用户发）
+    starter: starterOf(state, options, bot),
     // 输入框上方那一条：报错横幅或提示
     banner: bannerOf(state),
     flow: state.flow.map(publicItem),
@@ -286,7 +379,7 @@ export function toTaskView(state, options = {}) {
     labels: {
       addFile: t('input.fileLabel'), send: t('input.send'), stop: t('input.stop'), latest: t('flow.latest'), aiLabel: t('flow.aiLabel'),
       // 只挂了文件不打字时替用户发的那句；长消息折起来的「展开」「收起」
-      filesOnly: t('input.filesOnly'), unfold: t('flow.unfold'), fold: t('flow.fold'),
+      filesOnly: t('input.filesOnly'), unfold: t('flow.unfold'), fold: t('flow.fold'), download: t('output.download'),
       continue: t('input.continueLabel'),
       reveal: t('output.reveal'), saveAs: t('output.saveAs'), retry: t('output.retry'),
       settings: t('desk.goSettings'), newTask: t('top.newTask'),
@@ -298,9 +391,8 @@ export function toTaskView(state, options = {}) {
       installTitle: t('install.title'), installName: t('install.name'),
       installFrom: t('install.from'), installDoes: t('install.does'),
       installYes: t('install.yes'), installNo: t('install.no'),
-      // 权限卡：标题和三个按钮
-      permTitle: t('perm.title'), permOnce: t('perm.once'), permAlways: t('perm.always'), permReject: t('perm.reject'),
-      permAlwaysNote: t('perm.alwaysNote', { always: t('perm.always') }),
+      // 权限卡：标题和按钮（「以后这类都允许」只有能长期放行的卡上才有，下面那行小字跟着卡走：permissionOf 的 keep）
+      permTitle: t('perm.title'), permOnce: t('perm.once'), permKeep: t('perm.keep'), permReject: t('perm.reject'),
     },
   }
 }

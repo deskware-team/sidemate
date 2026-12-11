@@ -16,26 +16,25 @@ export function abilityFiles({ repo, deskRoot } = {}) {
   const paths = appPaths(d)
   return {
     bundledDir: join(r, 'app', 'skills'),
-    recommendedDir: join(r, 'app', 'skills-recommended'),
     userDir: paths.skills,
     stateFile: paths.ability,
     mcpFile: paths.mcp,
   }
 }
 
-// 读网页的开关存在 ability.json 的 tools 字段里，「允许访问本地网络」那个开关也在那儿（默认关）。
-// 联网搜索 0.4.1 起没有开关：有 DeepSeek 密钥或登了通行证就能搜，走哪家跟着默认模型
-// （app/models/sidepass.mjs 的 searchRoute）；以前存下的 search: false 不再认。
-// 没有这个字段、字段缺了、文件坏了都当读网页开着、本机网络关着（跟没记过开关一样）。
+// 「允许访问本地网络」那个开关存在 ability.json 的 tools 字段里（默认关）。
+// 联网搜索（0.4.1 起）和读网页（0.5 起，12-11 把联网几行并成一行）都没有开关：dsh 原样就是都开，
+// 有 DeepSeek 密钥或登了通行证就能搜，走哪家跟着默认模型（app/models/sidepass.mjs 的 searchRoute）；
+// 以前存下的 search / fetch: false 不再认，tool-web 那一行不再写补丁。
+// 没有这个字段、字段缺了、文件坏了都当本机网络关着（跟没记过开关一样）。
 // 读不出文件时叫一下 onError（带一句不带钥匙的日志），但不让任务起不来。
 export function readTools(file, onError) {
-  const out = { search: true, fetch: true, localNet: false }
+  const out = { localNet: false }
   try {
     if (typeof file !== 'string' || file === '') return out
     const data = JSON.parse(readFileSync(file, 'utf8'))
     const tools = data && typeof data === 'object' ? data.tools : null
     if (!tools || typeof tools !== 'object') return out
-    if (typeof tools.fetch === 'boolean') out.fetch = tools.fetch
     if (typeof tools.localNet === 'boolean') out.localNet = tools.localNet
     return out
   } catch (error) {
@@ -44,29 +43,11 @@ export function readTools(file, onError) {
   }
 }
 
-// 联网搜索/读网页交给 dsh 的补丁：两个都开时什么都不放（dsh 原样就是都开）。
-// 要放的时候重写 tool-web 这一行的 config——整个 config 换掉、不合并，
-// 所以 dsh 那行里的 searchTimeoutMs: 60000 要照抄上，不然搜索的时限就掉回 30 秒。
-export function webPatchYaml(tools = {}) {
-  const search = tools?.search === false ? false : true
-  const fetch = tools?.fetch === false ? false : true
-  if (search && fetch) return ''
-  return [
-    '- id: tool-web',
-    '  config:',
-    `    search: ${search}`,
-    `    fetch: ${fetch}`,
-    '    searchTimeoutMs: 60000',
-    '',
-  ].join('\n')
-}
-
-// 算这一轮任务要交给 dsh 的能力：技能补丁在前、联网搜索/读网页补丁最后，
+// 算这一轮任务要交给 dsh 的能力：技能补丁在前、本地网络补丁最后，
 // 外部工具服务不进补丁，按 ACP 原生做法放在 mcpServers 里随会话参数传。
 // 任何一步出错都不能让任务起不来：技能那步出错就不放技能补丁，
 // 外部工具那步出错就不带外部工具服务，各记一句不带钥匙的日志。
-// 联网搜索要不要挂由 dsh 自己定：没有 DeepSeek 凭据时，dsh 会把 web_search 从那一次请求里撤掉，
-// 这里只管用户在「能力」页上的开关（关掉搜索或读网页时才写 tool-web 那一行）。
+// 联网搜索要不要挂由 dsh 自己定：没有 DeepSeek 凭据时，dsh 会把 web_search 从那一次请求里撤掉。
 export function abilitiesForTask({ files, keyring, log } = {}) {
   const say = typeof log === 'function' ? log : () => {}
   const patchTexts = []
@@ -93,8 +74,6 @@ export function abilitiesForTask({ files, keyring, log } = {}) {
   try {
     // 没有 ability.json 是常事（没动过开关，照默认）：不记；读坏了才记一行
     const tools = readTools(files?.stateFile, (error) => { if (error?.code !== 'ENOENT') say(`abilities web skipped: ${String(error?.message || error)}`) })
-    const text = webPatchYaml({ search: tools.search, fetch: tools.fetch })
-    if (text !== '') patchTexts.push(text)
     // 「允许访问本地网络」默认关：关着就挂上拦本机/局域网的插件（app/dsh/local-net.mjs），
     // 用户打开那个开关就不挂，那时本机和局域网里的网页是可以读的。
     if (tools.localNet !== true) patchTexts.push(localNetPatchYaml())

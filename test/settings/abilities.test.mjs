@@ -1,5 +1,5 @@
 // 「能力」页的纯逻辑：小标、第二行字、tools / mcpStatus 的读写、弹窗表单跟条目怎么换、
-// 「存下」什么时候能点。存取走临时目录里的 ~/桌伴/能力.json，跟 test/settings/news.test.mjs 那一套。
+// 「存下」什么时候能点。存取走临时目录里的 ~/桌伴/能力.json。
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,10 +8,9 @@ import test from 'node:test'
 import { dayText } from '../../app/settings/day.mjs'
 
 import {
-  BUNDLED_DISPLAY,
   MCP_EMPTY_TEXT,
   PROVENANCE_FILE_NAME,
-  RECOMMENDED_DISPLAY,
+  SKILLS_EMPTY_TEXT,
   abilitiesPaths,
   abilitiesView,
   allowedRepoUrl,
@@ -33,17 +32,16 @@ import {
   serverFromForm,
   setMcpEnabled,
   setSkillEnabled,
-  skillBadge,
   skillRows,
   toolRows,
 } from '../../app/settings/abilities.mjs'
 import { loadMcp } from '../../app/abilities/mcp.mjs'
 
-// 搭一个临时桌伴根：能力.json 和三种来历的技能目录都落在里面
+// 搭一个临时桌伴根：能力.json 和两种来历的技能目录都落在里面
 function stage() {
   const root = mkdtempSync(join(tmpdir(), 'sidemate-settings-ab-'))
   const paths = abilitiesPaths(root, join(root, 'repo'))
-  for (const dir of [paths.bundledDir, paths.recommendedDir, paths.userDir, join(root, 'incoming')]) {
+  for (const dir of [paths.bundledDir, paths.userDir, join(root, 'incoming')]) {
     mkdirSync(dir, { recursive: true })
   }
   return { root, ...paths, done: () => rmSync(root, { recursive: true, force: true }) }
@@ -75,19 +73,26 @@ function fakeKeyring() {
   }
 }
 
-test('路径：状态在 ability.json，工具服务在 mcp.json，三种技能目录跟任务壳那套算法一致', () => {
+test('路径：状态在 ability.json，工具服务在 mcp.json，技能目录跟任务壳那套算法一致（「推荐」12-10 去掉了）', () => {
   const paths = abilitiesPaths(join('C:', '桌'), join('C:', '仓'))
   assert.equal(paths.stateFile, join(join('C:', '桌'), 'ability.json'))
   assert.equal(paths.mcpFile, join(join('C:', '桌'), 'mcp.json'))
   assert.equal(paths.bundledDir, join(join('C:', '仓'), 'app', 'skills'))
-  assert.equal(paths.recommendedDir, join(join('C:', '仓'), 'app', 'skills-recommended'))
+  assert.equal(paths.recommendedDir, undefined)
   assert.equal(paths.userDir, join(join('C:', '桌'), 'skills'))
 })
 
-test('来历小标：自带和我加的是纸底，推荐是红边', () => {
-  assert.deepEqual(skillBadge('bundled'), { text: '内置', kind: 'bg' })
-  assert.deepEqual(skillBadge('mine'), { text: '自定义', kind: 'bg' })
-  assert.deepEqual(skillBadge('recommended'), { text: '推荐', kind: 'line' })
+test('自带的技能关不掉：开关只认用户自己装的，自带的记不进去（12-10）', () => {
+  const s = stage()
+  try {
+    setSkillEnabled(s.stateFile, 'bundled', 'sidemate-writing', false)
+    setSkillEnabled(s.stateFile, 'recommended', 'sidemate-diagram', false)
+    assert.throws(() => readFileSync(s.stateFile, 'utf8'), /ENOENT/, '自带的开关一个字都不写')
+    setSkillEnabled(s.stateFile, 'mine', 'week-report', false)
+    assert.deepEqual(JSON.parse(readFileSync(s.stateFile, 'utf8')).skills, { 'mine:week-report': false })
+  } finally {
+    s.done()
+  }
 })
 
 test('导入日期写成「导入于 11 月 12 日」：跟设置窗别处同一种写法（P2-4），不是今年的带年', () => {
@@ -240,90 +245,46 @@ test('origin.json 不可信：地址不是 GitHub、字段类型不对，都当�
   }
 })
 
-test('技能行：名字、小标、第二行字、删按钮和开关', () => {
+test('技能行：只列用户自己装的（名字、第二行字、删按钮和开关），自带的不列', () => {
   const s = stage()
   try {
     makeSkill(s.bundledDir, 'word-count', '数字数', '数一份文件有多少字')
-    makeSkill(s.recommendedDir, 'flow-chart', '画流程图', '画流程图、时间线')
     const mine = makeSkill(s.userDir, 'week-report', '周报写法', '照老规矩写周报')
     const rows = skillRows(
       [
         { id: 'word-count', source: 'bundled', name: '数字数', description: '数一份文件有多少字', enabled: true, dir: join(s.bundledDir, 'word-count') },
-        { id: 'flow-chart', source: 'recommended', name: '画流程图', description: '画流程图、时间线', enabled: false, dir: join(s.recommendedDir, 'flow-chart') },
-        { id: 'week-report', source: 'mine', name: '周报写法', description: '照老规矩写周报', enabled: true, dir: mine },
+        { id: 'flow-chart', source: 'recommended', name: '画流程图', description: '画流程图、时间线', enabled: true, dir: 'x' },
+        { id: 'week-report', source: 'mine', name: '周报写法', description: '照老规矩写周报', enabled: false, dir: mine },
       ],
     )
-    assert.equal(rows[0].badge.text, '内置')
-    assert.equal(rows[0].note, '数一份文件有多少字')
-    assert.deepEqual(rows[0].buttons, [])
-    assert.equal(rows[1].badge.kind, 'line')
-    assert.equal(rows[1].enabled, false)
-    assert.equal(rows[2].removable, true)
-    assert.deepEqual(rows[2].buttons, [{ id: 'remove', label: '删除' }])
-    // 我加的第二行是 SKILL.md 的修改日期
+    assert.deepEqual(rows.map((row) => row.id), ['week-report'])
+    assert.equal(rows[0].name, '周报写法')
+    assert.equal(rows[0].enabled, false)
+    assert.equal(rows[0].removable, true)
+    assert.deepEqual(rows[0].buttons, [{ id: 'remove', label: '删除' }])
+    // 第二行是 SKILL.md 的修改日期
     const mtime = statSync(join(mine, 'SKILL.md')).mtimeMs
-    assert.equal(rows[2].note, importedAtText(mtime))
-    assert.match(rows[2].note, /^导入于 (\d{4} 年 )?\d{1,2} 月 \d{1,2} 日$/)
+    assert.equal(rows[0].note, importedAtText(mtime))
+    assert.match(rows[0].note, /^导入于 (\d{4} 年 )?\d{1,2} 月 \d{1,2} 日$/)
   } finally {
     s.done()
   }
 })
 
-test('推荐技能的显示表：表里的用页面名字，表外的还用 SKILL.md 那两行', () => {
-  // 名字和第二行：画流程图
-  assert.equal(RECOMMENDED_DISPLAY['sidemate-diagram'].name, '画流程图')
-  assert.equal(RECOMMENDED_DISPLAY['sidemate-diagram'].note, undefined, '只写名字、不写第二行（12-04 简化）')
-  const rows = skillRows([
-    { id: 'sidemate-diagram', source: 'recommended', name: 'sidemate-diagram', description: '用随包脚本画图。', enabled: false, dir: 'x' },
-    { id: 'flow-chart', source: 'recommended', name: '画流程图', description: '画流程图、时间线', enabled: false, dir: 'x' },
-  ])
-  const diagram = rows.find((row) => row.id === 'sidemate-diagram')
-  assert.equal(diagram.name, '画流程图')
-  assert.equal(diagram.note, '')
-  assert.equal(diagram.badge.text, '推荐')
-  // 表里没有的推荐技能还用 SKILL.md 的 name / description
-  const flow = rows.find((row) => row.id === 'flow-chart')
-  assert.equal(flow.name, '画流程图')
-  assert.equal(flow.note, '画流程图、时间线')
-})
-
-test('随包的推荐技能出现在能力页：「画流程图」默认开', () => {
+test('随包的技能（写材料、交付前自查、出一期新闻、画流程图……）不出现在能力页；一个自己装的都没有就是空状态那句', () => {
   // 用仓库里的真实目录，不搭临时目录：页面看到的就是随包那套
   const root = mkdtempSync(join(tmpdir(), 'sidemate-settings-rec-'))
   try {
     const paths = abilitiesPaths(root)
+    // 老用户以前关过自带的、推荐的：页面上也不露
+    writeFileSync(paths.stateFile, JSON.stringify({ skills: { 'bundled:sidemate-writing': false, 'recommended:sidemate-diagram': false } }), 'utf8')
     const view = abilitiesView(paths, {})
-    // 画流程图是推荐技能，页面叫「画流程图」，默认开
-    const diagram = view.skills.find((one) => one.id === 'sidemate-diagram')
-    assert.ok(diagram, '能力页里要有 sidemate-diagram')
-    assert.equal(diagram.source, 'recommended')
-    assert.equal(diagram.name, '画流程图')
-    assert.equal(diagram.note, '')
-    assert.equal(diagram.enabled, true, '「画流程图」默认开着')
+    assert.deepEqual(view.skills, [])
+    assert.equal(view.skillsEmptyText, '还没有你自己装的技能')
+    assert.equal(SKILLS_EMPTY_TEXT, view.skillsEmptyText)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
-})
-
-test('自带技能的显示表：表里的用页面名字，内部用的不列出来', () => {
-  assert.equal(BUNDLED_DISPLAY['sidemate-writing'].name, '写材料')
-  assert.equal(BUNDLED_DISPLAY['sidemate-writing'].note, undefined)
-  const rows = skillRows([
-    { id: 'sidemate-skill-install', source: 'bundled', name: 'sidemate-skill-install', description: '说一句就装技能', enabled: true, dir: 'x' },
-    { id: 'sidemate-writing', source: 'bundled', name: 'sidemate-writing', description: '写方案、报告、总结，长长的一句', enabled: true, dir: 'x' },
-    { id: 'word-count', source: 'bundled', name: '数字数', description: '数一份文件有多少字', enabled: true, dir: 'x' },
-    { id: 'flow-chart', source: 'recommended', name: '画流程图', description: '画流程图、时间线', enabled: true, dir: 'x' },
-  ])
-  // 内部用的那个不列出来
-  assert.equal(rows.some((row) => row.id === 'sidemate-skill-install'), false)
-  // 表里的用页面名字，不写第二行
-  const writing = rows.find((row) => row.id === 'sidemate-writing')
-  assert.equal(writing.name, '写材料')
-  assert.equal(writing.note, '')
-  // 表里没有的还用 SKILL.md 的 name / description；推荐的不受影响
-  assert.equal(rows.find((row) => row.id === 'word-count').name, '数字数')
-  assert.equal(rows.find((row) => row.id === 'word-count').note, '数一份文件有多少字')
-  assert.equal(rows.find((row) => row.id === 'flow-chart').badge.kind, 'line')
 })
 
 test('技能开关只记状态，tools / mcp 等别的字段不动', () => {
@@ -363,57 +324,51 @@ test('导入和删技能：走 app/abilities/skills.mjs 那套检查', () => {
   }
 })
 
-test('tools 字段：默认搜索和读网页都开、允许访问本地网络关着，记一个开关不动别的字段', () => {
+test('tools 字段：只存「允许访问本地网络」（默认关），记开关不动别的字段；搜索、读网页没有开关（12-11）', () => {
   const s = stage()
   try {
-    assert.deepEqual(loadTools(s.stateFile), { search: true, fetch: true, localNet: false })
-    writeFileSync(s.stateFile, JSON.stringify({ skills: { 'bundled:a': false }, mcp: [] }), 'utf8')
-    const back = saveTool(s.stateFile, 'search', false)
+    assert.deepEqual(loadTools(s.stateFile), { localNet: false })
+    writeFileSync(s.stateFile, JSON.stringify({ skills: { 'bundled:a': false }, tools: { fetch: false }, mcp: [] }), 'utf8')
+    const back = saveTool(s.stateFile, 'localNet', true)
     assert.equal(back.ok, true)
-    assert.deepEqual(loadTools(s.stateFile), { search: false, fetch: true, localNet: false })
+    assert.deepEqual(loadTools(s.stateFile), { localNet: true })
     const raw = JSON.parse(readFileSync(s.stateFile, 'utf8'))
     assert.deepEqual(raw.skills, { 'bundled:a': false })
-    assert.equal(saveTool(s.stateFile, '别的', true).ok, false)
+    assert.deepEqual(raw.tools, { fetch: false, localNet: true }, 'tools 里以前存的键原样留着')
+    for (const name of ['search', 'fetch', '别的']) assert.equal(saveTool(s.stateFile, name, false).ok, false, `${name} 不再有开关`)
   } finally {
     s.done()
   }
 })
 
-test('允许访问本地网络：记下开关，读网页关着时那一行置灰', () => {
+test('允许访问本地网络：记下开关，一直能点（读网页没有开关了，不再置灰）', () => {
   const s = stage()
   try {
-    const back = saveTool(s.stateFile, 'localNet', true)
-    assert.equal(back.ok, true)
-    assert.equal(loadTools(s.stateFile).localNet, true)
-    const rows = toolRows(loadTools(s.stateFile), { hasKey: true })
-    const one = rows.find((row) => row.id === 'localNet')
+    saveTool(s.stateFile, 'localNet', true)
+    const one = toolRows(loadTools(s.stateFile), {}).find((row) => row.id === 'localNet')
     assert.equal(one.name, '允许访问本地网络')
     assert.equal(one.note, '打开后，读网页时可以访问本机和局域网里的地址')
     assert.equal(one.enabled, true)
     assert.equal(one.disabled, false)
-    // 读网页关着：这一行置灰
-    const off = toolRows({ search: true, fetch: false, localNet: true }, { hasKey: true })
-    const grey = off.find((row) => row.id === 'localNet')
-    assert.equal(grey.disabled, true)
-    assert.equal(grey.enabled, false)
+    const old = toolRows({ fetch: false, localNet: true }, {}).find((row) => row.id === 'localNet')
+    assert.equal(old.disabled, false, '以前关过读网页也不置灰')
+    assert.equal(old.enabled, true)
   } finally {
     s.done()
   }
 })
 
-test('联网搜索那一行没有开关，右边写走哪家；读网页照旧有开关；第二行只有「允许访问本地网络」有（12-04 简化）', () => {
-  const none = toolRows({ search: true, fetch: true }, { searchRoute: null })
-  assert.equal(none[0].name, '联网搜索')
+test('联网卡（12-11）：联网搜索、读取网页、读取打不开的网页并成一行「联网搜索和读网页」，没有开关，右边写走哪家', () => {
+  const none = toolRows({}, { searchRoute: null })
+  assert.deepEqual(none.map((row) => row.id), ['search', 'localNet', 'ocr'])
+  assert.equal(none[0].name, '联网搜索和读网页')
   assert.deepEqual(none[0].badges.map((one) => one.text), ['内置'])
   assert.equal(none[0].toggle, false)
-  assert.equal(none[0].status, '要先填 DeepSeek 密钥或登录桌伴通行证')
+  assert.equal(none[0].status, '搜索要先填 DeepSeek 密钥或登录桌伴通行证')
   assert.equal(none[0].statusMuted, true)
-  assert.equal(none[1].name, '读取网页')
   assert.deepEqual(none.filter((row) => row.note).map((row) => row.id), ['localNet'])
-  assert.equal(none[1].disabled, false)
-  assert.equal(none[1].enabled, true)
   // 以前存下的 search: false 不管用：照样写走哪家
-  const ds = toolRows({ search: false, fetch: true }, { searchRoute: 'deepseek' })
+  const ds = toolRows({ search: false, fetch: false }, { searchRoute: 'deepseek' })
   assert.equal(ds[0].status, '使用你的 DeepSeek 密钥')
   assert.equal(ds[0].statusMuted, false)
   assert.equal(toolRows({}, { searchRoute: 'sidepass' })[0].status, '使用桌伴通行证')
@@ -423,7 +378,7 @@ test('服务第二行字：通了几个工具、没测、没测通还是存下�
   assert.equal(mcpNote({}, { ok: true, tools: 3, message: '', at: 1 }), '已连接 3 个工具')
   assert.equal(mcpNote({}, null), '未测试')
   assert.equal(mcpNote({}, undefined), '未测试')
-  assert.equal(mcpNote({}, { ok: false, tools: 0, message: '密钥无效 · Si401 错误', at: 1 }), '没测通，先存下了')
+  assert.equal(mcpNote({}, { ok: false, tools: 0, message: '密钥无效', at: 1 }), '没测通，先存下了')
 })
 
 test('服务行：我加的小标、改按钮和开关', () => {
@@ -509,7 +464,7 @@ test('「保存」写盘失败：是那一句、那一个码（Si907）', () => 
     const form = { id: '', name: '公司知识库', type: 'http', url: 'https://kb.example.test/mcp', headers: [{ name: 'Authorization', value: 'k1' }], enabled: true }
     const back = saveMcpForm(join(blocker, '能力.json'), form, null, fakeKeyring())
     assert.equal(back.ok, false)
-    assert.deepEqual(back.errors, ['保存失败 · Si907 错误'])
+    assert.deepEqual(back.errors, ['保存失败'])
   } finally {
     s.done()
   }
@@ -542,7 +497,7 @@ test('「保存」测没测通都能存：没测过不记结果（未测试）�
     assert.equal(never.ok, true, '没测过也能存')
     assert.equal(loadMcpStatus(s.mcpFile)[never.id], undefined)
     assert.deepEqual(JSON.parse(keyring.dump().get(never.id)), { headers: { Authorization: 'Bearer k1' } })
-    const failed = saveMcpForm(s.mcpFile, { ...form, name: '没测通的' }, { ok: false, tools: [], message: '密钥无效 · Si401 错误' }, keyring)
+    const failed = saveMcpForm(s.mcpFile, { ...form, name: '没测通的' }, { ok: false, tools: [], message: '密钥无效' }, keyring)
     assert.equal(failed.ok, true, '没测通也能存')
     assert.equal(loadMcpStatus(s.mcpFile)[failed.id].ok, false)
     const passed = saveMcpForm(s.mcpFile, { ...form, name: '测通的' }, { ok: true, tools: ['搜网页', '读网页'], message: '已连接 2 个工具' }, keyring)
@@ -588,9 +543,7 @@ test('整页的数据：三张卡的行都拼得出来，空状态那句话写�
   const s = stage()
   try {
     makeSkill(s.bundledDir, 'word-count', '数字数', '数一份文件有多少字')
-    makeSkill(s.recommendedDir, 'flow-chart', '画流程图', '画流程图')
     makeSkill(s.userDir, 'week-report', '周报写法', '照老规矩写周报')
-    setSkillEnabled(s.stateFile, 'recommended', 'flow-chart', true)
     const form = { id: '', name: '另一家搜索', type: 'http', url: 'https://a.example.test/mcp', headers: [{ name: 'Authorization', value: 'k1' }], enabled: true }
     saveMcpForm(s.mcpFile, form, { ok: true, tools: ['a', 'b', 'c'], message: '' }, fakeKeyring())
     const now = new Date(2026, 10, 12, 15, 0).getTime()
@@ -599,13 +552,11 @@ test('整页的数据：三张卡的行都拼得出来，空状态那句话写�
       records: [{ at: now, searches: 5 }],
       now,
     })
-    assert.equal(view.skills.length, 3)
-    assert.equal(view.skills[1].badge.kind, 'line')
-    assert.equal(view.skills[1].enabled, true)
-    assert.equal(view.skills[2].note, importedAtText(statSync(join(s.userDir, 'week-report', 'SKILL.md')).mtimeMs))
+    assert.deepEqual(view.skills.map((one) => one.id), ['week-report'], '自带的不列')
+    assert.equal(view.skills[0].note, importedAtText(statSync(join(s.userDir, 'week-report', 'SKILL.md')).mtimeMs))
     assert.equal(view.tools[0].note, undefined, '用了几次看用量页，这里不写')
     assert.equal(view.tools[0].toggle, false)
-    assert.equal(view.tools[0].status, '要先填 DeepSeek 密钥或登录桌伴通行证')
+    assert.equal(view.tools[0].status, '搜索要先填 DeepSeek 密钥或登录桌伴通行证')
     assert.equal(view.mcp.length, 1)
     assert.equal(view.mcp[0].note, '已连接 3 个工具')
     assert.equal(view.mcpEmpty, false)
@@ -618,12 +569,12 @@ test('整页的数据：三张卡的行都拼得出来，空状态那句话写�
   }
 })
 
-test('分享统计带的个数：用户自己装的技能、开着的技能（含自带的）、配了和开着的外部工具服务', async () => {
+test('分享统计带的个数：用户自己装的技能、其中开着的（自带的一直开、不算，12-10），配了和开着的外部工具服务', async () => {
   const { abilityCounts } = await import('../../app/settings/abilities.mjs')
   const view = {
-    skills: [{ source: 'bundled', enabled: true }, { source: 'mine', enabled: true }, { source: 'mine', enabled: false }, { source: 'recommended', enabled: false }],
+    skills: [{ source: 'bundled', enabled: true }, { source: 'mine', enabled: true }, { source: 'mine', enabled: false }, { source: 'recommended', enabled: true }],
     mcp: [{ enabled: true }, { enabled: false }],
   }
-  assert.deepEqual(abilityCounts(view), { skills: 2, skillsOn: 2, mcps: 2, mcpsOn: 1 })
+  assert.deepEqual(abilityCounts(view), { skills: 2, skillsOn: 1, mcps: 2, mcpsOn: 1 })
   assert.deepEqual(abilityCounts({}), { skills: 0, skillsOn: 0, mcps: 0, mcpsOn: 0 })
 })

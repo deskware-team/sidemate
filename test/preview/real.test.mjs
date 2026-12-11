@@ -128,10 +128,35 @@ test('主进程的口子只认预览窗自己发来的消息', () => {
     assert.match(SHELL, new RegExp(`ipcMain\\.handle\\('preview:${channel}', \\(event[^)]*\\) => \\(mine\\(event\\) \\?`), channel)
   }
   assert.match(SHELL, /ipcMain\.on\('preview:link', \(event, url\) => \{ if \(mine\(event\)\)/)
-  assert.match(SHELL, /ipcMain\.on\('preview:close', \(event\) => \{ if \(mine\(event\)\) win\.close\(\) \}\)/)
-  assert.match(SHELL, /event\?\.sender === win\.webContents/)
+  // 关闭：单开的窗关窗；嵌在任务窗侧栏那个位置的那一份（12-08 定稿 ⑪）叫任务窗收掉
+  assert.match(SHELL, /ipcMain\.on\('preview:close', \(event\) => \{ if \(fromWin\(event\)\) win\.close\(\); else if \(fromView\(event\)\) viewClose\?\.\(\) \}\)/)
+  // 嵌在任务窗侧栏里的那一份（0.5）也只认它自己：发送方是那块视图的页面
+  assert.match(SHELL, /const fromView = \(event\) => Boolean\(view\) && !view\.webContents\.isDestroyed\(\) && event\?\.sender === view\.webContents/)
+  assert.match(SHELL, /const fromWin = \(event\) => Boolean\(win\) && !win\.isDestroyed\(\) && event\?\.sender === win\.webContents/)
   // 没有漏网的：每个 preview: 通道都带 mine
   const channels = [...SHELL.matchAll(/ipcMain\.(?:handle|on)\('preview:[^']+',[^\n]*/g)].map((m) => m[0])
   assert.equal(channels.length, 12)
-  for (const one of channels) assert.match(one, /mine\(event\)/, one)
+  for (const one of channels) assert.match(one, /mine\(event\)|fromWin\(event\)|fromView\(event\)/, one)
+})
+
+// bot 文件夹（bots\<编号>\）根上它自己的规矩、名片、记忆：锁给 bot 的，左栏不列、点名要看也不给；
+// 0.4 的任务文件夹里同名的照旧（那是用户的成品）
+test('bot 自己的 AGENTS.md、IDENTITY.md、MEMORY.md、BOOTSTRAP.md：预览窗不列、不给看', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'sidemate-pv-own-'))
+  roots.push(root)
+  const bot = join(root, 'bots', 'desk')
+  mkdirSync(join(bot, 'received'), { recursive: true })
+  for (const name of ['AGENTS.md', 'IDENTITY.md', 'MEMORY.md', 'BOOTSTRAP.md', '周报.docx']) writeFileSync(join(bot, name), 'x')
+  writeFileSync(join(bot, 'received', '材料.docx'), 'x')
+  const groups = await listViewable(bot)
+  assert.deepEqual(groups.done.map((one) => one.name), ['周报.docx'], '只列成品')
+  assert.deepEqual(groups.material.map((one) => one.name), ['材料.docx'])
+  for (const name of ['AGENTS.md', 'IDENTITY.md', 'MEMORY.md', 'BOOTSTRAP.md']) assert.equal(await allowedReal(bot, join(bot, name)), false, name)
+  assert.equal(await allowedReal(bot, join(bot, '周报.docx')), true)
+  // 0.4 的任务文件夹：同名的是用户的成品，照旧列、照旧给看
+  const task = join(root, 'tasks', '周报')
+  mkdirSync(task, { recursive: true })
+  writeFileSync(join(task, 'MEMORY.md'), 'x')
+  assert.deepEqual((await listViewable(task)).done.map((one) => one.name), ['MEMORY.md'])
+  assert.equal(await allowedReal(task, join(task, 'MEMORY.md')), true)
 })

@@ -31,4 +31,6 @@ contextBridge.exposeInMainWorld('pet', {
   onExpect: (fn) => on('expect', (payload) => fn(payload)),
   onShown: (fn) => on('shown', (payload) => fn(payload)),
   onLayout: (fn) => on('layout', (payload) => fn(payload)),
+  // 小岛换颜色（跟着你最后跟哪个 bot 说话）
+  onColor: (fn) => on('color', (payload) => fn(payload)),
 })

@@ -16,10 +16,17 @@ const page = readFileSync(join(here, '../../app/task/task.js'), 'utf8')
 const preload = readFileSync(join(here, '../../app/task/preload.cjs'), 'utf8')
 const shell = readFileSync(join(here, '../../app/task/shell.mjs'), 'utf8')
 
-test('卡上只有「预览」和「另存为」两个钮', () => {
-  assert.match(page, /buttonEl\(t\('output\.preview'\), \{ type: 'preview', path: card\.path \}, 'preview'\)/)
-  assert.match(page, /buttonEl\(view\.labels\.saveAs, \{ type: 'save-as', path: card\.path \}, 'save-as'\)/)
-  // 没有「打开文件」那个钮，也没有卡上的「在文件夹里显示」
+test('0.5 定稿「成品卡·简」：整张点一下就预览（拖过不算点）；右边一个下载钮另存出去（12-10 照 Grok Bot），右键菜单里也有另存为', () => {
+  assert.equal(/buttonEl\([^)]*card\.path/.test(page), false, '卡上没有别的按钮')
+  assert.match(page, /el\.addEventListener\('click'[\s\S]{0,200}?act\(\{ type: 'preview', path: card\.path \}\)/)
+  assert.match(page, /Math\.hypot\(/, '按下以后挪过（在拖）就不算点')
+  // 下载钮：点它发 save-as（系统另存为框），不冒泡成「点卡预览」，按在钮上也不算拖卡
+  assert.match(page, /down\.className = 'cdown'/)
+  assert.match(page, /down\.addEventListener\('pointerdown', \(event\) => event\.stopPropagation\(\)\)/)
+  assert.match(page, /down\.addEventListener\('click', \(event\) => \{ event\.stopPropagation\(\); act\(\{ type: 'save-as', path: card\.path \}\) \}\)/)
+  assert.match(page, /down\.setAttribute\('aria-label'/)
+  // 另存为还在：右键菜单里
+  assert.match(shell, /save-as|saveAs/)
   assert.equal(/type: 'open', path: card\.path/.test(page), false)
   assert.equal(/type: 'reveal', path: card\.path/.test(page), false)
 })

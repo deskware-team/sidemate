@@ -35,9 +35,12 @@ after(() => {
 })
 
 // 挂哪些技能目录只由全局配置定（「能力」页按开关写）。原来起 dsh 时另叠一份固定的 skill-dirs.patch.yml：
-// --patch 比全局配置后叠、整块 config 换掉，「能力」页写的目录全被盖掉——推荐的画图技能从没挂上，关掉的技能照样在
+// --patch 比全局配置后叠、整块 config 换掉，「能力」页写的目录全被盖掉——画图技能从没挂上，关掉的技能照样在。
+// 用户自己装的一个技能（my-notes）也放进去：能关的只有这种，自带的一直开（12-10）
 function writeSkills(lowRoot, off = []) {
   const files = abilityFiles({ repo: root, deskRoot: lowRoot })
+  mkdirSync(join(files.userDir, 'my-notes'), { recursive: true })
+  writeFileSync(join(files.userDir, 'my-notes', 'SKILL.md'), '---\nname: my-notes\ndescription: 用户自己装的记笔记技能\n---\n\n记笔记\n')
   for (const [source, id] of off) setEnabled(files.stateFile, source, id, false)
   writeGlobal(lowRoot, [skillsPatchYaml(listSkills(files))])
 }
@@ -82,7 +85,7 @@ test('the agents home is the deskpet own dir with only the AGENTS.md guide, not 
   assert.equal(readFileSync(join(launch.env.DSH_AGENTS_HOME, 'AGENTS.md'), 'utf8'), `${agentsGuideText()}\n`)
 })
 
-test('the dumped config carries the skill dirs the abilities page wrote, recommended ones included', { timeout: 60_000 }, (t) => {
+test('the dumped config carries the skill dirs the abilities page wrote, the diagram skill included', { timeout: 60_000 }, (t) => {
   ensureNode()
   if (!existsSync(layout.dsh)) {
     t.skip('dsh payload is not linked under ./payload')
@@ -110,11 +113,11 @@ test('the dumped config carries the skill dirs the abilities page wrote, recomme
   assert.ok(start >= 0, text.slice(0, 2000))
   assert.match(section, /agentsHome: !!js process\.env\.DSH_AGENTS_HOME/, section)
   assert.ok(section.includes(join(root, 'app', 'skills', 'sidemate-writing')), section)
-  assert.ok(section.includes(join(root, 'app', 'skills-recommended', 'sidemate-diagram')), section)
+  assert.ok(section.includes(join(root, 'app', 'skills', 'sidemate-diagram')), section)
   assert.equal(section.includes('DSH_SKILL_DIR'), false, section)
 })
 
-test('the model sees the recommended diagram skill, and not a skill switched off on the abilities page', { timeout: 180_000 }, async (t) => {
+test('the model sees the bundled diagram skill, not a user skill switched off on the abilities page, and bundled ones stay on', { timeout: 180_000 }, async (t) => {
   ensureNode()
   if (!existsSync(layout.dsh)) {
     t.skip('dsh payload is not linked under ./payload')
@@ -135,10 +138,14 @@ test('the model sees the recommended diagram skill, and not a skill switched off
   // 看技能清单里那一条（「- `名字`: 说明」）：全局说明里也提了这些名字，只看名字分不出清单里有没有
   const listed = (text, id) => text.includes(`\`${id}\`:`)
   const all = await seen([])
-  assert.ok(listed(all, 'sidemate-diagram'), 'the recommended diagram skill never reached the model')
+  assert.ok(listed(all, 'sidemate-diagram'), 'the bundled diagram skill never reached the model')
   assert.ok(listed(all, 'sidemate-office-check'))
-  const off = await seen([['bundled', 'sidemate-office-check']])
-  assert.equal(listed(off, 'sidemate-office-check'), false, 'a skill switched off still reached the model')
+  assert.ok(listed(all, 'my-notes'))
+  // 自带的记了「关」也不认（老用户关过的恢复成开）；用户自己装的关了就看不见
+  const off = await seen([['bundled', 'sidemate-office-check'], ['recommended', 'sidemate-diagram'], ['mine', 'my-notes']])
+  assert.equal(listed(off, 'my-notes'), false, 'a user skill switched off still reached the model')
+  assert.ok(listed(off, 'sidemate-office-check'), 'a bundled skill can not be switched off')
+  assert.ok(listed(off, 'sidemate-diagram'))
   assert.ok(listed(off, 'sidemate-writing'))
 })
 

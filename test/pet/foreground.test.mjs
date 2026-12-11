@@ -52,6 +52,17 @@ test('桌面本身不算全屏程序：小岛不能因此收成细线', () => {
   assert.equal(coversDisplay({ ...desktop, className: 'ApplicationFrameWindow' }, display), true)
 })
 
+test('截图工具、开始菜单、Alt+Tab 这类 Windows 自己临时盖满整屏的界面不算全屏（12-10）；放 PPT、看视频照旧算', () => {
+  const display = { x: 0, y: 0, width: 1920, height: 1080 }
+  const cover = { x: 0, y: 0, width: 1920, height: 1080 }
+  for (const className of ['XamlWindow', 'Windows.UI.Core.CoreWindow', 'XamlExplorerHostIslandWindow', 'MultitaskingViewFrame']) {
+    assert.equal(coversDisplay({ ...cover, className }, display), false, className)
+  }
+  for (const className of ['screenClass', 'Chrome_WidgetWin_1', 'ApplicationFrameWindow', 'MozillaWindowClass']) {
+    assert.equal(coversDisplay({ ...cover, className }, display), true, className)
+  }
+})
+
 test('问一次前台窗口：拿到的矩形跟老版本给出去的一样', () => {
   const rect = readForeground(fakeUser32({ rect: { Left: 10, Top: 20, Right: 1930, Bottom: 1100 } }))
   assert.deepEqual(rect, { x: 10, y: 20, width: 1920, height: 1080, className: 'ApplicationFrameWindow', zoomed: false })

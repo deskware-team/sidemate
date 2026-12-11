@@ -138,5 +138,5 @@ test('宽表适应宽度太小（40 列缩到 21%）就按 100% 看、横着滚�
 test('窗口能最大化（双击顶上那一条）', () => {
   assert.match(SHELL, /maximizable: true,/)
   assert.match(PAGE, /\$\('winbar'\)\.addEventListener\('dblclick', \(\) => window\.preview\.max\(\)\)/)
-  assert.match(SHELL, /ipcMain\.on\('preview:max', \(event\) => \{ if \(mine\(event\)\) \{ if \(win\.isMaximized\(\)\) win\.unmaximize\(\); else win\.maximize\(\) \} \}\)/)
+  assert.match(SHELL, /ipcMain\.on\('preview:max', \(event\) => \{ if \(fromWin\(event\)\) \{ if \(win\.isMaximized\(\)\) win\.unmaximize\(\); else win\.maximize\(\) \} \}\)/)
 })
