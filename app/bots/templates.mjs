@@ -25,6 +25,8 @@ export const USER_TEMPLATE = t('bots.userTemplate')
 
 // MEMORY.md：一开始空着
 export const MEMORY_TEMPLATE = t('bots.memoryTemplate')
+// 桌伴第一次见面的带路（0.5.1 照 OpenClaw 的 BOOTSTRAP.md）：新装好时放一份
+export const BOOTSTRAP_TEMPLATE = t('bots.bootstrapTemplate')
 
 // IDENTITY.md：一行一项，界面和模型都读这几行（标签也在 app/copy，readIdentity 照同一套标签读）
 export const IDENTITY_LABELS = Object.freeze({ name: t('bots.idName'), color: t('bots.idColor'), about: t('bots.idAbout') })

@@ -9,9 +9,9 @@
 // 0.5 从空白开始：0.4 的 tasks\、news\ 不读、不搬、不改（装回 0.4 照常用）。
 // 只给主进程用（引 node:），页面要 bot 列表走 IPC。
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
-import { COLORS, DEFAULT_BOTS, IDENTITY_LABELS, MEMORY_TEMPLATE, USER_TEMPLATE, agentsText, identityLine, identityText, patchIdentity, renameInAgents, rulesText } from './templates.mjs'
+import { BOOTSTRAP_TEMPLATE, COLORS, DEFAULT_BOTS, IDENTITY_LABELS, MEMORY_TEMPLATE, USER_TEMPLATE, agentsText, identityLine, identityText, patchIdentity, renameInAgents, rulesText } from './templates.mjs'
 import { pickColor } from './colors.mjs'
 import { t } from '../copy/copy.mjs'
 import { renameWithRetry } from '../routines/store.mjs'
@@ -21,6 +21,8 @@ export const ROOT_MARKER = '.sidemate-root'
 // 不真删：它做过的文件、对话记录都还在磁盘上（删前确认里说清楚了）；默认的新闻删了也不会在下次起来时被重建
 export const REMOVED_MARK = '.removed'
 export const USER_FILE = 'USER.md'
+// 第一次见面的带路（照 OpenClaw）：只有新装好时的桌伴有，走完伙伴写空、这里删掉
+export const BOOTSTRAP_FILE = 'BOOTSTRAP.md'
 export const BOTS_DIR = 'bots'
 // bots\ 这一层的共用规矩：叫 AGENTS.md 是为了 dsh 照常读（app/dsh/bots.patch.yml 的候选名单）
 export const RULES_FILE = 'AGENTS.md'
@@ -31,7 +33,7 @@ const GUIDE_SOURCE = new URL('./sidemate-guide.md', import.meta.url)
 // botId：小写字母、数字、连字符，字母或数字开头，最长 32
 export const BOT_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
 // bot 文件夹根上属于 bot 自己的东西：不算成品，收下时也不清（app/workspace、app/task/outputs）
-export const BOT_OWN = Object.freeze(['AGENTS.md', 'IDENTITY.md', 'MEMORY.md', 'BOOTSTRAP.md', 'memory', 'routines'])
+export const BOT_OWN = Object.freeze(['AGENTS.md', 'IDENTITY.md', 'MEMORY.md', 'BOOTSTRAP.md', 'FOLDERS.md', 'memory', 'routines'])
 // 它干活的地方：bot 文件夹里的 files\（任务窗右边抽屉那一页叫「资料」）。
 // 程序建的路径一律用英文名，少出编码、命令行、第三方工具认不了中文路径的岔子；改了老 bot 的成品就找不到，别改
 export const WORK_DIR = 'files'
@@ -84,15 +86,27 @@ function writeIfMissing(path, text) {
   return true
 }
 
-// 建一个 bot 的文件夹和那几份文件；已经有的文件不动（用户、bot 改过的不能被盖掉）
-function seedBot(root, { id, name, color, about, role }) {
+// 建一个 bot 的文件夹和那几份文件；已经有的文件不动（用户、bot 改过的不能被盖掉）。
+// bootstrap：这个伙伴是新建出来的（文件夹里还没有名片）才放一份 BOOTSTRAP.md（第一次见面照它带路，0.5.1 照 OpenClaw）；
+// 0.5.0 起就在用的老伙伴不放，免得老用户又被带一遍
+function seedBot(root, { id, name, color, about, role, bootstrap = false }) {
   const dir = botDir(root, id)
+  const fresh = !existsSync(join(dir, 'IDENTITY.md'))
   mkdirSync(join(dir, 'memory'), { recursive: true })
   mkdirSync(join(dir, WORK_DIR), { recursive: true })
   writeIfMissing(join(dir, 'IDENTITY.md'), identityText({ name, color, about }))
   writeIfMissing(join(dir, 'AGENTS.md'), agentsText({ name, role }))
   writeIfMissing(join(dir, 'MEMORY.md'), MEMORY_TEMPLATE)
+  if (fresh && bootstrap) writeIfMissing(join(dir, BOOTSTRAP_FILE), BOOTSTRAP_TEMPLATE)
   return dir
+}
+
+// 第一次见面走完了：伙伴把 BOOTSTRAP.md 写成了空的（它删文件要问用户，所以写空），这里替它删掉
+function dropDoneBootstrap(dir) {
+  const file = join(dir, BOOTSTRAP_FILE)
+  let text = null
+  try { text = readFileSync(file, 'utf8') } catch { return }
+  if (!text.trim()) { try { rmSync(file, { force: true }) } catch { /* 删不掉下次再说 */ } }
 }
 
 // 第一次用（或者文件被删了）：建根标记、共用的 USER.md、默认的两个 bot。可以重复调，有的不动；
@@ -108,11 +122,12 @@ export function ensureBotsHome(root) {
   const wanted = rulesText(join(botsDir(base), GUIDE_FILE))
   if (now !== wanted) writeAtomic(rules, wanted)
   syncGuide(base)
-  // 用户删掉的默认 bot（新闻）不再建回来
-  for (const bot of DEFAULT_BOTS) if (!existsSync(join(botsDir(base), bot.id, REMOVED_MARK))) seedBot(base, bot)
+  // 用户删掉的默认 bot（新闻）不再建回来。桌伴第一次建出来时带一份 BOOTSTRAP.md
+  for (const bot of DEFAULT_BOTS) if (!existsSync(join(botsDir(base), bot.id, REMOVED_MARK))) seedBot(base, { ...bot, bootstrap: bot.id === 'desk' })
   const bots = listBots(base)
   // 老样子（成品、received\ 直接在 bot 文件夹根上；用过一小段的中文名）：挪进 files\
   for (const bot of bots) moveIntoWork(bot.dir)
+  for (const bot of bots) dropDoneBootstrap(bot.dir)
   return bots
 }
 

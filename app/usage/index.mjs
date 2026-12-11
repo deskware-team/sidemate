@@ -186,6 +186,13 @@ export function bindUsageStore(dir) {
   return store
 }
 
+// 一共跟伙伴说了几轮（不算 skip 里那几种名字的，比如桌伴替它开口打招呼那一轮）：小岛悬停的新手提示做满几轮就不冒（0.5.1）
+export function roundsDone(skip = []) {
+  if (!store) return 0
+  const names = new Set(skip)
+  return store.read().filter((one) => one && !names.has(one.name)).length
+}
+
 // app/task/session.mjs 每轮收尾调用这一处：用户那句话当任务名 + 这一轮的用量（含 searches、tools）
 export function noteUsage(utterance, usage) {
   if (!store) return false

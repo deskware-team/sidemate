@@ -26,6 +26,7 @@ import { wireBrowserWindow } from './browser-window.mjs'
 import { takeoverBotFlag } from '../dsh/browser-guard-plugin.mjs'
 import { takeoverDir } from '../dsh/own-plugins.mjs'
 import { appPaths, appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
+import { defaultScopes, loadFindScopes } from '../files/scopes.mjs'
 import { createRunner } from './run.mjs'
 import { pickModel as pickModelFor } from './pick-model.mjs'
 import { cardMenuTemplate } from './card-menu.mjs'
@@ -44,6 +45,10 @@ import { RECALL_TOP_MS } from '../pet/recall.mjs'
 import { createReloadGuard } from './reload-guard.mjs'
 import { createAnimSender } from './anim-send.mjs'
 import { count } from '../usage/counts.mjs'
+import { roundsDone } from '../usage/index.mjs'
+
+// 跟伙伴说满几轮就不算新手了：小岛悬停不再冒玩法提示（0.5.1 卡上「做完 3 个任务以后就不冒」）
+const NEWBIE_ROUNDS = 3
 import { justWoke } from '../main/stall.mjs'
 import { createCloseCycle } from './close.mjs'
 import { createPicker } from './pick.mjs'
@@ -260,16 +265,14 @@ function createWindow() {
   // 新页面从收起开始，等它说 ready；ready 之前攒下的动画 did-finish-load 补发（不靠 ready-to-show：窗露着它就不发）
   anim.reset()
   win.webContents.on('did-finish-load', () => anim.loaded())
-  // 别的置顶窗一被激活就会抢走层级：窗口自己动的时候再说一遍。
-  // 定期抢（keepAbove）：有焦点的时候放慢（多半已经在最前面，白抢白搭合成），失焦了再抢快些
-  win.on('focus', () => { applyOnTop(win, raiseTop || onTop); raiseAbove(); startKeepAbove() })
-  // 失焦、最小化时组字也算断了：页面不一定发 compositionend，不复位的话往前提就一直停着
-  win.on('blur', () => { composing = false; startKeepAbove() })
-  win.on('minimize', () => { composing = false })
-  win.on('show', () => { applyOnTop(win, raiseTop || onTop); raiseAbove(); startKeepAbove() })
+  // 层级只在任务窗自己露脸、被点到的时候说一遍。不定期抢：别的置顶窗（截图、输入法、别的悬浮窗）被用户点到就该在上面，
+  // 没勾「置顶」时也不该一下下跳到用户正在用的程序前面（12-11：以前失焦了每 500ms 往最前提一次，就是为了压住
+  // 小岛垫出来的那截透明边；现在那截在小岛那头裁掉了，见 app/pet/shell.mjs 的 fitShape）
+  win.on('focus', () => { applyOnTop(win, raiseTop || onTop); raiseAbove() })
+  win.on('show', () => { applyOnTop(win, raiseTop || onTop); raiseAbove() })
   // 任务窗收起：设置 / 预览这些前窗退回普通窗（app/main/stack.mjs）
-  win.on('hide', () => { composing = false; stopKeepAbove(); stack.liftFronts() })
-  win.on('closed', () => { stopKeepAbove(); sidePreview.drop() })
+  win.on('hide', () => { stack.liftFronts() })
+  win.on('closed', () => { sidePreview.drop() })
   win.on('resize', () => sidePreview.layout())
   for (const name of ['focus', 'blur', 'minimize', 'restore', 'show', 'hide', 'closed']) win.on(name, foreground)
   // 失焦不收：从资源管理器往里拖文件、切去别的程序看一眼，窗口都留着；只有再点一下小岛才收
@@ -298,8 +301,8 @@ function createWindow() {
   stack.setTask(() => win)
 }
 
-// 提到小岛前面：Windows 上两个同样置顶的窗，层级按最后一次设层级/激活排。小岛被点到、自己再说一遍层级时会提到最前；
-// 任务窗得抢回来，不然小岛垫出来的那截透明的（还接点击）压在任务窗顶上，点任务窗顶边会打到小岛、把任务窗收了。
+// 提到小岛前面：Windows 上两个同样置顶的窗，层级按最后一次设层级/激活排。小岛被点到、自己再说一遍层级时会提到最前，
+// 任务窗跟着往前提一次（只在这些时候，不定期抢）
 function raiseAbove() {
   if (!win || win.isDestroyed() || menuOpen()) return false
   try {
@@ -312,44 +315,6 @@ function raiseAbove() {
   }
 }
 
-// 小岛抢了层级以后任务窗要抢回来（道理同上）。只在任务窗看着的时候定期抢（收之前那一小会儿抢一下无害）。
-// 有焦点时它多半已经在最前面（小岛抢层级时 openTask 会 raiseAbove，托盘叫回小岛也会带上），抢多半白抢、白搭一次合成，
-// 所以有焦点时放慢当保险；失焦了（用户去别的程序了）照旧 500ms 一次。
-const KEEP_ABOVE_MS = 500
-const KEEP_ABOVE_FOCUS_MS = 2000
-let keepAboveTimer = null
-// 输入框里正在用输入法组字（页面发 task:composing）：搜狗这类输入法的候选框也是置顶窗，
-// 这时候往最前面提会把候选框盖住，用户就选不了字
-let composing = false
-function keepAbove() {
-  if (!win || win.isDestroyed() || !win.isVisible()) return
-  // 右键菜单开着（小岛的、编辑菜单）、正在组字：菜单、候选框在最前面，这会儿别抢
-  if (menuOpen() || composing) return
-  try {
-    stack.raiseTask(win)
-  } catch {
-    /* 提不上就下回再说 */
-  }
-}
-// 抢多快：任务窗有焦点的时候它多半已经在最前面，抢慢些当保险用；失焦了抢快些
-function keepAboveMs() {
-  try {
-    return win && !win.isDestroyed() && win.isFocused() ? KEEP_ABOVE_FOCUS_MS : KEEP_ABOVE_MS
-  } catch {
-    return KEEP_ABOVE_MS
-  }
-}
-function startKeepAbove() {
-  stopKeepAbove()
-  keepAboveTimer = setInterval(keepAbove, keepAboveMs())
-  keepAboveTimer.unref?.()
-}
-function stopKeepAbove() {
-  if (!keepAboveTimer) return
-  clearInterval(keepAboveTimer)
-  keepAboveTimer = null
-}
-
 // 露脸：先按最终高度摆好，再露脸；页面第一帧是收起状态，下一帧才垂下来
 function showNow() {
   cycle.show()
@@ -357,7 +322,6 @@ function showNow() {
   applyOnTop(win, onTop)
   // 露脸的小岛在前面的话，任务窗得排到它前面
   raiseAbove()
-  startKeepAbove()
 }
 
 // 宠和托盘都从这里叫窗：没有就建，有就弄到前面；带 detail 就顺手喂事件
@@ -450,7 +414,6 @@ function bind() {
   ipcMain.on('task:drop', (event, payload) => { if (mine(event)) runner.drop(payload?.paths, { dragged: true }) })
   // 页面里按 Esc：弹层、下拉、菜单都没开的时候收任务窗（跟点小岛收起一样）
   ipcMain.on('task:hide', (event) => { if (mine(event)) hideWindow() })
-  ipcMain.on('task:composing', (event, on) => { if (mine(event)) composing = on === true })
   // 成品卡上点右键：弹系统原生菜单（四项：预览 / 打开 / 在文件夹里显示 / 另存为）
   ipcMain.on('task:card-menu', (event, payload) => {
     if (!mine(event) || !win || win.isDestroyed()) return
@@ -636,6 +599,26 @@ async function pickFiles() {
   if (chosen && !chosen.canceled && chosen.filePaths.length) runner.drop(chosen.filePaths)
 }
 
+// 找文件的范围（app/files/scopes.mjs）：设置里存的，没存过就是文档、桌面、下载（真实位置问 Electron）
+function findScopes() {
+  return loadFindScopes(appPaths().ability, defaultScopes((place) => app.getPath(place)).paths)
+}
+
+// 给伙伴选一个文件夹（app/bots/folders.mjs）：系统的选文件夹框，用户自己点；伙伴说过是哪个就先打开到那儿。
+// 任务窗收着（伙伴在后台调的）就先露出来，框挂在它上面。关掉了回空串
+async function chooseFolder(_botId, { hint = '', name = '' } = {}) {
+  if (!win || win.isDestroyed()) return ''
+  if (!win.isVisible()) open()
+  let defaultPath = ''
+  try { defaultPath = hint && existsSync(hint) ? hint : '' } catch { defaultPath = '' }
+  const chosen = await picker.pick(win, {
+    title: name ? t('input.folderTitle', { name }) : t('input.folderTitleBare'),
+    properties: ['openDirectory'],
+    ...(defaultPath ? { defaultPath } : {}),
+  })
+  return chosen && !chosen.canceled && chosen.filePaths.length ? chosen.filePaths[0] : ''
+}
+
 function openPath(path, reveal) {
   if (reveal) return void shell.showItemInFolder(path)
   // 任务列表那个文件夹还没建过（一个任务都没开过）：先建出来再打开
@@ -736,7 +719,7 @@ export function startTask(options = {}) {
   // bot 列表、信箱、例行（./bots-wire.mjs）：bot 那段对话的每一轮都带上本地工具服务
   // 内置浏览器的宿主就是桌伴自己带 --browser-host 再起一次（开发时是 electron.exe <仓库>）
   const hostCommand = { command: process.execPath, baseArgs: app.isPackaged ? [] : [app.getAppPath()] }
-  const { botList, botHost } = botsReady ? wireBots({ root: appRoot(), currentFile: dataPaths().bots, model: (choice) => pickModel(choice), runTask: withTools, runner: () => runner, log, hostCommand }) : { botList: null, botHost: null }
+  const { botList, botHost } = botsReady ? wireBots({ root: appRoot(), currentFile: dataPaths().bots, model: (choice) => pickModel(choice), runTask: withTools, runner: () => runner, log, hostCommand, chooseFolder, findScopes }) : { botList: null, botHost: null }
   runner = createRunner({
     runTask: botHost ? botHost.wrapRunTask(withTools) : withTools,
     prepareTask, clearWorkspace,
@@ -744,6 +727,8 @@ export function startTask(options = {}) {
     prepareBot: (input) => prepareBot({ ...input, root: appRoot() }),
     // bot 列表、现在看哪个（看哪个记在 data\bots.json）；「我来登录」：右边浏览器人接管
     bots: botList, introduce: true, takeover: () => sideBrowser?.take(), openBrowser: (arg) => sideBrowser?.open(arg),
+    // 还算新手吗（跟伙伴说满 NEWBIE_ROUNDS 轮之前，打招呼那轮不算）：小岛悬停照旧冒玩法提示，之后写当前伙伴的名字
+    newbie: () => roundsDone([t('usage.greetTask')]) < NEWBIE_ROUNDS,
     browserOf: (botId) => ({ on: botHost?.hosts?.isRunning?.(botId) === true }), // 它的浏览器起着没有（顶栏那个小图标）
     // 每把密钥的排队器：同一把钥匙同时只能跑几个请求
     keyQueue,

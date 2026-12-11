@@ -1,8 +1,14 @@
 // 一条例行长什么样：字段怎么补默认、怎么校验、列表上那一行、到点发给 bot 的那句话。
 // 校验不合格抛错，错误文字是给模型看的中文一句话（字在 app/copy/harness.mjs 的 routines 一节）。
 
+import { basename, isAbsolute, resolve } from 'node:path'
 import { t } from '../copy/copy.mjs'
 import { parseAt, todayString } from './schedule.mjs'
+
+// 0.5.1：folder 是「这个文件夹来了新文件就做」（只能是这个伙伴能看的文件夹，工具那头核）；给了就不按时间跑
+export const folderOf = (routine) => (typeof routine?.folder === 'string' && isAbsolute(routine.folder) ? resolve(routine.folder) : '')
+// 一次最多把几个新文件的名字写进那句话
+const NEW_FILES_MAX = 20
 
 // 到点没新东西时 bot 只回这一个词，引擎拿它认「不出声」。
 export const HEARTBEAT_OK = 'HEARTBEAT_OK'
@@ -76,10 +82,12 @@ export function assertRoutineFields(fields, { partial = false } = {}) {
     const task = typeof src.task === 'string' ? src.task.trim() : ''
     if (charLength(task) < 1 || charLength(task) > TASK_MAX) throw new Error(t('routines.badTask'))
   }
-  if (!partial || src.at !== undefined) {
-    if (!parseAt(src.at)) throw new Error(t('routines.badAt'))
-  }
-  if (!partial || src.days !== undefined) {
+  if (src.folder !== undefined && src.folder !== '' && !folderOf(src)) throw new Error(t('routines.folderNotGiven'))
+  // 给了 folder 的（来了新文件就做）不要时间；没给的照旧要 at
+  const byFolder = Boolean(folderOf(src))
+  if (!partial && !byFolder && (src.at === undefined || src.at === '')) throw new Error(t('routines.needWhen'))
+  if (!byFolder && src.at !== undefined && !parseAt(src.at)) throw new Error(t('routines.badAt'))
+  if (!byFolder && (!partial || src.days !== undefined)) {
     if (!validDays(src.days)) throw new Error(t('routines.badDays'))
   }
 }
@@ -93,8 +101,9 @@ export function normalizeRoutine(src) {
     botId: typeof one.botId === 'string' ? one.botId.trim() : '',
     name: routineName(one.name),
     task: typeof one.task === 'string' ? one.task.trim() : '',
-    at: formatAt(one.at),
+    at: folderOf(one) ? '' : formatAt(one.at),
     days: normalizeDays(one.days),
+    folder: folderOf(one),
     enabled: one.enabled !== false,
     catchUp: one.catchUp !== false,
     notify: one.notify !== false,
@@ -151,23 +160,30 @@ export function routineFull(routine) {
 }
 export function routineWhen(routine) {
   const one = routine ?? {}
+  if (folderOf(one)) return t('routines.whenFolder', { name: basename(folderOf(one)) })
   return `${daysLabel(one.days)} ${one.at ?? ''}`.trim()
 }
 
-// 一句话，列表上用：「每周一 09:00 · 起草本周周报」（有短名字就写短名字）。
+// 一句话，列表上用：「每周一 09:00 · 起草本周周报」「『录音稿』来了新文件 · 整理成纪要」（有短名字就写短名字）。
 export function routineLine(routine) {
   const one = routine ?? {}
-  return `${daysLabel(one.days)} ${one.at ?? ''} · ${routineTitle(one)}`
+  return `${routineWhen(one)} · ${routineTitle(one)}`
 }
 
 // 到点发给 bot 的那句话：主进程拿它开一段单独的会话。
-// day 是今天的日期（YYYY-MM-DD），outputDir 是这次产出放哪（相对 bot 的文件夹）。
-export function routinePrompt(routine, { day, outputDir } = {}) {
+// day 是今天的日期（YYYY-MM-DD），outputDir 是这次产出放哪（相对 bot 的文件夹）；
+// files 是「来了新文件就做」这一次来的新文件（完整路径），最多列 NEW_FILES_MAX 个
+export function routinePrompt(routine, { day, outputDir, files = [] } = {}) {
   const one = routine ?? {}
+  const list = Array.isArray(files) ? files.filter((path) => typeof path === 'string' && path) : []
+  const fresh = list.length
+    ? ['', t('routines.promptNewFiles', { name: basename(folderOf(one)), list: list.slice(0, NEW_FILES_MAX).join('\n') }), ...(list.length > NEW_FILES_MAX ? [t('routines.promptMoreFiles', { count: list.length })] : [])]
+    : []
   return [
     t('routines.promptHead', { line: routineLine(one), day: String(day ?? '') }),
     '',
     String(one.task ?? ''),
+    ...fresh,
     '',
     t('routines.promptFiles', { dir: String(outputDir ?? '') }),
     t('routines.promptQuiet'),

@@ -26,7 +26,7 @@ import { writeWhenChanged } from './proc.mjs'
 export const HOME_FILES = Object.freeze(['MEMORY.md', 'BOOTSTRAP.md'])
 export const HOME_DIRS = Object.freeze(['memory', 'routines'])
 // files 根上不许写的名字：跟 dsh 读规矩的候选名单一样（app/dsh/bots.patch.yml 的 instructionFileCandidates）
-export const OWN_NAMES = Object.freeze(['MEMORY.md', 'IDENTITY.md', 'BOOTSTRAP.md', 'USER.md', 'AGENTS.md'])
+export const OWN_NAMES = Object.freeze(['MEMORY.md', 'IDENTITY.md', 'BOOTSTRAP.md', 'FOLDERS.md', 'USER.md', 'AGENTS.md'])
 
 // 插件源码：只用到 node:path 和 node:fs，别的都不用带进来（dsh 在它自己的进程里 import 这份文件）。
 export function botScopePluginSource() {

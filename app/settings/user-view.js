@@ -266,7 +266,10 @@ export function openWechatDialog({ start, poll, title = '', hint = '' }) {
     let timer = null
     let bound = false
     let closed = false
-    d.onClose(() => { closed = true; clearTimeout(timer); resolve(bound) })
+    // 主进程那头等到绑好、已经登录上了（settings:wechat-done，页面转成这个事件）：不管这边还在不在问，直接收尾
+    const onDone = (event) => { event.preventDefault(); bound = true; d.close() }
+    document.addEventListener('wechat-done', onDone)
+    d.onClose(() => { closed = true; clearTimeout(timer); document.removeEventListener('wechat-done', onDone); resolve(bound) })
     const wrap = el('div', 'wx-wrap')
     const img = el('img', 'wx-qr')
     img.alt = ''

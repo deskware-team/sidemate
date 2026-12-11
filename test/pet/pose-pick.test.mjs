@@ -21,6 +21,9 @@ test('poseFor：按顺序判，前面的赢', () => {
   assert.equal(poseFor({ mode: 'look' }), 'look')
   assert.equal(poseFor({ mode: 'confirm' }), 'look')
   assert.equal(poseFor({ mode: 'done' }), 'done')
+  // 庆祝那一下演过了：回平时的圆眼（12-11：一直挂着庆祝的表情，看着像一只眼睛大一号）
+  assert.equal(poseFor({ mode: 'done', doneShown: true }), 'idle')
+  assert.equal(poseFor({ mode: 'fail', doneShown: true }), 'fail')
   assert.equal(poseFor({ mode: 'fail' }), 'fail')
   assert.equal(poseFor({ mode: 'idle' }), 'idle')
   assert.equal(poseFor({}), 'idle')

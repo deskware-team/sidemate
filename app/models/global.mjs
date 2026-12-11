@@ -7,7 +7,7 @@
 import { noDeepseekYaml, providerOf, routesYaml, searchPatchYaml } from '../dsh/models.mjs'
 import { loadCatalog, usable } from './catalog.mjs'
 import { hasKeyOf } from './resolve.mjs'
-import { sidepassSearch } from './sidepass.mjs'
+import { sidepassGhosts, sidepassSearch } from './sidepass.mjs'
 
 // 清单里某个条目的某个模型：找不到就是没有。
 function modelOf(catalog, entryId, modelId) {
@@ -32,7 +32,7 @@ export function searchConfig() {
 // passHeaders：桌伴通行证那条线路要带的三个头（设备号、电脑名、版本），主进程算好传进来
 export function globalPatchTexts({ files, keyring, abilityTexts = [], search = null, passHeaders = null } = {}) {
   const catalog = loadCatalog(files?.catalog)
-  const texts = [routesYaml(catalog, { passHeaders })]
+  const texts = [routesYaml(catalog, { passHeaders, ghosts: sidepassGhosts(catalog) })]
   // DeepSeek 路线（dsh 内置的 llm-deepseek）没钥匙时挂一份手写目录，别去官方列目录。
   if (!hasKeyOf(keyring)('deepseek')) texts.push(noDeepseekYaml())
   for (const text of Array.isArray(abilityTexts) ? abilityTexts : []) {

@@ -45,7 +45,10 @@ test('routineTools：四个工具，带说明和参数表', () => {
     assert.equal(one.inputSchema.type, 'object')
   }
   const add = tools.find((one) => one.name === 'add_routine')
-  assert.deepEqual(add.inputSchema.required, ['task', 'at', 'days'])
+  // 0.5.1 起 at / days 不是必填：「来了新文件就做」的给 folder（引擎那头核：两样都没有就报没给时间）
+  assert.deepEqual(add.inputSchema.required, ['task'])
+  assert.ok(add.inputSchema.properties.folder)
+  assert.ok(add.description.includes('folder'))
   // 说明里把规矩写给了模型：用户说了才建、看出重复先问、task 写完整
   assert.ok(add.description.includes('先问用户'))
   assert.ok(add.description.includes('看不到现在这段对话'))

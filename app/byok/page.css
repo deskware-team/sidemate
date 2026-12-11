@@ -154,6 +154,13 @@ details.detail p { margin: 2px 0 0; word-break: break-all; user-select: text; }
 #about h1 { font-size: 22px; line-height: 26px; margin-top: auto; }
 #about .lead { font-size: 14px; line-height: 22px; color: var(--ink); }
 #about #start { align-self: flex-end; }
+/* 找文件的范围（0.5.1）：一句话后面三个小勾，下面一行小字 */
+.findscope { display: flex; flex-direction: column; gap: 2px; }
+.findscope[hidden] { display: none; }
+.findscope .findline { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 14px; line-height: 22px; color: var(--ink); }
+.findscope .findchip { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.findscope .findchip input { margin: 0; accent-color: var(--ink); }
+.findscope .fine { margin: 0; }
 /* 小花名册：一行一个伙伴，头像跟名字、那一句上下居中 */
 #roster { list-style: none; margin: 0; padding: 6px 0; background: var(--white); border-radius: 12px; }
 #roster li { display: flex; align-items: center; gap: 14px; padding: 10px 16px; }

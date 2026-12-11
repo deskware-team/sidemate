@@ -5,6 +5,7 @@
 //   ui-settings.mjs  界面文案：设置窗
 //   ui-windows.mjs   界面文案：首次运行、密钥获取教程、同意页、早报页面
 //   harness.mjs      发给模型的话：用户在界面上看不到
+//   harness-files.mjs 发给模型的话 · 伙伴碰用户文件的那几样（参考文件夹、找文件、读文件；0.5.1 起，harness.mjs 写满了单放）
 // 代码里只写键（比如 t('St207', { name })），不写字。
 //
 // 这几个文件的写法：
@@ -18,12 +19,13 @@
 import errors from './errors.mjs'
 import status from './status.mjs'
 import harness from './harness.mjs'
+import harnessFiles from './harness-files.mjs'
 import uiDesk from './ui-desk.mjs'
 import uiSettings from './ui-settings.mjs'
 import uiWindows from './ui-windows.mjs'
 
 // 几个文件原样摆出来：测试查有没有重复
-export const BOOKS = { errors, status, harness, 'ui-desk': uiDesk, 'ui-settings': uiSettings, 'ui-windows': uiWindows }
+export const BOOKS = { errors, status, harness, 'harness-files': harnessFiles, 'ui-desk': uiDesk, 'ui-settings': uiSettings, 'ui-windows': uiWindows }
 
 // 顶层的键在几份之间不许重名：合成一份查
 const ALL = Object.assign({}, ...Object.values(BOOKS))

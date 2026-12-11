@@ -5,8 +5,9 @@
 # - 从根一路读到会话目录：根上的 USER.md，加 bot 自己的 AGENTS.md、IDENTITY.md、MEMORY.md、BOOTSTRAP.md。
 # - 同一个目录里排在后面的更「窄」，预算不够时最后才砍：规矩（AGENTS.md）放最后。
 # - dsh 每次发请求前都会重查这几份文件：别的 bot 改了 USER.md，正在跑的会话下一轮就看得到。
+# - FOLDERS.md（0.5.1）：用户给这个伙伴选的文件夹，桌伴写（app/bots/folders.mjs），选了、收回了下一句就对得上。
 - id: agent-instructions
   config:
     maxBytes: 65536
     projectRootMarkers: ['.sidemate-root']
-    instructionFileCandidates: ['MEMORY.md', 'IDENTITY.md', 'BOOTSTRAP.md', 'USER.md', 'AGENTS.md']
+    instructionFileCandidates: ['MEMORY.md', 'IDENTITY.md', 'BOOTSTRAP.md', 'FOLDERS.md', 'USER.md', 'AGENTS.md']

@@ -19,7 +19,10 @@ import { busy as tasksBusy, daemonState, interrupt as interruptTasks, planChange
 import { SIDEPASS_ENTRY_ID, isSidepass, normalizeCode, passUntil, searchRoute } from '../models/sidepass.mjs'
 import { toolsRoute } from '../abilities/deepseek-tools.mjs'
 import { checkCode, logoutSidepass, saveSidepass, withSidepass, withoutSidepass } from '../models/sidepass-login.mjs'
-import { deviceIdentity, fetchConfig, fetchQuota, forgetQuota, passHeaders, wechatPoll, wechatStart } from '../models/sidepass-account.mjs'
+import { deviceIdentity, fetchConfig, fetchQuota, forgetQuota, passHeaders, wechatStart } from '../models/sidepass-account.mjs'
+import { wechatWaiter } from '../models/wechat-wait.mjs'
+import { addFindScope, defaultScopes, loadFindScopes, removeFindScope, scopeRows } from '../files/scopes.mjs'
+import { DEFAULT_HOTKEY, hotkeyOf, hotkeyService } from '../main/hotkey.mjs'
 import { createDailySync } from '../main/daily-sync.mjs'
 import { trackMenu } from '../main/menu-state.mjs'
 
@@ -263,6 +266,17 @@ function bind() {
   onDisplay(({ fontScale }) => applyZoomWindow(win, { ...BASE_SIZE, scale: fontScale }))
   // 显示页那两组档位：读当前值、点了存下去（开着的窗都跟着变）
   ipcMain.handle('settings:zoom', () => currentDisplay())
+  // 叫出任务窗的全局快捷键（0.5.1，app/main/hotkey.mjs）：现在是什么、改成什么（'' 是关掉、null 是恢复默认）
+  ipcMain.handle('settings:hotkey', () => hotkeyService()?.state() ?? null)
+  // input：页面上按下去的那一下（key、code、四个修饰键，主进程换成组合键）；'' 是关掉、null 是用回默认
+  ipcMain.handle('settings:hotkey-set', (_event, input) => {
+    const service = hotkeyService()
+    if (!service) return null
+    if (input === null) return service.set(DEFAULT_HOTKEY)
+    if (input === '') return service.set('')
+    const accel = hotkeyOf(input && typeof input === 'object' ? input : {})
+    return accel ? service.set(accel) : { ...service.state(), bad: true }
+  })
   ipcMain.handle('settings:zoom-set', (_event, kind, value) => {
     if (kind === 'island') setIslandScale(value)
     else if (kind === 'font') setFontScale(value)
@@ -475,17 +489,19 @@ function bind() {
     const carry = options?.carry === true && String(now || '').startsWith('sk-') ? now : ''
     const back = await wechatStart({ device: device(), version: app.getVersion(), carry })
     if (!back.ok) return noted('pass-wechat', back, { kind: back.kind })
+    // 等绑好在主进程里做（app/models/wechat-wait.mjs）：弹窗那头停了、关了也照等，绑好就登录上，再叫设置窗刷新
+    wechatWaiter.watch(back, {
+      onBound: (key) => passLogin(key),
+      onDone: (status) => { if (status === 'bound' && win && !win.isDestroyed()) win.webContents.send('settings:wechat-done') },
+    })
     // 小程序码拿不到（个人主体小程序还没认证，服务器回 null）：用随包那张固定的小程序码，扫进去手动输设备码
     let fallbackQr = ''
     try { fallbackQr = `data:image/png;base64,${readFileSync(join(dir, '..', 'assets', 'wxacode.png')).toString('base64')}` } catch { fallbackQr = '' }
-    return { ...back, fallbackQr }
+    const { poll: _token, ...view } = back
+    return { ...view, fallbackQr }
   })
-  ipcMain.handle('settings:user-wechat-poll', async (_event, poll) => {
-    const back = await wechatPoll({ poll })
-    if (back.status !== 'bound') return { status: back.status }
-    const saved = await passLogin(back.key)
-    return { status: saved.ok ? 'bound' : 'other' }
-  })
+  // 页面只问主进程现在怎样了（不联网）
+  ipcMain.handle('settings:user-wechat-poll', () => ({ status: wechatWaiter.status() }))
   ipcMain.handle('settings:user-apply', async () => {
     const ask = pendingAsk
     pendingAsk = null
@@ -586,6 +602,12 @@ function bind() {
       return false
     }
   }
+  // 「找文件的范围」（0.5.1，app/files/scopes.mjs）：存在 ability.json，默认文档、桌面、下载（真实位置问 Electron）
+  const findDefaults = () => defaultScopes((place) => app.getPath(place), { documents: t('findScope.documents'), desktop: t('findScope.desktop'), downloads: t('findScope.downloads') })
+  function findScopeView() {
+    const defaults = findDefaults()
+    return scopeRows(loadFindScopes(abilitiesPaths().stateFile, defaults.paths), defaults.names)
+  }
   // 能力页：技能、联网搜索、MCP 都在程序数据目录下的 ability.json、mcp.json 和 skills\
   function abilitiesPage(extra = {}) {
     return {
@@ -593,11 +615,28 @@ function bind() {
         hasKey: hasDeepseekKey(),
         searchRoute: currentSearchRoute(),
         toolsRoute: currentSearchRoute(toolsRoute),
+        findScopes: findScopeView(),
       }),
       ...extra,
     }
   }
   ipcMain.handle('settings:abilities-list', () => abilitiesPage())
+  // 「找文件的范围」小窗：列、加（弹系统的选文件夹框）、移除；回最新的一份（加不上时带一句 why）
+  ipcMain.handle('settings:find-scopes', () => ({ scopes: findScopeView() }))
+  ipcMain.handle('settings:find-scope-add', async () => {
+    const parent = win && !win.isDestroyed() ? win : null
+    if (!parent) return { scopes: findScopeView() }
+    const chosen = await dialog.showOpenDialog(parent, { title: t('findScope.pickTitle'), properties: ['openDirectory'] })
+    if (chosen.canceled || !chosen.filePaths.length) return { scopes: findScopeView() }
+    const got = addFindScope(abilitiesPaths().stateFile, chosen.filePaths[0], findDefaults().paths)
+    log('find-scope-add', { ok: got.ok, why: got.why || '' })
+    return { scopes: findScopeView(), why: got.ok ? '' : t(got.why) }
+  })
+  ipcMain.handle('settings:find-scope-remove', (_event, path) => {
+    removeFindScope(abilitiesPaths().stateFile, String(path ?? ''), findDefaults().paths)
+    log('find-scope-remove', {})
+    return { scopes: findScopeView() }
+  })
   ipcMain.handle('settings:abilities-skill-toggle', (_event, source, id, on) => {
     setSkillEnabled(abilitiesPaths().stateFile, source, id, on === true)
     return abilitiesPage()

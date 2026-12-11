@@ -22,6 +22,15 @@
         <li><span class="ava slot"></span><span class="rtext"><b data-t="firstRun.rosterAdd"></b><span data-t="firstRun.rosterAddNote"></span></span></li>
       </ul>
       <p class="lead" data-t="firstRun.about2"></p>
+      <!-- 0.5.1：伙伴按内容找文件的范围（app/files/scopes.mjs），默认三个都勾着；去掉的就不在里面找，三个都去掉就是不找 -->
+      <div id="find-scope" class="findscope" hidden>
+        <p class="findline"><span data-t="firstRun.findLead"></span>
+          <label class="findchip"><input type="checkbox" data-place="documents" checked><span data-t="findScope.documents"></span></label>
+          <label class="findchip"><input type="checkbox" data-place="desktop" checked><span data-t="findScope.desktop"></span></label>
+          <label class="findchip"><input type="checkbox" data-place="downloads" checked><span data-t="findScope.downloads"></span></label>
+        </p>
+        <p class="fine" data-t="firstRun.findNote"></p>
+      </div>
       <div class="footrow">
         <p class="fine"><span data-t="firstRun.aboutAgree"></span><button id="about-privacy" class="link" type="button" data-t="firstRun.aboutAgreeLink"></button></p>
         <button id="start" class="primary" type="button" data-t="firstRun.start"></button>

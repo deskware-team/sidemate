@@ -1,4 +1,5 @@
-import { app, Notification, powerMonitor, shell } from 'electron'
+import { app, globalShortcut, Notification, powerMonitor, shell } from 'electron'
+import { createHotkey, useHotkey } from './hotkey.mjs'
 import { installEditMenu } from './edit-menu.mjs'
 import { APP_ID } from './app-id.mjs'
 import { dropStrayShortcuts, startMenuDir } from './stray-shortcuts.mjs'
@@ -322,6 +323,31 @@ else {
       daemonState: () => daemonState(),
       modelsChanged: () => task?.modelsChanged?.(),
     })
+    // 小岛点了：没配过模型的新用户走首次运行（贴钥匙）；配过的照常开任务窗。
+    // detail：小岛停在做完了 / 要你看一眼 / 没干成时带着那一轮的 taskId，任务窗打开就切到那条对话。
+    // 全局快捷键（./hotkey.mjs）按下去也走这里，跟点小岛一模一样
+    const toggleTask = (detail) => {
+      const configured = modelConfigured(resolveModel({ files: modelFiles(), keyring: openKeyring() }))
+      const route = islandClick({ configured, login: plan.login })
+      if (route === 'first-run' && begin({ playIntro, afterIntro: () => task?.open() })) return 'opened'
+      playIslandIntro(configured)
+      guide?.saw('click') // 新手引导：点了小岛就算这一步做了
+      return task.toggle(detail)
+    }
+    // 全局快捷键叫出 / 收起任务窗（0.5.1）：默认 Ctrl+Alt+Space，设置「显示」里能改、能关
+    const hotkeyVault = createVault({ root: appRoot() })
+    const hotkey = createHotkey({
+      shortcut: globalShortcut,
+      read: () => hotkeyVault.hotkey(),
+      write: (value) => hotkeyVault.setHotkey(value),
+      onPress: () => {
+        pet?.log?.('hotkey-press', {})
+        try { toggleTask() } catch (error) { console.error(error) }
+      },
+      log: (event, data) => pet?.log?.(event, data),
+    })
+    useHotkey(hotkey)
+    app.on('will-quit', () => hotkey.stop())
     pet = startPet({
       // 任务窗出来以后，小岛再说一遍层级
       openTask: (detail) => {
@@ -331,16 +357,7 @@ else {
         // 小岛抢了层级，任务窗再抢回来：任务窗在小岛上面（点小岛还是能收回去）
         task.raiseAbove?.()
       },
-      // 小岛点了：没配过模型的新用户走首次运行（贴钥匙）；配过的照常开任务窗。
-      // detail：小岛停在做完了 / 要你看一眼 / 没干成时带着那一轮的 taskId，任务窗打开就切到那条对话
-      toggleTask: (detail) => {
-        const configured = modelConfigured(resolveModel({ files: modelFiles(), keyring: openKeyring() }))
-        const route = islandClick({ configured, login: plan.login })
-        if (route === 'first-run' && begin({ playIntro, afterIntro: () => task?.open() })) return 'opened'
-        playIslandIntro(configured)
-        guide?.saw('click') // 新手引导：点了小岛就算这一步做了
-        return task.toggle(detail)
-      },
+      toggleTask,
       openSettings,
       // 新闻红点亮着时点小岛：打开任务窗、切到新闻 bot（右键菜单 12-11 起不再列「新闻」）
       openNews: () => openNewsBot(),
@@ -357,6 +374,8 @@ else {
     guide = createGuide({ anchor: () => pet?.anchor?.(), trayBounds: () => pet?.trayBounds?.(), taskBounds: () => task?.bounds?.(), tucked: () => pet?.tucked?.() === true, log: (event, data) => pet?.log?.(event, data) }) // 引导走到哪、怎么收的记进 pet.log
     // 新闻 bot 的对话有后台做完了还没回来看的：开机红点也亮着
     syncNewsDot()
+    // 小岛、任务窗都起好了再注册快捷键（被别的程序占了只记一行，设置「显示」里会说）
+    hotkey.start()
     if (process.env.SIDEMATE_OPEN === 'settings') openSettings()
     // 开机启动的登记：打包了才真登记
     syncLoginItem()

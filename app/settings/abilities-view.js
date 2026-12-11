@@ -113,6 +113,7 @@ export function renderAbilities(view, handlers = {}) {
   })
   renderList('#ab-tools', safe.tools, '', {
     onToggle: (row, on) => handlers?.onToolToggle?.(row, on),
+    onButton: (id, row) => handlers?.onToolButton?.(id, row),
   })
   renderList('#ab-mcp', safe.mcp, safe.mcpEmptyText || MCP_EMPTY_TEXT, {
     onButton: (id, row) => handlers?.onMcpButton?.(id, row),

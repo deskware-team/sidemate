@@ -38,7 +38,8 @@ jobs:
         run: |
           curl -sSfL -o gitleaks.zip https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip
           echo "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e  gitleaks.zip" | sha256sum -c -
-          unzip -q gitleaks.zip gitleaks.exe -d "$RUNNER_TEMP"
+          # 12-12：windows-latest 的镜像里没有 unzip 了，用 Windows 自带的 tar（bsdtar，认 zip）解
+          /c/Windows/System32/tar.exe -xf gitleaks.zip -C "$RUNNER_TEMP" gitleaks.exe
           rm gitleaks.zip
           "$RUNNER_TEMP/gitleaks.exe" git . --redact --no-banner --exit-code 1
 

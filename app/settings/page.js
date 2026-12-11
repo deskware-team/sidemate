@@ -2,9 +2,10 @@ import { openCustomDialog, showDetail } from './custom-view.js'
 import { openAskDialog, withAsk } from './ask-view.js'
 import { openMcpDialog, renderAbilities, renderImportProblems } from './abilities-view.js'
 import { renderPerms } from './perms-view.js'
+import { openFindScopeDialog } from './find-scope-view.js'
 import { renderLoginItem, renderUpdate } from './about-view.js'
 import { renderDoc } from './doc-view.js'
-import { renderDisplay } from './display-view.js'
+import { renderDisplay, renderHotkey } from './display-view.js'
 import { renderUsage } from './usage-view.js'
 import { openCodeDialog, openManageDialog, openTermsDialog, openWechatDialog, renderUser, renderUserLoading } from './user-view.js'
 import { renderFeedback } from './feedback-view.js'
@@ -541,6 +542,15 @@ const abHandlers = {
   onToolToggle(row, on) {
     window.settings.abilitiesToolToggle(row.id, on === true).then(refreshAbilities)
   },
+  // 「找电脑里的文件」那一行的「改范围」：开小窗改，关了重画这一页（第二行跟着换）
+  onToolButton(id) {
+    if (id !== 'find-edit') return
+    void openFindScopeDialog({
+      list: () => window.settings.findScopes(),
+      add: () => window.settings.findScopeAdd(),
+      remove: (path) => window.settings.findScopeRemove(path),
+    }).then(refreshAbilities)
+  },
   onMcpButton(id, row) {
     if (id === 'edit') openMcpDialogFor(row.id)
   },
@@ -573,6 +583,7 @@ function pickDisplay(kind, value) {
 
 async function initDisplay() {
   renderDisplay(await window.settings.zoom(), pickDisplay)
+  renderHotkey(await window.settings.hotkey(), { set: (input) => window.settings.hotkeySet(input) })
 }
 
 showPage(initial)
@@ -582,6 +593,10 @@ window.settings.onGo((page, doc) => {
   if (!PAGES.includes(page)) return
   showPage(page)
   if (page === 'about' && doc) aboutReady.then(() => openDoc(doc))
+})
+// 微信扫码在主进程那头登录上了：扫码弹窗还开着就交给它收尾（关窗、刷新）；弹窗已经关了，这里刷新通行证页
+window.settings.onWechatDone(() => {
+  if (document.dispatchEvent(new CustomEvent('wechat-done', { cancelable: true }))) void window.settings.userApply({}).then(afterPassChange)
 })
 const aboutReady = initAbout()
 const wantedDoc = new URLSearchParams(location.search).get('doc')

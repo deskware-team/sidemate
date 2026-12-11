@@ -36,6 +36,14 @@ export function isSidepass(entry) {
   return Boolean(entry && entry.id === SIDEPASS_ENTRY_ID && entry.pass === true)
 }
 
+// 退出了通行证：清单里没有这条了，dsh 的配置里还留一个空壳（app/dsh/models.mjs 的 ghosts）。
+// 以前用通行证说过话的伙伴，接着说时 dsh 要先找回那条线路，找不到就报 Internal error
+// 壳的地址指到本机一个不通的端口：接上会话马上就切走，万一真往壳上发了请求，也不会不带凭据去打服务器
+export function sidepassGhosts(catalog) {
+  const entries = Array.isArray(catalog?.entries) ? catalog.entries : []
+  return entries.some((one) => one && one.id === SIDEPASS_ENTRY_ID) ? [] : [{ ...sidepassEntry(), baseUrl: 'http://127.0.0.1:9' }]
+}
+
 // 权益到期日（秒），首次运行和通行证页都用这一个。码第一次用以前，服务器给的 until 是「最晚哪天开始用」
 // （sidemate-server 的 scripts/codes.mjs：开始用了才改成「从那天起 N 周」），不是到期日：回 0，宁可不写。
 // 微信账号那份顶层的 activated 写死 true，要看在用那一份的

@@ -7,8 +7,11 @@
 // 隔一小会儿再开口（先让人看清切过来了）；这期间用户先开口了（发了话、挂了文件），就不打招呼，直接回他。
 // 没配好模型也不打：不然一建好就是一条报错横幅，等用户自己开口时照常提示。只给主进程用，不引 electron。
 
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { t } from '../copy/copy.mjs'
 import { examplesOf } from './view.mjs'
+import { BOOTSTRAP_FILE } from '../bots/index.mjs'
 
 // 建好、切过去以后隔多久开口
 export const GREET_MS = 400
@@ -18,8 +21,12 @@ export const GREET_MS = 400
 export const INTRO_BOTS = new Set(['desk', 'news'])
 
 // 这一轮替它发的那句（不显示、不进对话记录）：桌伴、新闻自我介绍，选项就是空对话那几个例子；别的伙伴问分工
+// 桌伴新装好、文件夹里带着 BOOTSTRAP.md（0.5.1）：开场照它第 1 步走，后面几步它照 BOOTSTRAP.md 自己带
+const hasBootstrap = (bot) => typeof bot?.dir === 'string' && bot.dir !== '' && existsSync(join(bot.dir, BOOTSTRAP_FILE))
+
 export function greetPrompt(bot, name) {
   const options = examplesOf(bot).map((text) => t('greet.option', { text })).join(t('greet.optionSep'))
+  if (bot.id === 'desk' && hasBootstrap(bot)) return t('greet.deskBootstrap')
   if (bot.id === 'desk') return t('greet.desk', { options })
   if (bot.id === 'news') return t('greet.news', { name, options })
   return t('greet.prompt', { name })
@@ -42,7 +49,7 @@ export function createGreeter({ deps = {}, find, newRunId, log = () => {}, wait 
     try { picked = deps.model?.(state.model ?? null) || null } catch { picked = null }
     if (!picked?.ok) return log('greet-skip', { bot: bot.id, why: 'model' })
     log('greet', { bot: bot.id })
-    one.feed({ type: 'send', text: `${t('deskHint')}${greetPrompt(bot, alive.name || bot.name)}`, runId: newRunId(), hidden: true, utterance: t('usage.greetTask') })
+    one.feed({ type: 'send', text: `${t('deskHint')}${greetPrompt({ ...bot, dir: alive.dir }, alive.name || bot.name)}`, runId: newRunId(), hidden: true, utterance: t('usage.greetTask') })
   }
 
   return {

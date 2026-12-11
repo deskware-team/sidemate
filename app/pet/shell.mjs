@@ -170,7 +170,13 @@ const nearActive = () => Boolean(pet && !pet.isDestroyed() && pet.isVisible())
   && (scene === 'strip' || scene === 'expanded') && !stillNow()
 
 function apply(event) {
-  if (ink.take(event)) return // 任务窗换了 bot：小岛换成它的颜色（./ink.mjs）
+  // 任务窗换了 bot：小岛换成它的颜色（./ink.mjs）；记下它叫什么、用户还算不算新手（悬停那一行用，0.5.1）
+  if (event?.type === 'bot') {
+    const botName = typeof event.name === 'string' ? event.name : ''
+    const newbie = event.newbie === true
+    if (botName !== state.botName || newbie !== state.newbie) { state = { ...state, botName, newbie }; push() }
+  }
+  if (ink.take(event)) return
   const step = reduce(state, taskOpen() ? { ...event, open: true } : event)
   state = step.state
   if (step.notify) notify(state.notice || state.message)
@@ -248,7 +254,8 @@ function applyScene(next, options = {}) {
   if (next === 'strip' && before === 'line') refreshTop()
   // 窗口：长开一次开到位；收窄（收起、收成细线）等页面里的动画演完再一次缩回去；页面直接到位（snap）的窗口也不等
   const duration = next === 'expanded' ? theme.expandMs : next === 'strip' ? theme.collapseMs : theme.sceneMs
-  resize.fit(to, options.immediate || payload.snap ? 0 : duration)
+  // 窗口落定再重裁（细线和小条看得见的高不一样；窗口大小没变时 resize 不来）。不能先裁：裁掉的那块连画都不画，收窄的动画会被切掉
+  resize.fit(to, options.immediate || payload.snap ? 0 : duration, fitShape)
 }
 
 function expand() {
@@ -330,6 +337,18 @@ function setTop(onTop) {
   setTaskTop(onTop)
 }
 
+// 只留看得见的那块接点击：透明无边框窗会被 Windows 垫高一截（要 30 实得 36，100% 缩放时 71），那截透明但还接点击，
+// 正好压在任务窗顶边上（任务窗贴着看得见的小条垂下来），点任务窗顶边会打到小岛。setShape 把那截裁掉，点那儿就落到底下的窗上。
+// 12-11 以前靠任务窗每 500ms 往最前抢层级顶着，压住了别的置顶窗、没勾置顶也一下下跳出来
+function fitShape() {
+  if (!pet || pet.isDestroyed() || typeof pet.setShape !== 'function') return
+  try {
+    const box = pet.getContentBounds()
+    const height = Math.max(1, Math.round(visibleStripHeight(box.height, theme.height, scene, theme.lineHeight)))
+    pet.setShape([{ x: 0, y: 0, width: Math.max(1, Math.round(box.width)), height }])
+  } catch { /* 裁不了就照整窗接点击 */ }
+}
+
 // 再说一遍层级：别的置顶窗一被激活就会把小岛压下去
 function refreshTop() {
   if (!topper) return
@@ -380,6 +399,9 @@ function createWindow() {
   refreshTop()
   pet.once('ready-to-show', () => { pet.showInactive(); refreshTop() })
   setIslandWindow(pet.getNativeWindowHandle())
+  // 窗口大小一变（开合、换小岛大小那档、换缩放）就照看得见的那块重裁一遍
+  pet.on('resize', fitShape)
+  fitShape()
   // 别的置顶窗一被激活，小岛就被压下去：窗口自己动的时候再说一遍层级
   pet.on('focus', refreshTop)
   // 露脸：页面里的定时器重新排，看你的轮询也重新开

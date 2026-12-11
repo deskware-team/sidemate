@@ -57,6 +57,11 @@ export function bubbleOf(state, now = Date.now()) {
   if (mode === 'fail' && state?.go === 'pass') return { text: state.message || SAY.fail, actions: [{ id: 'pass', label: t('pass.login') }] }
   if (mode === 'fail') return { text: SAY.fail, actions: state?.go === 'models' ? [{ id: 'settings', label: t('desk.goSettings') }] : [] }
   // 停下了不再单说一句（0.5：伙伴一直在，停了就是平时；12-08 去掉 St709）
+  // 平时：新手（跟伙伴说满几轮之前）照旧轮着冒玩法提示；老用户写现在这个伙伴的名字（0.5.1：老用户也一直冒提示）
+  if (state?.newbie === false && typeof state?.botName === 'string' && state.botName) {
+    const who = t('St707.who', { name: state.botName })
+    return { text: who, actions: [], tips: [who] }
+  }
   const tips = state?.sees === true ? [...SAY.tips, SAY.imageTip] : SAY.tips.slice()
   return { text: tips[0], actions: [], tips }
 }

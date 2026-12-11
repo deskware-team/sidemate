@@ -37,6 +37,7 @@ function blockEl(block) {
   }
   if (block.type === 'ul' || block.type === 'ol') {
     const list = document.createElement(block.type)
+    if (block.type === 'ol' && Number.isInteger(block.start) && block.start !== 1) list.start = block.start
     for (const item of block.items) {
       const li = document.createElement('li')
       inline(li, item)

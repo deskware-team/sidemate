@@ -129,3 +129,9 @@
 #side .cbadge[data-kind="PDF"] { --doc: #b30b00; }
 #side .smore { height: 32px; font-size: 12px; line-height: 18px; color: var(--ink-soft); border-radius: var(--radius); }
 #side .smore:hover { background: var(--paper); color: var(--ink); }
+/* 资料页顶上「它能看的文件夹」（0.5.1）：跟资料那张卡一个样子；一行是名字 + 右边「收回」，不是可点的整行 */
+#side .sfolderbox { display: flex; flex-direction: column; gap: 8px; margin-bottom: 4px; }
+#side .sfolders { flex-direction: column; align-items: stretch; gap: 0; padding: 4px; }
+#side .sfolder { padding-right: 4px; }
+#side .sfolder:hover { background: none; }
+#side .sfolders .sadd { text-align: left; padding: 0 8px; }

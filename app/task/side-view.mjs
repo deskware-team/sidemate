@@ -53,6 +53,8 @@ export function sideView(side, now = Date.now()) {
     // 放行过的：没有就是空的，页面不画这一节
     grants: (side.grants || []).map(grantRow),
     files,
+    // 用户给它选的文件夹（只读，app/bots/folders.mjs）：资料页顶上一块，名字 + 悬停看全路径 + ×
+    folders: (side.folders || []).filter((one) => one && typeof one.path === 'string').map((one) => ({ path: one.path, name: one.name || one.path })),
     // 资料的筛选：「以前的新闻」只有新闻伙伴、有老新闻的时候才有
     filters: [['all', 'side.all'], ['made', 'side.made'], ['given', 'side.given'], ...(old.length ? [['old', 'side.oldNews']] : [])].map(([id, key]) => ({ id, label: t(key) })),
     // 齿轮里「删除这个伙伴」：桌伴没有（null）；在干活时灰着（busy）
@@ -65,6 +67,7 @@ export function sideView(side, now = Date.now()) {
       granted: t('perm.granted'), revoke: t('perm.revoke'), revokeAsk: t('perm.revokeAsk'),
       searchHint: t('side.searchHint'), today: t('side.today'), earlier: t('side.earlier'), unfold: t('side.unfold'),
       noFiles: t('side.noFiles'), noMatch: t('side.noMatch'),
+      folders: t('side.folders'), addFolder: t('side.addFolder'), foldersHint: t('side.foldersHint'), removeFolder: t('side.removeFolder'),
       colors: COLOR_NAMES,
     },
     // 侧栏现在是哪个伙伴的

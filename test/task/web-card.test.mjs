@@ -26,6 +26,7 @@ function world() {
   const asks = createBotAsks()
   const opened = []
   let finish = null
+  let calls = 0
   const make = () => createRunner({
     root: () => root,
     model: () => ({ ok: true, apiKey: 'k', env: {}, patchTexts: [], model: { value: 'deepseek/x', effort: null }, vendor: 'v' }),
@@ -37,6 +38,7 @@ function world() {
     openBrowser: (arg) => opened.push(arg),
     log: () => {},
     runTask: (options) => {
+      calls += 1
       options.onEvent({ type: 'reply', taskId: options.taskId, at: 2, text: '好' })
       return {
         sessionId: 'dsh-1',
@@ -47,11 +49,19 @@ function world() {
   })
   // 页面列表：宿主那边报的（[{ id, url, title, active }]）
   const pages = (runner, list) => runner.notePages('desk', list)
-  return { root, asks, opened, make, pages, end: () => finish && finish() }
+  return { root, asks, opened, make, pages, end: () => finish && finish(), calls: () => calls }
 }
 
+// 等这一轮真开跑（假的 runTask 被调到了、界面是干活中）：原来固定等 30ms，机器忙时这一轮还没起来，
+// 后面 end() 落空、settle 等到超时还是 working（12-11：0.5.0 原样代码连跑 4 次挂 2 次）。最多等 10 秒
+async function started(w, runner) {
+  for (let i = 0; i < 1000 && !(w.calls() > 0 && runner.view().phase === 'working'); i += 1) await delay(10)
+  assert.equal(w.calls() > 0, true, '这一轮没开跑')
+}
+
+// 等这一轮收场：最多 10 秒
 async function settle(runner) {
-  for (let i = 0; i < 400 && runner.view().phase === 'working'; i += 1) await delay(5)
+  for (let i = 0; i < 1000 && runner.view().phase === 'working'; i += 1) await delay(10)
   assert.equal(runner.view().phase, 'done')
 }
 
@@ -64,7 +74,7 @@ test('这一轮页面变了才挂一张网页卡：干活中不挂，做完才�
     // 这一轮还没开始：浏览器里已经开着一个页（这一轮的底）
     w.pages(runner, [{ id: 1, url: 'https://a.example.com/one', title: '第一个页', active: true }])
     runner.act({ type: 'send', text: '去查一下' })
-    await delay(30)
+    await started(w, runner)
     assert.equal(runner.view().phase, 'working')
     // 这一轮里开了新页：页面列表变了
     w.pages(runner, [
@@ -92,7 +102,7 @@ test('这一轮页面没变：不挂卡', async () => {
     const runner = w.make()
     w.pages(runner, [{ id: 1, url: 'https://a.example.com/one', title: '第一个页', active: true }])
     runner.act({ type: 'send', text: '去查一下' })
-    await delay(30)
+    await started(w, runner)
     w.pages(runner, [{ id: 1, url: 'https://a.example.com/one', title: '第一个页', active: true }])
     w.end()
     await settle(runner)
@@ -107,7 +117,7 @@ test('show_page：模型给的那一页优先（自动的那张不挂），note 
   try {
     const runner = w.make()
     runner.act({ type: 'send', text: '去查一下' })
-    await delay(30)
+    await started(w, runner)
     w.pages(runner, [{ id: 1, url: 'https://a.example.com/one', title: '第一个页', active: true }])
     const said = await w.asks.call('desk', 'show_page', { url: 'https://c.example.com/form', note: '这是你要填的表' })
     assert.equal(said.text, t('showPage.toolDone'))
@@ -129,7 +139,7 @@ test('show_page：页面列表里有的那一页，标题用网页自己的标�
   try {
     const runner = w.make()
     runner.act({ type: 'send', text: '去查一下' })
-    await delay(30)
+    await started(w, runner)
     w.pages(runner, [
       { id: 1, url: 'https://a.example.com/one', title: '第一个页', active: true },
       { id: 2, url: 'https://c.example.com/form', title: '填表页', active: false },

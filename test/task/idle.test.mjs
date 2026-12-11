@@ -45,9 +45,9 @@ test('页面：视图来了就对一次表，页面藏起来也停', () => {
   assert.equal(/setInterval/.test(page), false)
 })
 
-test('主进程：任务窗自己有焦点的时候少抢层级（多半已经在最前面，白抢白搭合成）', () => {
-  assert.match(shell, /const KEEP_ABOVE_FOCUS_MS = 2000/)
-  assert.match(shell, /win\.isFocused\(\) \? KEEP_ABOVE_FOCUS_MS : KEEP_ABOVE_MS/)
-  // 失焦了（用户去别的程序了）照旧抢快些
-  assert.match(shell, /win\.on\('blur', \(\) => \{ composing = false; startKeepAbove\(\) \}\)/)
+test('主进程：任务窗不定期抢层级（12-11：以前失焦了每 500ms 往最前提，压住别的置顶窗、没勾置顶也一下下跳到前面）', () => {
+  assert.doesNotMatch(shell, /keepAbove|KEEP_ABOVE|setInterval\(/)
+  // 只在自己露脸、被点到的时候说一遍层级
+  assert.match(shell, /win\.on\('focus', \(\) => \{ applyOnTop\(win, raiseTop \|\| onTop\); raiseAbove\(\) \}\)/)
+  assert.match(shell, /win\.on\('show', \(\) => \{ applyOnTop\(win, raiseTop \|\| onTop\); raiseAbove\(\) \}\)/)
 })
