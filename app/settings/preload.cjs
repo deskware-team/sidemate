@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('settings', {
   diagExport: () => ipcRenderer.invoke('settings:diag-export'),
   // 关于页「再看一遍新手引导」：小岛从第 1 步重新带一遍（主进程 app/guide/shell.mjs 接）
   tourReplay: () => ipcRenderer.send('guide:replay'),
+  // 关于页「再认识一次桌伴」：桌伴重新带你走一遍第一次见面（主进程 app/task/shell.mjs 接）
+  meetAgain: () => ipcRenderer.send('settings:meet-again'),
   about: () => ipcRenderer.invoke('settings:about'),
   update: () => ipcRenderer.invoke('settings:update'),
   updateCheck: () => ipcRenderer.invoke('settings:update-check'),

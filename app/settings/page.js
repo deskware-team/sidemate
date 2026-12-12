@@ -221,6 +221,7 @@ async function initAbout() {
     mailTimer = setTimeout(() => { addr.textContent = mail }, 2000)
   })
   document.querySelector('#tour-replay').addEventListener('click', () => window.settings.tourReplay())
+  document.querySelector('#meet-again').addEventListener('click', () => window.settings.meetAgain())
   // 导出诊断信息：存到桌面，右边小字换成存好的文件名，五秒后变回去
   const diagStatus = document.querySelector('#diag-status')
   let diagTimer = 0

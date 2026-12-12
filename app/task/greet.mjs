@@ -26,8 +26,8 @@ const hasBootstrap = (bot) => typeof bot?.dir === 'string' && bot.dir !== '' && 
 
 export function greetPrompt(bot, name) {
   const options = examplesOf(bot).map((text) => t('greet.option', { text })).join(t('greet.optionSep'))
-  if (bot.id === 'desk' && hasBootstrap(bot)) return t('greet.deskBootstrap')
-  if (bot.id === 'desk') return t('greet.desk', { options })
+  if (bot.id === 'desk' && hasBootstrap(bot)) return t('greet.deskBootstrap', { name })
+  if (bot.id === 'desk') return t('greet.desk', { options, name })
   if (bot.id === 'news') return t('greet.news', { name, options })
   return t('greet.prompt', { name })
 }
@@ -53,6 +53,20 @@ export function createGreeter({ deps = {}, find, newRunId, log = () => {}, wait 
   }
 
   return {
+    // 设置 › 关于「再认识一次桌伴」：对话不空也照样替它开这一轮（BOOTSTRAP.md 已经放回去了，开场照它第 1 步走）；
+    // 正在干活、没配模型就不开，回 false
+    again(bot) {
+      const one = find(bot?.id)
+      let alive = null
+      try { alive = deps.bots?.get?.(bot?.id) || null } catch { alive = null }
+      if (!one || !alive || one.running()) return false
+      let picked = null
+      try { picked = deps.model?.(one.state().model ?? null) || null } catch { picked = null }
+      if (!picked?.ok) return false
+      log('greet-again', { bot: bot.id })
+      one.feed({ type: 'send', text: `${t('deskHint')}${greetPrompt({ ...bot, dir: alive.dir }, alive.name || bot.name)}`, runId: newRunId(), hidden: true, utterance: t('usage.greetTask') })
+      return true
+    },
     // 新建的这个伙伴：隔一小会儿替它开第一轮
     later(bot) {
       if (!bot?.id) return

@@ -46,6 +46,8 @@ export function createMailbox(options = {}) {
     busyRetryMs = DEFAULT_BUSY_RETRY_MS,
     // 主进程标记哪个 bot 正忙（一轮会话没跑完）：忙的 bot 的信先不送，等 kick 或兜底定时器
     isBusy: isBusyOption = null,
+    // 转交文件（0.5.1）：send_to_bot 带了 files，把这几份复制进对方的资料（received\），回 { copied: [对方那边的路径], skipped: [没拷成的] }
+    attach = null,
   } = options
   if (typeof deliver !== 'function') throw new Error(t('mail.needDeliver'))
 
@@ -552,7 +554,22 @@ export function createMailbox(options = {}) {
 
   async function sendToBot(selfId, args) {
     const expectReply = args?.expect_reply !== false
-    const planned = planSend(selfId, args?.to, args?.message)
+    // 带了文件：先复制进对方的资料，信里写对方那边的路径（对方会话读自己的资料最顺）
+    let message = args?.message
+    const files = Array.isArray(args?.files) ? args.files.filter((one) => typeof one === 'string' && one.trim()) : []
+    let skippedNote = ''
+    if (files.length && typeof attach === 'function') {
+      const target = findBot(args?.to)
+      if (target && target.id !== selfId) {
+        let got = null
+        try { got = await attach(selfId, target.id, files) } catch (error) { got = { copied: [], skipped: files, error: error?.message || '' } }
+        const copied = Array.isArray(got?.copied) ? got.copied : []
+        if (copied.length) message = `${String(message ?? '')}\n\n${t('mail.filesAttached', { list: copied.join('\n') })}`
+        const skipped = Array.isArray(got?.skipped) ? got.skipped : []
+        if (skipped.length) skippedNote = t('mail.filesSkipped', { list: skipped.join('、') })
+      }
+    }
+    const planned = planSend(selfId, args?.to, message)
     if (planned.error) return { isError: true, text: planned.error }
     const { letter, target } = planned
     letter.expectReply = expectReply
@@ -561,7 +578,7 @@ export function createMailbox(options = {}) {
     const position = queue.indexOf(letter)
     const tail = position >= 0 ? t('mail.queuedAt', { name: target.name, position: position + 1 }) : ''
     const back = expectReply ? t('mail.replyLater') : ''
-    return { text: t('mail.delivered', { name: target.name, id: letter.id, round: letter.round }) + tail + back }
+    return { text: t('mail.delivered', { name: target.name, id: letter.id, round: letter.round }) + tail + back + skippedNote }
   }
 
   async function askBot(selfId, args) {

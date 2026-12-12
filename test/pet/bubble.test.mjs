@@ -14,15 +14,9 @@ test('待命：几句轮换（页面每次张开换一句），没有能点的�
   assert.deepEqual(bubbleOf({ mode: 'idle', sees: false }).tips.includes('拖个图片试试？'), false)
 })
 
-test('老用户（说满几轮了）：悬停写现在这个伙伴的名字，不再冒玩法提示；新手、不知道名字时照旧冒提示（0.5.1）', () => {
-  const old = bubbleOf({ mode: 'idle', newbie: false, botName: '会议纪要' })
-  assert.equal(old.text, '我是会议纪要')
-  assert.deepEqual(old.tips, ['我是会议纪要'])
-  assert.equal(bubbleOf({ mode: 'idle', newbie: true, botName: '桌伴' }).text, '拖个文件试试？')
-  assert.equal(bubbleOf({ mode: 'idle', newbie: false, botName: '' }).text, '拖个文件试试？')
-  assert.equal(bubbleOf({ mode: 'idle', botName: '桌伴' }).text, '拖个文件试试？', '还没告诉是不是新手时当新手')
-  // 有事的时候照旧说事
-  assert.equal(bubbleOf({ mode: 'done', newbie: false, botName: '桌伴' }).text, t('St705'))
+test('有什么事都不影响平时那几句：用了多少轮、叫什么伙伴，悬停照旧轮着冒玩法提示（12-12 改回：老用户也要这几句）', () => {
+  assert.equal(bubbleOf({ mode: 'idle', newbie: false, botName: '会议纪要' }).text, '拖个文件试试？')
+  assert.deepEqual(bubbleOf({ mode: 'idle', newbie: false, botName: '会议纪要' }).tips, ['拖个文件试试？', '点我试试？', '右键我试试？'])
 })
 
 test('有新新闻（红点亮着）：停上来冒的那行换成新闻那句', () => {

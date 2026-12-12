@@ -101,6 +101,7 @@ test('ask_folder：马上回话（弹框是另一件事），一个伙伴同时�
 test('侧栏视图：资料页顶上那一块的字和文件夹行', () => {
   const view = sideView({ open: true, tab: 'files', folders: [{ path: 'D:\\材料\\2026', name: '2026' }, { bad: 1 }] })
   assert.deepEqual(view.folders, [{ path: 'D:\\材料\\2026', name: '2026' }])
-  for (const key of ['folders', 'addFolder', 'foldersHint', 'removeFolder']) assert.ok(view.labels[key] && !view.labels[key].startsWith('side.'), key)
+  for (const key of ['folders', 'addFolder', 'removeFolder']) assert.ok(view.labels[key] && !view.labels[key].startsWith('side.'), key)
+  assert.equal(view.labels.foldersHint, undefined, '只读那句小字去掉了')
   assert.deepEqual(sideView({ open: true, tab: 'files' }).folders, [])
 })

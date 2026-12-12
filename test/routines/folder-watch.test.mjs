@@ -15,7 +15,7 @@ const roots = []
 after(() => { for (const dir of roots) rmSync(dir, { recursive: true, force: true }) })
 const scratch = () => { const dir = mkdtempSync(join(tmpdir(), 'sidemate-fw-')); roots.push(dir); return dir }
 
-function fake({ routines, canWatch = () => true, running = () => false }) {
+function fake({ routines, canWatch = () => true, running = () => false, busy = () => false }) {
   let clock = 1_000_000
   const timers = []
   const handlers = new Map()
@@ -25,6 +25,7 @@ function fake({ routines, canWatch = () => true, running = () => false }) {
     list: () => routines,
     canWatch,
     running,
+    busy,
     fire: async (routine, list) => { fired.push({ id: routine.id, files: list }) },
     now: () => clock,
     watch: (folder, _options, cb) => { handlers.set(folder.toLowerCase(), cb); return { close: () => handlers.delete(folder.toLowerCase()), on() {} } },
@@ -76,6 +77,18 @@ test('不算的：临时文件、锁文件、点开头的；开始盯之前就�
   f.drop(folder, '.tmp1')
   await f.advance(120_000)
   assert.equal(f.fired.length, 0)
+})
+
+test('电脑忙：先压着，不忙了再交（照小岛那套忙不忙）', async () => {
+  let busy = true
+  const f = fake({ routines: [routine], busy: () => busy })
+  f.watch.sync()
+  f.drop(folder, '一.docx')
+  await f.advance(5 * 60_000)
+  assert.equal(f.fired.length, 0, '忙着就一直压着')
+  busy = false
+  await f.advance(60_000)
+  assert.equal(f.fired.length, 1)
 })
 
 test('那一条还在跑：接着攒，跑完再交；不重叠跑', async () => {

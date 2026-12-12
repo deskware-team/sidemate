@@ -441,8 +441,9 @@ export function createSession({ deps = {}, log = () => {}, newRunId, onChange = 
   }
 
   async function begin(start) {
-    // utterance：用户要的那句（点「继续」时是用户原来那句，不是发给模型的「接着干」）：用量的任务名看它
-    const round = { runId: start.runId, stopped: false, handle: null, artifacts: [], presented: [], failure: null, utterance: start.utterance || start.prompt || '', queued: '', queuedTail: '', queuedUnnoted: false, controller: new AbortController(), releaseKey: null, roundRecorded: false, startedAt: Date.now() }
+    // utterance：用户要的那句（点「继续」时是用户原来那句，不是发给模型的「接着干」）：用量的任务名看它。
+    // 桌伴替伙伴悄悄开的那一轮（hidden）不拿发给模型的那句当名字：给了名字用名字，没给就空着
+    const round = { runId: start.runId, stopped: false, handle: null, artifacts: [], presented: [], failure: null, utterance: start.hidden === true ? (start.utterance || '') : (start.utterance || start.prompt || ''), queued: '', queuedTail: '', queuedUnnoted: false, controller: new AbortController(), releaseKey: null, roundRecorded: false, startedAt: Date.now() }
     // 这一轮开头的文件备好了没（或者这一轮已经收场）：插话带的文件等它
     round.prepared = new Promise((ok) => { round.markPrepared = ok })
     current = round

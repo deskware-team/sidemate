@@ -20,7 +20,7 @@ import { hasKeyOf } from '../models/resolve.mjs'
 import { openKeyring } from '../models/system-crypto.mjs'
 import { iconPath } from '../assets/icon.mjs'
 import { MATERIAL_EXTENSIONS, clearWorkspace, copyMaterials, prepareBot, prepareTask } from '../workspace/index.mjs'
-import { botsDir, ensureBotsHome } from '../bots/index.mjs'
+import { botsDir, ensureBotsHome, seedBootstrapAgain } from '../bots/index.mjs'
 import { wireBots } from './bots-wire.mjs'
 import { wireBrowserWindow } from './browser-window.mjs'
 import { takeoverBotFlag } from '../dsh/browser-guard-plugin.mjs'
@@ -45,10 +45,6 @@ import { RECALL_TOP_MS } from '../pet/recall.mjs'
 import { createReloadGuard } from './reload-guard.mjs'
 import { createAnimSender } from './anim-send.mjs'
 import { count } from '../usage/counts.mjs'
-import { roundsDone } from '../usage/index.mjs'
-
-// 跟伙伴说满几轮就不算新手了：小岛悬停不再冒玩法提示（0.5.1 卡上「做完 3 个任务以后就不冒」）
-const NEWBIE_ROUNDS = 3
 import { justWoke } from '../main/stall.mjs'
 import { createCloseCycle } from './close.mjs'
 import { createPicker } from './pick.mjs'
@@ -411,6 +407,13 @@ function bind() {
     if (!mine(event)) return
     runner.act(action)
   })
+  // 设置 › 关于「再认识一次桌伴」（0.5.1）：桌伴文件夹里放回 BOOTSTRAP.md，叫出任务窗、切到桌伴，它开口带一遍
+  ipcMain.on('settings:meet-again', () => {
+    try { seedBootstrapAgain(appRoot(), 'desk') } catch (error) { log('meet-again-failed', { error: error?.message || '' }); return }
+    if (!cycle.isOpen()) open()
+    const ok = runner.meetAgain('desk')
+    log('meet-again', { ok })
+  })
   ipcMain.on('task:drop', (event, payload) => { if (mine(event)) runner.drop(payload?.paths, { dragged: true }) })
   // 页面里按 Esc：弹层、下拉、菜单都没开的时候收任务窗（跟点小岛收起一样）
   ipcMain.on('task:hide', (event) => { if (mine(event)) hideWindow() })
@@ -727,8 +730,6 @@ export function startTask(options = {}) {
     prepareBot: (input) => prepareBot({ ...input, root: appRoot() }),
     // bot 列表、现在看哪个（看哪个记在 data\bots.json）；「我来登录」：右边浏览器人接管
     bots: botList, introduce: true, takeover: () => sideBrowser?.take(), openBrowser: (arg) => sideBrowser?.open(arg),
-    // 还算新手吗（跟伙伴说满 NEWBIE_ROUNDS 轮之前，打招呼那轮不算）：小岛悬停照旧冒玩法提示，之后写当前伙伴的名字
-    newbie: () => roundsDone([t('usage.greetTask')]) < NEWBIE_ROUNDS,
     browserOf: (botId) => ({ on: botHost?.hosts?.isRunning?.(botId) === true }), // 它的浏览器起着没有（顶栏那个小图标）
     // 每把密钥的排队器：同一把钥匙同时只能跑几个请求
     keyQueue,

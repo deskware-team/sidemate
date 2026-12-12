@@ -19,6 +19,7 @@ export const BASE_TOOLS = [
         to: { type: 'string', description: t('mail.botIdParam') },
         message: { type: 'string', description: t('mail.sendMessageParam') },
         expect_reply: { type: 'boolean', description: t('mail.expectReplyParam') },
+        files: { type: 'array', items: { type: 'string' }, maxItems: 20, description: t('mail.filesParam') },
       },
       required: ['to', 'message'],
       additionalProperties: false,

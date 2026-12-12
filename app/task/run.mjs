@@ -240,16 +240,12 @@ export function createRunner(deps = {}) {
     paintPet()
   }
 
-  // 小岛是你最后跟哪个 bot 说话就是哪个的颜色（0.5 定稿：桌伴照旧墨色，别的用自己的颜色；0.4 那种任务也是墨色）。
-  // 0.5.1：再带上它叫什么、用户是不是还算新手（悬停时老用户写伙伴的名字，新手照旧冒玩法提示）
+  // 小岛是你最后跟哪个 bot 说话就是哪个的颜色（0.5 定稿：桌伴照旧墨色，别的用自己的颜色；0.4 那种任务也是墨色）
   function paintPet() {
     const bot = shown.bot()
     let color = ''
-    let name = ''
-    try { const one = bot ? deps.bots?.get(bot.id) : null; color = one?.color || ''; name = one?.name || bot?.name || '' } catch { /* 读不出来就墨色 */ }
-    let newbie = false
-    try { newbie = deps.newbie?.() === true } catch { newbie = false }
-    deps.onPet?.({ type: 'bot', color, name, newbie })
+    try { color = (bot && deps.bots?.get(bot.id)?.color) || '' } catch { /* 读不出来就墨色 */ }
+    deps.onPet?.({ type: 'bot', color })
   }
 
   // 「＋ 新任务」（只有 0.4 那种任务有）：看着的这条在跑就留在后台接着跑，另开一条空的；没在跑就照旧收下、清空。
@@ -297,7 +293,15 @@ export function createRunner(deps = {}) {
       if (tries < FOLDER_WAIT_TRIES) setTimeout(() => folderBack(botId, text, tries + 1), FOLDER_WAIT_MS).unref?.()
       return
     }
-    one.feed({ type: 'send', text: `${t('deskHint')}${text}`, runId: newRunId(), hidden: true, utterance: t('usage.folderTask') })
+    one.feed({ type: 'send', text: `${t('deskHint')}${text}`, runId: newRunId(), hidden: true })
+  }
+
+  // 设置 › 关于「再认识一次桌伴」：切到桌伴，替它开一轮第一次见面（BOOTSTRAP.md 已经由壳放回去了）
+  function meetAgain(botId = 'desk') {
+    const went = showBot(botId)
+    if (!went?.ok) return false
+    const bot = shown.bot()
+    return bot ? greeter.again(bot) : false
   }
 
   // 这个 bot 的浏览器页面列表来了（宿主那边报的）：记在它那段对话的这一轮上，
@@ -731,6 +735,7 @@ export function createRunner(deps = {}) {
     redraw: () => deps.onView?.(view()),
     loginBack,
     folderBack,
+    meetAgain,
     currentBot: () => shown.bot()?.id || '',
     // 起来时告诉小岛现在是哪个 bot 的颜色（小岛在任务窗之后才起来，壳等一拍再调）
     paintPet,

@@ -10,10 +10,13 @@ import { createHosts } from '../browser/hosts.mjs'
 import { createRoutines } from '../routines/engine.mjs'
 import { routineName, routinePrompt } from '../routines/routine.mjs'
 import { createFolderWatch } from '../routines/folder-watch.mjs'
+import { watchBusy } from '../pet/busy.mjs'
+import { cpus } from 'node:os'
 import { withPaperTitle } from '../news/entry.mjs'
 import { t } from '../copy/copy.mjs'
 import { botDir, botIdOfWork, botWorkDir } from './index.mjs'
 import { readFolders } from './folders.mjs'
+import { copyMaterials } from '../workspace/index.mjs'
 
 // 盯文件夹那头隔多久对一遍「该盯哪些」（例行加了删了、文件夹收回了）：只是读一下内存里的清单，不碰磁盘上的文件夹
 const WATCH_SYNC_MS = 15_000
@@ -46,6 +49,12 @@ export function createBotHost({ root, list, deliver, runRoutine, onRoutine = () 
   const mailbox = createMailbox({
     dir: join(root, 'mail'),
     isBusy,
+    // 转交文件（0.5.1）：复制进对方的资料（received\，跟用户拖给它的放一起），规矩跟拖文件一样（类型、大小、读不读得了）
+    attach: (_from, to, paths) => {
+      const got = copyMaterials({ workspace: botWorkDir(root, to), paths })
+      log('mail-attach', { to, copied: got.copied.length, skipped: got.skipped.length })
+      return { copied: got.copied.map((one) => one.to), skipped: got.skipped.map((one) => one.path) }
+    },
     deliver: (botId, text) => {
       const { from, body } = splitLetter(text)
       return deliver(botId, text, { from, said: body })
@@ -78,12 +87,21 @@ export function createBotHost({ root, list, deliver, runRoutine, onRoutine = () 
   })
   // 例行的四个工具挂到同一个本地服务上
   mailbox.addTools({ tools: routines.routineTools(), call: (botId, name, args) => routines.callRoutineTool(botId, name, args) })
-  // 文件夹来了新文件就做（app/routines/folder-watch.mjs）：攒一分钟一起交，那一条在跑就接着攒
-  const folderWatch = createFolderWatch({
+  // 文件夹来了新文件就做（app/routines/folder-watch.mjs）：攒一分钟一起交，那一条在跑就接着攒，电脑忙就先压着。
+  // 忙不忙照小岛那套（app/pet/busy.mjs：整机 CPU 连续 10 秒高于 85% 算忙，降到 70% 以下 10 秒算好了），只在有文件夹在盯时才采
+  let folderWatch = null
+  const busyWatch = watchBusy({
+    sample: () => cpus(),
+    send: () => {},
+    active: () => Boolean(folderWatch?.watching().length),
+    setTimer: (fn, ms) => { const timer = setInterval(fn, ms); timer.unref?.(); return timer },
+  })
+  folderWatch = createFolderWatch({
     list: () => routines.list(),
     canWatch,
     fire: (routine, files) => routines.runNow(routine.id, { files }),
     running: (id) => routines.running(id),
+    busy: () => busyWatch.busy,
     log,
   })
   let watchTimer = null
@@ -156,13 +174,15 @@ export function createBotHost({ root, list, deliver, runRoutine, onRoutine = () 
     } finally {
       routines.start()
       folderWatch.sync()
-      watchTimer = setInterval(() => folderWatch.sync(), WATCH_SYNC_MS)
+      busyWatch.sync()
+      watchTimer = setInterval(() => { folderWatch.sync(); busyWatch.sync() }, WATCH_SYNC_MS)
       watchTimer.unref?.()
     }
   }
 
   async function stop() {
     clearInterval(watchTimer)
+    busyWatch.stop()
     folderWatch.stop()
     routines.stop()
     await hosts?.stopAll()

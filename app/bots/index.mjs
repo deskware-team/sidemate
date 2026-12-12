@@ -109,6 +109,17 @@ function dropDoneBootstrap(dir) {
   if (!text.trim()) { try { rmSync(file, { force: true }) } catch { /* 删不掉下次再说 */ } }
 }
 
+// 设置 › 关于「再认识一次桌伴」：桌伴文件夹里重新放一份 BOOTSTRAP.md（已经有、没走完的不动），回这个伙伴的文件夹
+export function seedBootstrapAgain(root, id = 'desk') {
+  const dir = botDir(root, id)
+  if (!existsSync(join(dir, 'IDENTITY.md'))) return ''
+  const file = join(dir, BOOTSTRAP_FILE)
+  let text = ''
+  try { text = readFileSync(file, 'utf8') } catch { text = '' }
+  if (!text.trim()) writeAtomic(file, BOOTSTRAP_TEMPLATE)
+  return dir
+}
+
 // 第一次用（或者文件被删了）：建根标记、共用的 USER.md、默认的两个 bot。可以重复调，有的不动；
 // 只有 bots\AGENTS.md（所有 bot 共用的规矩）每次都对一遍，跟这一版不一样就重写
 export function ensureBotsHome(root) {
