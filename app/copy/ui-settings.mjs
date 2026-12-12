@@ -349,16 +349,10 @@ export default {
     "localNet": "允许访问本地网络",
     // 「允许访问本地网络」那一行的第二行：只说读网页那个工具
     "localNetNote": "打开后，读网页时可以访问本机和局域网里的地址",
-    // 「找电脑里的文件」那一行的名字（0.5.1，app/files/find.mjs：查 Windows 自己的搜索索引，没有开关）
-    "find": "找电脑里的文件",
-    // 那一行的第二行：在哪几个文件夹里找；{names} 是「文档、桌面、下载」这样
-    "findNote": "按内容找，只在这几个文件夹里找：{names}",
-    // 范围全删光了时的第二行
-    "findNoteEmpty": "没给范围，伙伴找不了你电脑上的文件",
-    // 那一行右边的按钮：改范围（点开一个小窗）
-    "findEdit": "改范围",
-    // 不是 Windows：右边灰字
-    "findUnsupported": "目前只支持 Windows",
+    // 「检索电脑里的文件」那一行的名字（0.5.1，app/files/find.mjs：查 Windows 自己的搜索索引，没有开关，只在 Windows 上有这一行）
+    "find": "检索电脑里的文件",
+    // 那一行右边的按钮：点开「检索范围」小窗
+    "findEdit": "修改范围",
     // 外部工具服务那一行的第二行：还没测过
     "mcpNotTested": "未测试",
     // 外部工具服务那一行的第二行：测通了
@@ -372,17 +366,17 @@ export default {
   // ───────── 设置窗 · 能力页「找文件的范围」小窗（0.5.1 app/files/scopes.mjs、app/settings/find-scope-view.js）─────────
   "findScope": {
     // 小窗标题
-    "title": "找文件的范围",
-    // 标题下面一句：在哪找、怎么找、发给谁
-    "hint": "伙伴按内容找文件时，只在下面这几个文件夹里找。查的是 Windows 自己的搜索索引，不扫硬盘；找到的文件名会发给你用的模型。",
+    "title": "检索范围",
+    // 标题下面一句
+    "hint": "按内容找文件时，只在下面这几个文件夹里找",
     // 一个都没有
-    "empty": "一个都没有：伙伴找不了你电脑上的文件，要用的文件请拖给它",
+    "empty": "伙伴不能检索电脑上的文件，使用时需要拖给它",
     // 每一行右边：从范围里去掉
-    "remove": "@tag.remove",
+    "remove": "@side.removeFolder",
     // 下面：加一个文件夹（弹系统的选文件夹框）
-    "add": "@side.addFolder",
+    "add": "添加文件夹",
     // 选文件夹框的标题
-    "pickTitle": "加一个找文件的文件夹",
+    "pickTitle": "@findScope.add",
     // 关小窗
     "done": "完成",
     // 默认那三个的名字：「文档」文件夹（能力页那一行、小窗、首次运行第一屏的勾都用）
@@ -392,9 +386,9 @@ export default {
     // 默认那三个的名字：「下载」文件夹
     "downloads": "@output.download",
     // 选的不是文件夹
-    "notFolder": "选的不是一个文件夹",
+    "notFolder": "必须选择文件夹",
     // 太多了；12 是 app/files/scopes.mjs 的 SCOPES_MAX
-    "tooMany": "最多 12 个文件夹，先移除一个"
+    "tooMany": "最多添加12个文件夹"
   },
 
   // ───────── 设置窗 · 能力页最下面「权限」那一块（照 Grok Bot 的权限页，12-10）─────────
@@ -560,8 +554,6 @@ export default {
     "toolTimes": "{n} 次",
     // 伙伴建好以后先开口的那一轮（../task/greet.mjs）记进用量时的名字（页面上不显示，按伙伴算）
     "greetTask": "打招呼",
-    // 用户给伙伴选好文件夹以后，桌伴叫它接着做的那一轮（app/task/run.mjs 的 folderBack）记进用量时的名字
-    "folderTask": "看新给的文件夹",
     // 按伙伴分那一块的标题（12-11：替掉原来最下面的「最近 10 个任务」）
     "bots": "按伙伴",
     // 按伙伴那一块最后一行：认不出是哪个伙伴的（0.4 那种任务、删掉了的伙伴）
@@ -611,21 +603,19 @@ export default {
     // 第二组的标题
     "island": "小岛大小",
     // 第三行（0.5.1）：叫出 / 收起任务窗的全局快捷键
-    "hotkey": "快捷键",
-    // 那一行标题下面一句
-    "hotkeyHint": "在哪个程序里按，都能叫出、收起任务窗",
+    "hotkey": "视窗快捷键",
     // 右边那颗钮：点了录新的组合键（钮上平时写现在的组合键）
-    "hotkeyRecord": "按下新的组合键…",
-    // 关掉了：钮上写的
-    "hotkeyNone": "没开",
+    "hotkeyRecord": "按住 Ctrl 或 Alt…",
+    // 关掉了：钮上写的（跟旁边那个小链接同一个字）
+    "hotkeyNone": "@display.hotkeyOff",
     // 钮旁边的小链接：关掉快捷键
-    "hotkeyOff": "关掉",
-    // 关着时那个小链接：用回默认；{text} 是「Ctrl + Alt + Space」
-    "hotkeyDefault": "用回 {text}",
+    "hotkeyOff": "@input.dismiss",
+    // 关着时那个小链接：用回默认的 Ctrl + Alt + Space
+    "hotkeyDefault": "恢复",
     // 被别的程序占了（注册不上）
-    "hotkeyTaken": "被别的程序占了，按了没反应，换一个吧",
+    "hotkeyTaken": "快捷键被占用",
     // 按的不像样（没带 Ctrl / Alt、只按了修饰键）
-    "hotkeyBad": "要按住 Ctrl 或 Alt，再按一个键"
+    "hotkeyBad": "必须是 Ctrl 或 Alt 的快捷键"
   },
 
   // ───────── 设置窗 · 关于页 ─────────
@@ -682,6 +672,8 @@ export default {
     "mailCopied": "已复制",
     // 再看一遍新手引导：小岛从第 1 步重新带一遍（app/guide/）
     "tour": "再看一遍新手引导",
+    // 再认识一次桌伴（0.5.1）：叫出任务窗，桌伴重新带你走一遍第一次见面（app/task/shell.mjs 的 settings:meet-again）
+    "meetAgain": "再认识一次桌伴",
     // 联系邮箱下面那一行：诊断信息存一份到桌面，没登录也能用、不连服务器
     "diag": "导出诊断信息",
     // 存好了：右边小字换成这句（文件名），五秒后变回去

@@ -75,7 +75,7 @@ test('BOOTSTRAP.md 进了发给模型的请求', { timeout: 120_000 }, async () 
     const run = runTask({ taskId: 'boot-1', apiKey: KEY, prompt: '你好', baseUrl: fake.url, workspace: join(root, 'bots', 'desk', 'files'), lowRoot: scratch('sidemate-low-'), onEvent: () => {} })
     assert.equal((await run.done).status, 'done')
     const body = JSON.stringify(fake.calls.at(-1))
-    assert.ok(body.includes('你平时常干哪些活？'), 'BOOTSTRAP.md 没进请求')
+    assert.ok(body.includes('需要我帮你做什么呢？'), 'BOOTSTRAP.md 没进请求')
   } finally {
     await fake.close()
   }

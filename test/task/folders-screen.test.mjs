@@ -51,9 +51,9 @@ test('资料页：给的文件夹一行一个、能收回；收回以后 FOLDERS
     assert.match(state.before.rows[0].title, /材料[\\/]2026 范文$/)
     assert.equal(state.before.rows[0].btn, t('side.removeFolder'))
     assert.equal(state.before.add, t('side.addFolder'))
-    assert.equal(state.before.hint, t('side.foldersHint'))
+    assert.equal(state.before.hint, '', '只读那句小字去掉了')
     assert.equal(state.after.rows.length, 0, '点了收回那一行还在')
-    assert.equal(state.after.hint, '', '一个都没有时不写只读那句')
+    assert.equal(state.after.hint, '')
     assert.equal(state.noteGone, true, '收回以后 FOLDERS.md 还在')
   } finally {
     child.kill()

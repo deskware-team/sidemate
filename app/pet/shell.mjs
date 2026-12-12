@@ -170,13 +170,7 @@ const nearActive = () => Boolean(pet && !pet.isDestroyed() && pet.isVisible())
   && (scene === 'strip' || scene === 'expanded') && !stillNow()
 
 function apply(event) {
-  // 任务窗换了 bot：小岛换成它的颜色（./ink.mjs）；记下它叫什么、用户还算不算新手（悬停那一行用，0.5.1）
-  if (event?.type === 'bot') {
-    const botName = typeof event.name === 'string' ? event.name : ''
-    const newbie = event.newbie === true
-    if (botName !== state.botName || newbie !== state.newbie) { state = { ...state, botName, newbie }; push() }
-  }
-  if (ink.take(event)) return
+  if (ink.take(event)) return // 任务窗换了 bot：小岛换成它的颜色（./ink.mjs）
   const step = reduce(state, taskOpen() ? { ...event, open: true } : event)
   state = step.state
   if (step.notify) notify(state.notice || state.message)

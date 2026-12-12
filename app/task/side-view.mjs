@@ -21,7 +21,9 @@ function fileRow(one, kind, now) {
 export function routineRow(one) {
   const on = one.enabled !== false
   const when = one.when || ''
-  return { id: one.id, title: one.title || '', full: one.full || one.title || '', when: on ? when : t('side.routineOff', { when }), on }
+  // 没写什么时候做的（来了新文件就做的那种）：开着就不写第二行，关着只写「已暂停」
+  const off = when ? t('side.routineOff', { when }) : t('side.routineOff', { when: '' }).replace(/^\s*·\s*/, '')
+  return { id: one.id, title: one.title || '', full: one.full || one.title || '', when: on ? when : off, on }
 }
 
 // 「放行过的」那一行（./grants.mjs）：做什么 + 哪个文件夹 / 程序（短名，悬停看全路径），下面「用过 N 次」
@@ -67,7 +69,7 @@ export function sideView(side, now = Date.now()) {
       granted: t('perm.granted'), revoke: t('perm.revoke'), revokeAsk: t('perm.revokeAsk'),
       searchHint: t('side.searchHint'), today: t('side.today'), earlier: t('side.earlier'), unfold: t('side.unfold'),
       noFiles: t('side.noFiles'), noMatch: t('side.noMatch'),
-      folders: t('side.folders'), addFolder: t('side.addFolder'), foldersHint: t('side.foldersHint'), removeFolder: t('side.removeFolder'),
+      folders: t('side.folders'), addFolder: t('side.addFolder'), removeFolder: t('side.removeFolder'),
       colors: COLOR_NAMES,
     },
     // 侧栏现在是哪个伙伴的

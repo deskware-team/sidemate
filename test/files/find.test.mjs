@@ -106,15 +106,15 @@ test('默认三个问 Electron（文档、桌面可能在 OneDrive）；界面�
   assert.equal(placePath(() => 'relative', 'nope', 'C:\\Users\\a'), '')
 })
 
-test('能力页那一行：写在哪几个文件夹里找、右边「改范围」；全删了说找不了；不是 Windows 灰着', () => {
+test('能力页那一行：名字 + 右边「修改范围」，没有第二行（12-12 定）；不是 Windows 不摆', () => {
   const rows = toolRows({}, { findScopes: [{ path: 'C:\\a', name: '文档' }, { path: 'C:\\b', name: '下载' }], platform: 'win32' })
   const find = rows.find((one) => one.id === 'find')
   assert.equal(find.name, t('abilities.find'))
-  assert.equal(find.note, t('abilities.findNote', { names: '文档、下载' }))
+  assert.equal(find.note, undefined)
   assert.deepEqual(find.buttons, [{ id: 'find-edit', label: t('abilities.findEdit') }])
   assert.equal(find.toggle, false)
-  assert.equal(toolRows({}, { findScopes: [], platform: 'win32' }).find((one) => one.id === 'find').note, t('abilities.findNoteEmpty'))
-  assert.equal(toolRows({}, { findScopes: [], platform: 'darwin' }).find((one) => one.id === 'find').status, t('abilities.findUnsupported'))
+  assert.equal(toolRows({}, { findScopes: [], platform: 'win32' }).find((one) => one.id === 'find').note, undefined)
+  assert.equal(toolRows({}, { findScopes: [], platform: 'darwin' }).some((one) => one.id === 'find'), false)
   assert.equal(toolRows({}, {}).some((one) => one.id === 'find'), false, '没给范围（老调用）就不摆这一行')
 })
 

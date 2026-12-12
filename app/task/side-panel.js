@@ -215,7 +215,7 @@ export function createSidePanel({ root, act }) {
     const texts = el('div', 'stexts')
     const title = el('div', 'stitle', one.title)
     title.title = one.full
-    texts.append(title, el('div', 'swhen', one.when))
+    texts.append(title, ...(one.when ? [el('div', 'swhen', one.when)] : []))
     const del = iconButton('sicon sdel', 'icons/close.svg', `del:${one.id}`)
     del.title = labels.delete
     del.setAttribute('aria-label', `${labels.delete} ${one.title}`)
@@ -315,7 +315,7 @@ export function createSidePanel({ root, act }) {
     add.addEventListener('click', () => act({ type: 'folder-add' }))
     const card = el('div', 'scard sfolders')
     card.append(...rows, add)
-    folderBox.replaceChildren(el('div', 'slabel', labels.folders), card, ...(rows.length ? [el('div', 'sempty', labels.foldersHint)] : []))
+    folderBox.replaceChildren(el('div', 'slabel', labels.folders), card)
   }
   let drawnFilters = ''
   // 输入法组字的时候不筛（拼音字母不算搜的词），组完再筛；筛的时候只动下面的结果，框本身不动

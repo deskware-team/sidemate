@@ -63,8 +63,8 @@ export function renderDisplay(view, onPick) {
   renderGroup(document.querySelector('#island-seg'), 'island', ISLAND_CHOICES, safe.islandScale, onPick)
 }
 
-// 快捷键那一行（0.5.1 app/main/hotkey.mjs）：钮上写现在的组合键，点了进录制（钮上写「按下新的组合键…」），
-// 按下去的那一下原样交给主进程换算、注册；Esc 取消。被占了、按得不像样，标题下那句换成红字。
+// 快捷键那一行（0.5.1 app/main/hotkey.mjs）：钮上写现在的组合键，点了进录制（钮上写「按住 Ctrl 或 Alt…」），
+// 按下去的那一下原样交给主进程换算、注册；Esc 取消。被占了、按得不像样，标题下面冒一行红字；没事不写字。
 // state：主进程给的 { on, text, taken, bad, defaultText }；api：{ set(input) }，input 是按下去那一下 / '' 关掉 / null 用回默认
 export function renderHotkey(state, api) {
   const btn = document.querySelector('#hotkey-btn')
@@ -75,9 +75,10 @@ export function renderHotkey(state, api) {
     if (!s) { document.querySelector('#hotkey-row').hidden = true; return }
     btn.classList.remove('recording')
     btn.textContent = s.on ? s.text : t('display.hotkeyNone')
-    off.textContent = s.on ? t('display.hotkeyOff') : t('display.hotkeyDefault', { text: s.defaultText })
+    off.textContent = s.on ? t('display.hotkeyOff') : t('display.hotkeyDefault')
     const warn = s.bad ? t('display.hotkeyBad') : s.taken ? t('display.hotkeyTaken') : ''
-    note.textContent = warn || t('display.hotkeyHint')
+    note.textContent = warn
+    note.hidden = !warn
     note.classList.toggle('warn', Boolean(warn))
     btn.onclick = () => {
       btn.classList.add('recording')

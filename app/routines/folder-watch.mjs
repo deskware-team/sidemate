@@ -2,7 +2,7 @@
 // dsh 的 webhook 不合适（12-02 先验：每次推送开一个新会话、不排队、没有盯文件夹的来源），桌伴自己在主进程盯：
 //   用系统的文件变更通知（fs.watch，Windows 上是 ReadDirectoryChangesW），不轮询、不吃 CPU；
 //   来了新文件先攒着，停 QUIET_MS（一分钟）没有更多新的再一起交给伙伴做一次（一下放 20 份也只开一件活）；
-//   那一条还在跑就接着攒，跑完再交；最长攒 HOLD_MAX_MS 也交。
+//   那一条还在跑就接着攒，跑完再交；电脑忙（照小岛那套判断）先压着，不忙了再交；最长攒 HOLD_MAX_MS 也交（在跑、电脑忙的照样等）。
 //   只认新出现的文件（起来以后才有的、改动时间晚于开始盯的那一刻）；临时文件、点开头的、Office 锁文件不算。
 // 盯哪些：开着的、带 folder 的例行，而且 folder 还在这个伙伴能看的文件夹里（收回了就不盯）。sync() 对一遍。
 // 纯 node（不引 electron）；watch、计时、读文件信息都能换成假的测。
@@ -22,8 +22,9 @@ export function ignoredName(name) {
   return !base || base.startsWith('.') || base.startsWith('~$') || /\.(tmp|temp|part|crdownload|download|partial)$/i.test(base)
 }
 
-// list()：现在所有例行；canWatch(botId, folder)：还能不能看；fire(routine, files)：交给伙伴做一次（回 Promise）；running(id)：那一条在跑吗
-export function createFolderWatch({ list, canWatch, fire, running = () => false, log = () => {}, now = Date.now, watch = fsWatch, stat = statSync, setTimer = setTimeout, clearTimer = clearTimeout, quietMs = QUIET_MS, holdMaxMs = HOLD_MAX_MS }) {
+// list()：现在所有例行；canWatch(botId, folder)：还能不能看；fire(routine, files)：交给伙伴做一次（回 Promise）；running(id)：那一条在跑吗；
+// busy()：电脑忙不忙（照小岛那套，app/pet/busy.mjs），忙就先压着，等不忙了再交
+export function createFolderWatch({ list, canWatch, fire, running = () => false, busy = () => false, log = () => {}, now = Date.now, watch = fsWatch, stat = statSync, setTimer = setTimeout, clearTimer = clearTimeout, quietMs = QUIET_MS, holdMaxMs = HOLD_MAX_MS }) {
   // routineId → { folder, since, watcher, pending: Map(path → mtime), timer, firstAt }
   const watched = new Map()
 
@@ -36,6 +37,14 @@ export function createFolderWatch({ list, canWatch, fire, running = () => false,
     if (!routine) return
     // 还在跑：接着攒，跑完再交（最长攒到 holdMaxMs 也照样等它跑完，不重叠跑）
     if (running(id)) { arm(id); return }
+    // 电脑忙（0.5.1，卡上「电脑忙的时候先压着」）：先压着，过一会儿再看；不忙了再交
+    if (busy()) {
+      if (!one.held) log('folder-hold-busy', { routine: id })
+      one.held = true
+      arm(id)
+      return
+    }
+    one.held = false
     const files = [...one.pending.keys()].filter((path) => { try { return stat(path).isFile() } catch { return false } }).slice(0, BATCH_MAX)
     for (const path of files) one.pending.delete(path)
     one.firstAt = one.pending.size ? now() : 0

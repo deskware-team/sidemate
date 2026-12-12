@@ -4,7 +4,7 @@
 
 import { createBotHost } from '../bots/host.mjs'
 import { createBotAsks } from './bot-asks.mjs'
-import { HEARTBEAT_OK, routineFull, routineTitle, routineWhen } from '../routines/routine.mjs'
+import { HEARTBEAT_OK, folderOf, routineFull, routineTitle, routineWhen } from '../routines/routine.mjs'
 import { letterOf, listMaterials, oldNewsList, routineFiles } from '../bots/materials.mjs'
 import { addFolder, createFolderAsks, folderRows, readFolders, removeFolder, syncFoldersNote } from '../bots/folders.mjs'
 import { createFindTool } from '../files/find-tool.mjs'
@@ -50,7 +50,8 @@ export function wireBots({ root, currentFile, model, runTask, runner, log = () =
     // 侧栏要的：这个伙伴的资料（它做的、你给它的；新闻伙伴还有「以前的新闻」）和定时任务（做什么、什么时候做、开没开）
     side: (botId) => {
       const { made, given } = listMaterials(botDir(root, botId))
-      const routines = host.routines.list(botId).map((one) => ({ id: one.id, title: routineTitle(one), full: routineFull(one), when: routineWhen(one), enabled: one.enabled }))
+      // 「来了新文件就做」的那种，下面不写什么时候做（12-12 定：不写「『录音稿』来了新文件」那行）
+      const routines = host.routines.list(botId).map((one) => ({ id: one.id, title: routineTitle(one), full: routineFull(one), when: folderOf(one) ? '' : routineWhen(one), enabled: one.enabled }))
       // 以前的新闻（0.4 生成的）：只列在原地、能点开预览，不搬不拷。名字用 news.json 里记的主题名
       let old = []
       if (botId === NEWS_BOT_ID) {
