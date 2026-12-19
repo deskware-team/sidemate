@@ -1,4 +1,6 @@
-/* bot 的浏览器窗口：跟任务窗同一套颜色、字号两档（14 / 12）、圆角（6 / 8） */
+/* bot 的浏览器窗口：跟任务窗同一套颜色、字号两档（14 / 12）、圆角（6 / 8）。
+   顶上只有两行（12-16 P0「顶部别占这么宽」）：标题栏里放小脑袋、页签和「＋」（跟 Chrome 一样），下面一行地址栏
+  （接管时右端「你在操作，它先等着 · 好了」）；下面全给画面 */
 :root {
   --ink: #22201c; --ink-soft: #5f5a52; --ink-faint: #736c5f; --paper: #f5f1e8; --card: #ffffff; --line: #e3ded3;
   --ava-ink: #1f1d1a; --ava-eye: #f5f1e8; --radius: 8px; --radius-sm: 6px; --warn: #e0573c;
@@ -7,56 +9,101 @@
 html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font: 14px/22px var(--font); overflow: hidden; }
 
-/* 顶上一条：40 高，能拖窗；右边留出系统那三个按钮的位置（titleBarOverlay） */
-#bar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 150px 0 16px; -webkit-app-region: drag; }
-#head { flex: none; position: relative; width: 22px; height: 12px; border-radius: 4px; background: var(--bot-ink, var(--ava-ink)); }
+/* 标题栏：40 高，空白处能拖窗；右边留出系统那三个按钮的位置（titleBarOverlay）。页签、「＋」不拖窗 */
+#bar { flex: none; display: flex; align-items: flex-end; gap: 10px; height: 40px; padding: 0 140px 0 12px; -webkit-app-region: drag; }
+#head { flex: none; position: relative; align-self: center; width: 22px; height: 12px; border-radius: 4px; background: var(--bot-ink, var(--ava-ink)); }
 #head::before, #head::after { content: ""; position: absolute; top: 4px; width: 4px; height: 4px; border-radius: 1px; background: var(--ava-eye); }
 #head::before { left: 6px; }
 #head::after { left: 12px; }
-#name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 #view { flex: 1; min-height: 0; display: flex; }
-.sbrowser { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 0 16px 16px; }
+.sbrowser { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px; }
 .sbrowser[hidden] { display: none; }
-/* 页签那一排：当前页亮着；「＋」新开一页，到 5 页上限灰着 */
-.btabs { flex: none; display: flex; align-items: center; gap: 4px; min-height: 30px; overflow-x: auto; scrollbar-width: none; }
+/* 页签那一排（在标题栏里）：当前页是白的、跟下面的地址栏连着；每页右边「×」关掉；「＋」新开一页，到 5 页上限灰着 */
+.btabs { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 2px; height: 34px; overflow-x: auto; scrollbar-width: none; }
 .btabs::-webkit-scrollbar { display: none; }
 .btabs[hidden] { display: none; }
 .btab {
-  flex: none; max-width: 180px; height: 30px; padding: 0 10px; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: transparent; color: var(--ink-soft); font: 12px/18px var(--font); cursor: pointer;
+  flex: 0 1 auto; min-width: 72px; max-width: 200px; height: 32px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 12px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: transparent; color: var(--ink-soft); font: 12px/18px var(--font);
+  cursor: pointer; -webkit-app-region: no-drag; box-sizing: border-box;
 }
+.btab .btitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btab.on { background: var(--card); color: var(--ink); font-weight: 600; }
-.btab:hover { background: var(--line); }
-/* 地址栏：能编辑，回车打开；不认的输入标红一下 */
-.baddr { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; background: var(--card); border-radius: var(--radius-sm); }
-.baddr img { flex: none; display: block; }
-.burl { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink-soft); font: 12px/18px var(--font); }
-.burl:focus { color: var(--ink); }
-.burl.bad { color: var(--warn); }
+.btab:hover:not(.on) { background: var(--line); }
+.btab:focus-visible { outline: 2px solid var(--ink-faint); outline-offset: -2px; }
+.bx {
+  flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ink-faint);
+  font: 400 14px/20px var(--font); cursor: pointer; visibility: hidden;
+}
+.btab:hover .bx, .btab.on .bx, .bx:focus-visible { visibility: visible; }
+.bx:hover { background: var(--line); color: var(--ink); }
 .bplus {
-  flex: none; width: 30px; height: 30px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-soft);
-  font: 16px/18px var(--font); cursor: pointer;
+  flex: none; align-self: center; width: 28px; height: 28px; margin-left: 2px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-soft);
+  font: 16px/18px var(--font); cursor: pointer; -webkit-app-region: no-drag;
 }
 .bplus:hover { background: var(--line); }
 .bplus:disabled { color: var(--ink-faint); cursor: default; }
 .bplus:disabled:hover { background: transparent; }
-/* 画面：按比例放进这块，不拉伸、不裁；接管时描一圈红边 */
+/* 地址栏：能编辑，回车打开；不认的输入标红一下。接管时右端是那条提醒和「好了」 */
+.baddr { position: relative; overflow: hidden; flex: none; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 4px 0 10px; background: var(--card); border-radius: var(--radius-sm); }
+/* 正在加载（12-16 P0：回车以后什么动静都没有）：地址栏底下一条细线来回走；页签标题前一个跳动的小点 */
+.baddr.loading::after {
+  content: ""; position: absolute; left: 0; bottom: 0; width: 30%; height: 2px; border-radius: 1px; background: var(--ink-soft);
+  animation: bline 1.1s ease-in-out infinite;
+}
+@keyframes bline { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.btab.loading .btitle::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--ink-soft);
+  vertical-align: 1px; animation: bpulse 0.9s ease-in-out infinite;
+}
+@keyframes bpulse { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .baddr.loading::after { animation: none; width: 100%; opacity: .5; }
+  .btab.loading .btitle::before { animation: none; }
+}
+.baddr img { flex: none; display: block; }
+.burl { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink-soft); font: 12px/18px var(--font); }
+.burl:focus { color: var(--ink); }
+.burl.bad { color: var(--warn); }
+/* 画面：按比例放进这块，不拉伸、不裁（网页的高跟着这块的比例走，正好填满）；接管时描一圈红边 */
 .bshot {
   position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
   background: var(--card); border-radius: var(--radius); box-shadow: 0 1px 4px rgba(34, 32, 28, .1);
 }
-.bframe { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; user-select: none; }
+/* 画面始终按比例撑满这块（放大时网页按窄一些排，图比这块小，也要放大铺满）；比例跟这块一样，所以不留边 */
+.bframe { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; }
 .bframe[hidden] { display: none; }
-.sbrowser.taking .bshot { box-shadow: inset 0 0 0 2px var(--warn); }
+/* 接管时一圈红框：画在画面上面（画面铺满以后，画在框内侧的会被网页盖住，12-16 截图只剩四个角） */
+.sbrowser.taking .bshot::after {
+  content: ""; position: absolute; inset: 0; z-index: 2; border-radius: var(--radius); box-shadow: inset 0 0 0 2px var(--warn); pointer-events: none;
+}
+/* 网页打不开：画面上一句，说清楚为什么（找不到这个网站、没联网、超时……） */
+.bfail {
+  position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 1; max-width: 80%; padding: 12px 16px;
+  border-radius: var(--radius); background: var(--paper); color: var(--ink); font-size: 14px; line-height: 22px; text-align: center;
+}
+.bfail[hidden] { display: none; }
 .bshot .sempty { padding: 16px 20px; font-size: 14px; color: var(--ink-faint); }
 .bshot .sempty[hidden] { display: none; }
 .bime { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; pointer-events: none; }
-/* 接管时画面上方那一条：提醒 +「好了」 */
-.bnote { flex: none; display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px; color: var(--warn); }
+/* 地址栏最右的缩放：「− 100% ＋」，点百分比回到 100% */
+.bzoom { flex: none; display: flex; align-items: center; gap: 2px; }
+.bzoom[hidden] { display: none; }
+.bzbtn, .bznow {
+  flex: none; height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-soft);
+  font: 12px/18px var(--font); cursor: pointer;
+}
+.bzbtn { width: 24px; font-size: 14px; }
+.bznow { min-width: 44px; padding: 0 4px; font-variant-numeric: tabular-nums; }
+.bzbtn:hover, .bznow:hover { background: var(--line); color: var(--ink); }
+.bzbtn:disabled { color: var(--line); cursor: default; }
+.bzbtn:disabled:hover { background: transparent; }
+/* 接管时地址栏右端那一条：提醒 +「好了」（在缩放左边） */
+.bnote { flex: none; display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px; color: var(--warn); white-space: nowrap; }
 .bnote[hidden] { display: none; }
 .bbtn {
   flex: none; display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 0;
-  border-radius: var(--radius-sm); background: var(--card); color: var(--ink); font: 500 12px/18px var(--font); cursor: pointer;
+  border-radius: var(--radius-sm); background: var(--paper); color: var(--ink); font: 500 12px/18px var(--font); cursor: pointer;
 }
 .bbtn:hover { background: var(--line); }

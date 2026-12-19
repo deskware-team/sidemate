@@ -6,7 +6,7 @@
   position: absolute; top: 0; left: 528px; right: 12px; bottom: 26px;
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--paper); border-left: 1px solid var(--line);
-  border-radius: 0 var(--radius-win) var(--radius-win) 0; box-shadow: var(--shadow-win);
+  border-radius: 0 var(--radius-win) var(--radius-win) 0; /* 12-15 用户：窗外不画阴影 */
   clip-path: inset(-30px -30px -30px 0);
 }
 /* 预览时底下这块跟预览页同一个米色：预览视图圆角的边缘半透明，底下是白的就露一圈白边（12-10） */
@@ -62,7 +62,7 @@
 #side .sempty { padding: 4px 4px 0; font-size: 12px; line-height: 18px; color: var(--ink-faint); }
 #side .scard { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: var(--radius-win); background: var(--card); text-align: left; }
 
-/* 定时任务一行：钟 · 做什么 / 什么时候做 · × · 开关 */
+/* 定时任务一行：钟 · 做什么 / 什么时候做 · 试一次 / 停下 · × · 开关 */
 #side .sclock { flex: none; display: block; }
 #side .stexts { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #side .stitle { font-size: 14px; line-height: 22px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

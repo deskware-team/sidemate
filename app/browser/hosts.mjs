@@ -191,13 +191,14 @@ export function createHosts({
   function panelOf(botId) {
     const st = stateOf(botId)
     return {
-      view(on, maxWidth = 1280) {
+      // fit：{ aspect 看画面那一块的高 / 宽, pageWidth 网页按多宽排 }，宿主照它改页面大小（画面正好填满、缩放）
+      view(on, maxWidth = 1280, fit) {
         st.viewOn = !!on
         touch(botId)
         if (on) {
           // 开着画面就得有宿主：起好了再把「要看画面」这条发过去
           ensure(botId)
-            .then(() => st.panel?.view(true, maxWidth))
+            .then(() => st.panel?.view(true, maxWidth, fit))
             .catch(() => {})
           return
         }
@@ -216,6 +217,10 @@ export function createHosts({
       // 页签：切到哪一页（宿主那头只认自己现有页面里的 id）
       activate(id) {
         st.panel?.send({ type: 'activate', id })
+      },
+      // 页签上的「×」：关掉那一页（宿主那头只认自己现有页面里的 id）
+      closePage(id) {
+        st.panel?.send({ type: 'closePage', id })
       },
       // 新开一页（「＋」、地址栏、网页卡点开）：宿主没起就先起它，起来再开
       open(url) {

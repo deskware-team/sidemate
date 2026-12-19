@@ -17,6 +17,7 @@ import { copyMaterials, prepareBot } from '../../app/workspace/index.mjs'
 import { botsDir, createBot, ensureBotsHome, getBot, listBots } from '../../app/bots/index.mjs'
 import { rulesText } from '../../app/bots/templates.mjs'
 import { t } from '../../app/copy/copy.mjs'
+import { waitFor } from './wait.mjs'
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8')
@@ -335,12 +336,12 @@ test('新建伙伴：切过去以后它先开口——那句话不进气泡、�
       return '你好，我是周报，刚上岗，还没定具体分工，先跟你聊几句。'
     }
     const runner = w.make()
-    w.box.slow = 150 // 这一轮慢一点：看得到它在干活
+    w.box.slow = 800 // 这一轮慢一点：看得到它在干活
     runner.act({ type: 'new-bot', name: '周报' })
     const id = runner.currentBot()
     assert.notEqual(id, 'desk')
     assert.equal(w.runs.length, 0, '先切过去，隔一小会儿再开口')
-    await delay(GREET_MS + 60)
+    await waitFor('打招呼这一轮起了', () => w.runs.length >= 1)
     assert.equal(runner.view().phase, 'working', '开口这一轮跟普通一轮一样：状态行照常')
     assert.equal(runner.view().top.bots.find((one) => one.id === id).status, 'running', '左边头像照常「思考中」')
     await settle(runner)
@@ -380,11 +381,11 @@ test('新建伙伴：切过去以后它先开口——那句话不进气泡、�
 test('打招呼这一轮能插话：插的话照常是我说的气泡、记进对话记录，这一轮完了接着发给它', async () => {
   const w = world()
   try {
-    w.box.slow = 120
+    w.box.slow = 800
     const runner = w.make()
     runner.act({ type: 'new-bot', name: '周报' })
     const id = runner.currentBot()
-    await delay(GREET_MS + 40)
+    await waitFor('打招呼这一轮起了', () => w.runs.length >= 1)
     assert.equal(runner.view().phase, 'working')
     runner.act({ type: 'steer', text: '我想先写本周周报' })
     await delay(20)
@@ -407,7 +408,7 @@ test('新建伙伴以后用户抢先开口了：不打招呼，直接回他', as
     const runner = w.make()
     runner.act({ type: 'new-bot', name: '纪要' })
     runner.act({ type: 'send', text: '帮我整理会议纪要' })
-    await delay(GREET_MS + 60)
+    await waitFor('用户这一轮起了', () => w.runs.length >= 1)
     await settle(runner)
     assert.equal(w.runs.length, 1)
     assert.equal(w.runs[0].prompt, '帮我整理会议纪要')
@@ -489,7 +490,7 @@ test('桌伴第一次打开（任务窗到前台、对话还空着）：先开�
     }
     const runner = w.make()
     runner.feed({ type: 'window', foreground: true })
-    await delay(GREET_MS + 60)
+    await waitFor('桌伴开口这一轮起了', () => w.runs.length >= 1)
     await settle(runner)
     assert.equal(w.runs.length, 1)
     assert.equal(w.runs[0].botId, 'desk')
@@ -530,13 +531,13 @@ test('新闻第一次点开：先开口自我介绍；任务窗没在前台、�
     await delay(GREET_MS + 60)
     assert.equal(w.runs.length, 0, '窗没在前台：不打')
     runner.feed({ type: 'window', foreground: true })
-    await delay(GREET_MS + 60)
+    await waitFor('新闻开口这一轮起了', () => w.runs.length >= 1)
     await settle(runner)
     assert.deepEqual(w.runs.map((one) => one.botId), ['news'])
     assert.match(w.runs[0].prompt, /你想让我先盯什么/)
     // 切回桌伴：它也还空着，这时候才轮到它
     runner.act({ type: 'bot', id: 'desk' })
-    await delay(GREET_MS + 60)
+    await waitFor('桌伴也开口了', () => w.runs.length >= 2)
     await settle(runner)
     assert.deepEqual(w.runs.map((one) => one.botId), ['news', 'desk'])
   } finally {

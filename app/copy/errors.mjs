@@ -12,50 +12,55 @@
 
 export default {
   // 横幅那一行的样子。stop 是下面「停下来那句」里的一句，raw 是人话原文（带汉字的服务商原话，最多 80 个字）；
-  // 没有人话原文时整行就是停工那句本身，不接这一条。设置·新闻页「现在生成」失败的那行红字、
-  // 设置里的「测试」也是这个样子。英文技术原文和 request_id 留给日志、诊断和「详情」（见 line.mjs 的 humanRaw）。
+  // 没有人话原文时整行就是停工那句本身，不接这一条。设置里的「测试」也是这个样子。
+  // 英文技术原文和 request_id 留给日志、诊断和「详情」（见 line.mjs 的 humanRaw）。
   "line": {
     "text": "{stop}：{raw}"
   },
 
   // ───────── 停下来那句：横幅最前面那句话 ─────────
   "stops": {
+    // 12-15 审过（0.5.2-错误与提示文案审核.md）：横幅只说一句固定的话，不再接「，已保存执行进度」；
+    // 服务商原话只接 DeepSeek 的（官方线路、桌伴通行证），别家的只有这一句
     // 模型忙、被限流，自动重试 5 次还是忙，才停下来用这句
-    "busy": "模型忙，已保存执行进度",
-    // 模型服务说请求有问题、或者它自己出错（自动重试 5 次还是不行），还有并发满了、平台过载，都用这句
-    "fail": "模型请求失败，已保存执行进度",
+    "busy": "模型忙",
+    // 模型服务说请求有问题（400、413 这些），重发也一样
+    "fail": "模型请求失败",
     // 模型一直不回，自动重试 5 次还是不回；模型服务自己说请求超时也用这句
-    "timeout": "模型响应超时，已保存执行进度",
-    // 连不上模型服务（断网、代理、域名不对），自动重试 5 次还是连不上，用这句
-    "broken": "连不上模型服务，已保存执行进度",
-    // 模型回来的东西坏了：说到一半断了、空的、格式不对
-    "invalid": "模型回的内容不完整，已保存执行进度",
-    // 开工前：选的模型没填密钥。vendor 是这家模型的名字
-    "noKey": "{vendor} 密钥未填写",
-    // 开工前：没填密钥，又说不出是哪一家
-    "noKeyAny": "密钥未填写",
-    // 开工前：存着的密钥解不开；干活中模型服务说密钥不对（Si401）；设置·模型页那行小字、「测试」和 MCP「测试」说密钥不对也指到这句
+    "timeout": "模型响应超时",
+    // 连不上模型服务（断网、代理、域名解析不了、连接被拒），还有服务自己出错（5xx、回了个空的），自动重试 5 次还是不行，用这句。
+    // 哪条线路都是这一句（12-15）：不照线路猜成「通行证退出了」「地址写错了」
+    "broken": "模型服务暂不可用",
+    // 自定义线路回了 404：地址是用户自己填的，多半填错了。说地址
+    "modelAddr": "连不上这个模型的地址，去设置 › 模型看看地址对不对",
+    // 模型回来的东西坏了：说到一半断了、格式不对
+    "invalid": "模型回的内容不完整",
+    // 开工前：选的模型没填密钥（12-15 用户：任务窗里跟密钥不对一样说「密钥无效」）
+    "noKey": "@stops.keyBroken",
+    // 开工前：没填密钥，又说不出是哪一家（跟上一句同一句；拆两条是因为上一句以前带厂商名）
+    "noKeyAny": "@stops.noKey",
+    // 开工前：存着的密钥解不开；干活中模型服务说密钥不对（Si401）；设置·模型页那行小字和 MCP「测试」说密钥不对也指到这句
     "keyBroken": "密钥无效",
+    // 桌伴通行证：码不对、码停用了、码过期了（服务器回 invalid_code / code_disabled / code_expired）
+    "passInvalid": "体验码无效",
+    // 桌伴通行证：额度用完了（quota_exhausted）
+    "passLimit": "已达到使用限额",
+    // 桌伴通行证：没有权益、电脑被解绑、绑满了、账号受限或在注销（no_entitlement / device_removed / device_limit / account_banned / account_disabled）
+    "passBlocked": "用户受限，请在小程序里查询",
+    // DeepSeek 余额不够（402 Insufficient Balance）
+    "balance": "余额不足",
     // 开工前：选的模型不在清单里了（被下架等）
     "missing": "模型不可用",
-    // 设置·新闻页：没配 DeepSeek 密钥，生成不了新闻。「＋ 加一个主题」右边的小字也是这句
-    "newsSearch": "要登录桌伴通行证或配好 DeepSeek 密钥，才能联网找新闻",
-    // 设置·新闻页：今天那份新闻的文件夹建不起来
-    "newsFolder": "路径不可用",
-    // 设置·新闻页：一个能用的模型都没有
-    "noModel": "无可用模型",
-    // 干活的程序起不来，或者干到一半自己退出了
-    "crash": "干活的程序意外退出了",
-    // 模型发来的工具调用对不上，这个会话接不下去了，只能重来
-    "toolcall": "这段对话接不下去了，换一段新的再做",
-    // 文件被别的程序占着（Word 或 WPS 开着），读不出来也存不进去（原件读不了不用这句：跳过，记成读不到）
-    "locked": "文件被锁定：{name}",
+    // 干活的程序起不来，或者干到一半自己退出了；被杀、崩了重启；工具调用对不上；什么都没说就停了：都是这一句（12-15 ）
+    "crash": "任务进程错误",
+    // 干活的程序意外退出了（被杀、崩了），正在跑的那一轮标成已中断（对话里一行灰字）
+    "crashRestart": "@stops.crash",
+    // 12-15 审，这几种不再单说（照 dsh / OpenClaw 交给模型）：图太大 / 打不开、这一句太长（开新会话悄悄重来一次，./session.mjs）、
+    // 文件被别的程序占着（干活中是 dsh 的工具把错回给模型；别处算「任务进程错误」）
+    // 模型发来的工具调用对不上，这个会话接不下去了
+    "toolcall": "@stops.crash",
     // 其它原因；也是什么都没说就停了时的兜底
-    "other": "这一步没做成，再试一次看看",
-    // 贴的图不是 PNG、JPG、WebP 那几种
-    "pasteType": "图片格式不支持",
-    // 什么都没贴上
-    "pasteNone": "粘贴失败",
+    "other": "@stops.crash",
     // 打开一条历史对话打不开
     "historyOpen": "对话打开失败",
     // 装能力：方案不在了；装的时候出了问题说导入技能那几句（文件过大、技能无效、连接失败……）
@@ -66,6 +71,8 @@ export default {
     "probeRedirect": "@stops.probeHttps",
     // 设置·自定义模型「测一下」：说不清是什么毛病
     "probeFailed": "测试失败",
+    // 设置·自定义模型「测一下」：那边回了 200，可正文没读完、不是 JSON、或者不是所选格式的聊天回复
+    "probeReply": "接口返回的内容不完整，或不是所选格式的聊天接口",
     // 设置·自定义模型：模型列表没拉到
     "noModelList": "模型列表获取失败",
     // 设置·MCP「测一下」：那边没认这把密钥
@@ -81,15 +88,7 @@ export default {
     // 设置·自定义模型、MCP、加主题：存不上（这一类只有这一句、这一个码）
     "saveFailed": "保存失败",
     // 设置·模型：密钥存不进这台电脑
-    "keyStoreFailed": "密钥保存失败",
-    // 设置·新闻：清单里没这个主题
-    "newsTopic": "主题不存在",
-    // 设置·新闻：这次没找到能对上链接的新闻
-    "newsNoMatch": "新闻未找到",
-    // 设置·新闻：模型没交出选题
-    "newsNoTopics": "选题为空",
-    // 设置·新闻：生成的时候出了别的错
-    "newsError": "生成失败"
+    "keyStoreFailed": "密钥保存失败"
   },
 
   // ───────── 错误码：码只进日志和诊断，界面不显示；界面用它挑停工那句 ─────────
@@ -100,8 +99,6 @@ export default {
     "Si101": { "level": "block", "stop": "noKey" },
     // 选的模型不在清单里（model not in list）
     "Si103": { "level": "block", "stop": "missing" },
-    // 新闻要联网搜，但没配 DeepSeek 密钥（news needs DeepSeek native search）
-    "Si104": { "level": "block", "stop": "newsSearch" },
 
     // —— 设置这边的（都在 Si1xx 这一类里：都是「配置」类的毛病） ——
     // 设置·自定义模型「测一下」：地址不是 https（url must be https）
@@ -114,12 +111,6 @@ export default {
     "Si109": { "level": "block", "stop": "mcpNoCommand" },
     // 设置·MCP「测一下」：那边回的不是工具服务，也说不出是哪个毛病（mcp not a tool service）
     "Si110": { "level": "block", "stop": "mcpOther" },
-    // 设置·新闻：清单里没这个主题（topic not found）
-    "Si111": { "level": "block", "stop": "newsTopic" },
-
-    // Si2xx 文件夹
-    // 设置·新闻：今天的文件夹建不起来（news folder failed）
-    "Si206": { "level": "block", "stop": "newsFolder" },
 
     // Si3xx 干活的时候出的错
     // 起不来，或者干到一半自己退出了（agent failed to start / exited）
@@ -136,7 +127,7 @@ export default {
     // 密钥不对（invalid api key），用「密钥无效」那句
     "Si401": { "level": "block", "stop": "keyBroken" },
     // 余额不够（insufficient balance）
-    "Si402": { "level": "block", "stop": "fail" },
+    "Si402": { "level": "block", "stop": "balance" },
     // 没权限用这个模型（forbidden）
     "Si403": { "level": "block", "stop": "fail" },
     // 没有这个模型（model not found）
@@ -149,32 +140,20 @@ export default {
     "Si429": { "level": "block", "stop": "busy" },
 
     // Si5xx 模型服务自己出问题，码就是它回的状态码
-    // 服务器出错（server error），自动重试 5 次还是不行，用「模型请求失败」那句
-    "Si500": { "level": "block", "stop": "fail" },
-    // 网关出错（bad gateway），自动重试 5 次还是不行，用「模型请求失败」那句
-    "Si502": { "level": "block", "stop": "fail" },
-    // 服务不可用、过载（service unavailable），自动重试 5 次还是不行，用「模型请求失败」那句
-    "Si503": { "level": "block", "stop": "fail" },
-    // 网关超时（gateway timeout），自动重试 5 次还是不行，用「模型请求失败」那句
-    "Si504": { "level": "block", "stop": "fail" },
+    // 服务器出错（server error），自动重试 5 次还是不行，用「模型服务暂不可用」那句
+    "Si500": { "level": "block", "stop": "broken" },
+    // 网关出错（bad gateway），自动重试 5 次还是不行，用「模型服务暂不可用」那句
+    "Si502": { "level": "block", "stop": "broken" },
+    // 服务不可用、过载（service unavailable），自动重试 5 次还是不行，用「模型服务暂不可用」那句
+    "Si503": { "level": "block", "stop": "broken" },
+    // 网关超时（gateway timeout），自动重试 5 次还是不行，用「模型服务暂不可用」那句
+    "Si504": { "level": "block", "stop": "broken" },
 
     // Si6xx 网络
-    // 连不上模型服务（断网、代理、域名不对），自动重试 5 次还是连不上（cannot reach model service），用「模型连接中断」那句
+    // 连不上模型服务（断网、代理、域名不对），自动重试 5 次还是连不上（cannot reach model service），用「模型服务暂不可用」那句
     "Si601": { "level": "block", "stop": "broken" },
 
-    // Si7xx 文件
-    // 贴的图不是 PNG、JPG、WebP 那几种（paste type unsupported）
-    "Si702": { "level": "notice", "stop": "pasteType" },
-    // 什么都没贴上（paste empty）
-    "Si704": { "level": "notice", "stop": "pasteNone" },
-
-    // Si8xx 交付和原件
-    // 交稿时输出的文件被 Word 或 WPS 开着、另存也不行（file locked）
-    "Si803": { "level": "block", "stop": "locked" },
-    // 设置·新闻：没找到能对上链接的新闻（no matched news）
-    "Si805": { "level": "block", "stop": "newsNoMatch" },
-    // 设置·新闻：模型没交出选题（no topics returned）
-    "Si806": { "level": "block", "stop": "newsNoTopics" },
+    // Si7xx 文件：贴的图格式不认（Si702）、什么都没贴上（Si704）12-15 起不再提示（贴什么都收，交给模型），码也不用了
 
     // Si9xx 其它
     // 没归上类的：文件拷不进来、任务文件夹落在原件那个文件夹里等（other）

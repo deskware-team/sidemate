@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { commandGist, createPermissionDesk, outsideWorkspace, permissionReason, permissionTarget } from '../../app/dsh/permission.mjs'
+import { commandGist, contentSize, createPermissionDesk, outsideWorkspace, permissionReason, permissionTarget } from '../../app/dsh/permission.mjs'
 
 const WS = 'C:\\Users\\slow\\AppData\\Local\\sidemate\\tasks\\20261203024317'
 
@@ -63,6 +63,14 @@ test('命令的人话：删任务文件夹外的文件、运行安装程序、�
   assert.deepEqual(commandGist(`Remove-Item 'D:\\a.txt'; Remove-Item 'D:\\a.txt'; Remove-Item D:\\b.txt`, WS), { act: 'delete', files: ['D:\\a.txt', 'D:\\b.txt'] })
 })
 
+test('写文件的新内容有多大：write 工具的 content 是整份新内容；别的工具给不了', () => {
+  assert.equal(contentSize({ file_path: 'D:\\成品\\周报.docx', content: '你好' }), 6)
+  assert.equal(contentSize({ file_path: 'D:\\成品\\周报.docx', content: '' }), 0)
+  assert.equal(contentSize({ file_path: 'D:\\成品\\周报.docx' }), -1)
+  assert.equal(contentSize({ old_string: 'a', new_string: 'b' }), -1)
+  assert.equal(contentSize(null), -1)
+})
+
 test('dsh 来问权限：转给任务窗的那份带上人话（做什么、哪几个文件）', () => {
   const asked = []
   const desk = createPermissionDesk({ send: () => {}, workspace: WS, onAsk: (info) => asked.push(info) })
@@ -70,9 +78,11 @@ test('dsh 来问权限：转给任务窗的那份带上人话（做什么、哪�
   assert.equal(asked[0].target, INSTALL)
   assert.equal(asked[0].act, 'run')
   assert.deepEqual(asked[0].files, ['python-3.13.17-amd64.exe'])
-  desk.ask({ requestId: 8, sessionId: 's1', tool: 'write', target: 'D:\\成品\\周报.docx' })
+  desk.ask({ requestId: 8, sessionId: 's1', tool: 'write', target: 'D:\\成品\\周报.docx', size: 12 })
   assert.equal(asked[1].outside, true)
   assert.equal(asked[1].act, '')
+  assert.equal(asked[1].size, 12, '新内容多大也带过去')
+  assert.equal(asked[0].size, -1, '不知道就 -1')
 })
 
 test('回 dsh 的只有允许一次、拒绝：always（以后这类都允许）也当允许一次，不切完全访问', async () => {
@@ -86,13 +96,19 @@ test('回 dsh 的只有允许一次、拒绝：always（以后这类都允许）
   assert.equal(sent[1].result.outcome.optionId, 'reject-once')
 })
 
-test('模型给的理由：没有就空着，太长截掉', () => {
+test('模型给的理由：没有就退到它写的 description（带汉字的才用）；都没有就空着，太长截掉', () => {
   assert.equal(permissionReason({ justification: ' 看看系统目录里有哪些文件 ' }), '看看系统目录里有哪些文件')
   assert.equal(permissionReason({ command: 'whoami' }), '')
   assert.equal(permissionReason(null), '')
   const cut = permissionReason({ justification: 'a'.repeat(200) })
   assert.equal(cut.length, 121)
   assert.ok(cut.endsWith('…'))
+  // description（12-14 测试报告 P2-1：模型给的「Check installed Chinese fonts」没上卡）
+  assert.equal(permissionReason({ description: '看看装了哪些中文字体' }), '看看装了哪些中文字体', '没给 justification 时用 description')
+  assert.equal(permissionReason({ description: 'Check installed Chinese fonts' }), '', '英文的不上卡：卡上那行中文的「要碰哪」已经说清了')
+  assert.equal(permissionReason({ justification: '把文件删到回收站', description: '看看字体' }), '把文件删到回收站', 'justification 优先')
+  const told = permissionReason({ description: '字'.repeat(200) })
+  assert.equal(told.length, 121, 'description 太长同样截掉')
 })
 
 test('路径在不在任务文件夹里：相对路径按任务文件夹算，不按桌伴当前目录', () => {

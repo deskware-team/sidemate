@@ -1,7 +1,8 @@
 // 0.4 新闻主题的存取：主题怎么读、存在哪、以前生成的每一期在哪个文件夹。
 // 纯 node 模块，不带界面，也不抓内容。0.5 里 0.4 的新闻后台停了：这份文件只用来
 // 升级时把主题搬成新闻 bot 的例行（./migrate.mjs）、把以前生成的那几期列出来
-// （app/bots/materials.mjs），news.json 和 news\ 目录都不改（装回 0.4 照常用）。
+// （app/bots/materials.mjs）。news\ 目录不改；news.json 只有 0.3 留下的多主题老格式会先备份成
+// news.json.bak-0.4、再改写成新格式（loadTopics，0.4 也认），别的不动（装回 0.4 照常用）。
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

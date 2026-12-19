@@ -85,7 +85,7 @@ MIT License 组件
     （sharp 的两个平台包，见下）。
     各包自己的 LICENSE 留在原处。
   - python-docx 1.2.0、python-pptx 1.0.2、openpyxl 3.1.5、et-xmlfile 2.0.0、six 1.17.0、
-    fonttools 4.69.1、pyparsing 3.3.3（随包 Python 的库）
+    fonttools 4.69.1、pyparsing 3.3.3、charset-normalizer 3.5.3（随包 Python 的库）
   - koffi 3.1.1（桌伴自己带的库：全屏检测直接问 Windows 的窗口信息用，
     https://github.com/Koromix/koffi；它自带的 @koromix/koffi-win32-x64 是 Windows 版预编译二进制）
 
@@ -678,6 +678,7 @@ KaTeX（任务窗里写公式用的库）
 - bytes 3.1.2 — MIT
 - cacheable-lookup 7.0.0 — MIT
 - cacheable-request 13.0.19 — MIT
+- charset-normalizer 3.5.3 — MIT
 - chokidar 5.0.0 — MIT
 - clone 2.1.2 — MIT
 - commander 15.1.0 — MIT

@@ -31,7 +31,7 @@ export function cleanInput(event) {
 // 页面列表再过一道：id 只认整数，网址、标题裁短（宿主那边已经裁过，这里不依赖它）
 const cleanPages = (list) => (Array.isArray(list) ? list : [])
   .filter((one) => one && Number.isInteger(one.id))
-  .map((one) => ({ id: one.id, url: String(one.url ?? '').slice(0, 2048), title: String(one.title ?? '').slice(0, 200), active: one.active === true }))
+  .map((one) => ({ id: one.id, url: String(one.url ?? '').slice(0, 2048), title: String(one.title ?? '').slice(0, 200), active: one.active === true, loading: one.loading === true, error: String(one.error ?? '').slice(0, 200) }))
 
 // ipcMain：主进程的；mine(event)：是不是任务窗发的；send(channel, payload)：发给任务窗；
 // hosts：app/browser/hosts.mjs 的那个（没有就是没开浏览器）；currentBot()：现在看着哪个 bot；
@@ -40,9 +40,11 @@ const cleanPages = (list) => (Array.isArray(list) ? list : [])
 // onHandBack(botId)：人点「好了」、关窗交还
 export function wireSideBrowser({ ipcMain, mine, send, hosts, currentBot, flagOf, flagDir = '', onHandBack = () => {}, log = () => {} }) {
   if (flagDir) { try { rmSync(flagDir, { recursive: true, force: true }) } catch { /* 删不掉：标记最多让工具等十分钟 */ } }
-  if (!hosts) return { take: () => false, openUrl: () => false, close() {}, stop() {} }
+  if (!hosts) return { take: () => false, openUrl: () => false, close() {}, stop() {}, pause() {} }
   let viewing = '' // 现在在看哪个 bot 的画面
   let maxWidth = 960
+  // 宿主照它改页面大小：aspect 看画面那一块的高 / 宽（画面填满），pageWidth 网页按多宽排（缩放：画面区宽 ÷ 缩放）；页面没说就不改
+  const fit = {}
   let taking = null // 正在接管：{ botId, flag }
   const wired = new Set() // 已经接上画面回调的 bot（回调挂一次就一直在）
   const pages = new Map() // botId → 最近一次的整张页面列表（页签、open 时找同网址那页都用它）
@@ -77,24 +79,28 @@ export function wireSideBrowser({ ipcMain, mine, send, hosts, currentBot, flagOf
     if (viewing === was) state(was)
   }
 
-  function view(on, width) {
+  function view(on, width, ratio, pageWidth) {
     const botId = on ? currentBot() : ''
     if (viewing && viewing !== botId) {
       hosts.panelOf(viewing).view(false)
       if (taking && taking.botId === viewing) release('switch')
     }
     viewing = botId
-    if (Number(width) > 0) maxWidth = Math.min(1280, Math.max(320, Math.round(Number(width))))
+    // 画面最宽 2560 像素（高分屏上看得清；宿主那头不会比网页本身更宽）
+    if (Number(width) > 0) maxWidth = Math.min(2560, Math.max(320, Math.round(Number(width))))
+    // 页面传来的只认像样的：比例太扁、太长都夹住，网页宽夹在 400–2560（宿主那头还会再夹一遍）
+    if (Number(ratio) > 0) fit.aspect = Math.min(3, Math.max(0.25, Number(ratio)))
+    if (Number(pageWidth) > 0) fit.pageWidth = Math.min(2560, Math.max(400, Math.round(Number(pageWidth))))
     if (!botId) return
     wire(botId)
     // 宿主起着才要画面：没起就等它起来（started 事件）再要
-    if (hosts.isRunning(botId)) hosts.panelOf(botId).view(true, maxWidth)
+    if (hosts.isRunning(botId)) hosts.panelOf(botId).view(true, maxWidth, { ...fit })
     state(botId)
   }
 
   hosts.onEvent((event) => {
     if (event.type === 'started' && event.botId === viewing) {
-      hosts.panelOf(viewing).view(true, maxWidth)
+      hosts.panelOf(viewing).view(true, maxWidth, { ...fit })
       state(viewing)
     }
     if (event.type === 'exited' && taking?.botId === event.botId) release('exited')
@@ -121,7 +127,7 @@ export function wireSideBrowser({ ipcMain, mine, send, hosts, currentBot, flagOf
     return true
   }
 
-  ipcMain.on('task:browser-view', (event, payload) => { if (mine(event)) view(payload?.on === true, payload?.maxWidth) })
+  ipcMain.on('task:browser-view', (event, payload) => { if (mine(event)) view(payload?.on === true, payload?.maxWidth, payload?.aspect, payload?.pageWidth) })
   ipcMain.on('task:browser-takeover', (event, payload) => {
     if (!mine(event) || !viewing) return
     if (payload?.on === true) { takeOver(); return }
@@ -170,6 +176,13 @@ export function wireSideBrowser({ ipcMain, mine, send, hosts, currentBot, flagOf
     if (!Number.isInteger(id) || !(pages.get(viewing) || []).some((one) => one.id === id)) return
     hosts.panelOf(viewing).activate(id)
   })
+  // 页签上的「×」（12-16 P0：页签关不掉）：关掉那一页。id 只认现有页面里的；接管时也能关（人自己点的）
+  ipcMain.on('task:browser-close-tab', (event, payload) => {
+    if (!mine(event) || !viewing) return
+    const id = Number(payload?.id)
+    if (!Number.isInteger(id) || !(pages.get(viewing) || []).some((one) => one.id === id)) return
+    hosts.panelOf(viewing).closePage?.(id)
+  })
   // 「＋」：新开一页空白页（about:blank 只许这里用）
   ipcMain.on('task:browser-newtab', (event) => {
     if (!mine(event) || !viewing) return
@@ -204,5 +217,14 @@ export function wireSideBrowser({ ipcMain, mine, send, hosts, currentBot, flagOf
     },
     // 关桌伴：接管标记撤掉，别让下次起来的模型一直等
     stop() { release('quit') },
+    // 用户在对话里跟这个伙伴说话了：当他把浏览器交还了（12-16 夜自测 P1：地址栏打过字就算接管，
+    // 回对话让它上网查东西，它的浏览器工具悄悄等交还、最长十分钟，任务窗一直「思考中」）。不替人说「登好了」
+    free(botId) { if (taking && taking.botId === botId) release('chat') },
+    // 窗口最小化 / 藏起来：只停画面（看的哪个 bot、接管都不动）；还原了再要（宿主马上重画一帧）。
+    // 12-16 「最小化再点开就卡死」：最小化时画面照样一秒十几帧送过去，页面在后台被节流，还原时堆着的一下子全涌进来
+    pause(yes) {
+      if (!viewing || !hosts.isRunning(viewing)) return
+      hosts.panelOf(viewing).view(!yes, maxWidth, { ...fit })
+    },
   }
 }

@@ -15,11 +15,13 @@ import { entry, t } from './copy.mjs'
 export const RAW_MAX = 80
 
 // 服务商回的是一整段 JSON（{"error":{"message":"…"}} 这种）：只取里面那句话，壳子对用户没用。
+// 前面常带着 HTTP 状态（403 {"type":"error","error":{…}}，dsh 就是这么拼的）：从第一个 { 起认。
 // 不是 JSON、或者认不出那句话的，原样不动
 function messageOf(text) {
-  if (!text.startsWith('{')) return text
+  const at = text.indexOf('{')
+  if (at < 0 || !/^(?:\d{3}\s*)?$/.test(text.slice(0, at).trim())) return text
   let body
-  try { body = JSON.parse(text) } catch { return text }
+  try { body = JSON.parse(text.slice(at)) } catch { return text }
   const said = [body?.error?.message, body?.message, typeof body?.error === 'string' ? body.error : '', body?.msg]
     .find((one) => typeof one === 'string' && one.trim())
   return said ? said.trim() : text

@@ -11,22 +11,23 @@ import { createHistory } from '../../app/task/history.mjs'
 import { copyMaterials, prepareBot } from '../../app/workspace/index.mjs'
 import { botsDir, canRemoveBot, createBot, ensureBotsHome, getBot, listBots, removeBot, updateBot } from '../../app/bots/index.mjs'
 import { createBotAsks } from '../../app/task/bot-asks.mjs'
+import { routineLetter } from '../../app/routines/routine.mjs'
 import { addGrant } from '../../app/task/grants.mjs'
-import { t } from '../../app/copy/copy.mjs'
+import { has, t } from '../../app/copy/copy.mjs'
 import { bindCounts } from '../../app/usage/counts.mjs'
+import { createState, reduce } from '../../app/pet/state.mjs'
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 
 // fail(options)：这一轮让 dsh 报出错收场（测头像的「出错」样子）
-function world({ used = 0, fail = () => false } = {}) {
+function world({ used = 0, fail = () => false, reply } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'sidemate-bots-run-'))
   ensureBotsHome(root)
   let current = 'desk'
-  const seen = { runs: [], clear: [], views: [], log: [], created: [] }
+  const seen = { runs: [], clear: [], views: [], log: [], created: [], pet: [] }
   const make = () => createRunner({
     root: () => root,
     model: () => ({ ok: true, apiKey: 'k', env: {}, patchTexts: [], model: { value: 'deepseek/x', effort: null }, vendor: 'v', limits: { maxOutput: 256_000, headroom: 65_536 } }),
-    extensions: ['.md', '.txt', '.docx'],
     history: createHistory({ tasksDir: join(root, 'tasks'), newsDir: join(root, 'news'), botsDir: botsDir(root) }),
     prepareTask: () => { throw new Error('bot 不该建任务文件夹') },
     prepareBot: (input) => prepareBot({ ...input, root }),
@@ -35,12 +36,13 @@ function world({ used = 0, fail = () => false } = {}) {
     bots: { list: () => listBots(root), get: (id) => getBot(root, id), current: () => current, setCurrent: (id) => { current = id }, create: (fields) => { seen.created.push(fields); return createBot(root, fields) }, removable: (id) => canRemoveBot(id), remove: (id) => removeBot(root, id) },
     log: (event, data) => seen.log.push([event, data]),
     onView: (view) => seen.views.push(view),
+    onPet: (event) => seen.pet.push(event),
     runTask: (options) => {
       seen.runs.push(options)
       // 报一次上下文用量（窗口 100 万；used 由测试给）：压缩前提醒看这个
       if (used) options.onEvent({ type: 'context', taskId: options.taskId, used, size: 1_000_000 })
       const flush = String(options.taskId).endsWith('-flush')
-      options.onEvent({ type: 'reply', taskId: options.taskId, at: 2, text: flush ? 'NO_REPLY' : `收到：${options.prompt.slice(-8)}` })
+      options.onEvent({ type: 'reply', taskId: options.taskId, at: 2, text: flush ? 'NO_REPLY' : (reply ?? `收到：${options.prompt.slice(-8)}`) })
       return { sessionId: `dsh-${seen.runs.length}`, cancel() {}, done: Promise.resolve({ type: 'end', taskId: options.taskId, at: 9, status: fail(options) ? 'error' : 'done' }) }
     },
   })
@@ -286,7 +288,7 @@ test('删伙伴（12-09 u4 P1-4）：桌伴没这一行；在干活不让删；i
   }
 })
 
-test('后台没做完的几种都算「没做成」（12-10 回归 r2 P1-2）：出错、停在半路、程序中途断了；用户自己停下、做完了不算', () => {
+test('后台没做完的几种都算「出错」（12-10 回归 r2 P1-2，头像挂红点）：出错、停在半路、程序中途断了；用户自己停下、做完了不算', () => {
   assert.equal(unfinished({ phase: 'error', flow: [] }), true)
   assert.equal(unfinished({ phase: 'paused', flow: [] }), true, '忙、服务出错、一直没回：停在半路')
   assert.equal(unfinished({ phase: 'stopped', flow: [{ kind: 'note', text: t('St608') }] }), true, '干活的程序中途断了')
@@ -295,7 +297,7 @@ test('后台没做完的几种都算「没做成」（12-10 回归 r2 P1-2）：
   assert.equal(unfinished(null), false)
 })
 
-test('后台出错了（12-09 u3 P1-1）：左边那个头像是「出错」，冒「没做成」，不是「有新消息」；切过去看了就好', async () => {
+test('后台出错了（12-09 u3 P1-1）：左边那个头像是「出错」，不是「有新消息」；头像旁边不再冒「没做成」（12-15 审，say 为空）；切过去看了就好', async () => {
   const w = world({ fail: (options) => options.workspace.includes(join('bots', 'news')) })
   try {
     const runner = w.make()
@@ -304,7 +306,8 @@ test('后台出错了（12-09 u3 P1-1）：左边那个头像是「出错」，�
     assert.ok(answer.error, '那一轮出错了')
     const news = runner.view().top.bots.find((one) => one.id === 'news')
     assert.equal(news.status, 'error')
-    assert.equal(news.say, t('top.botError'))
+    assert.equal(news.say, '')
+    assert.equal(has('top.botError'), false, '「没做成」那句字删了')
     runner.act({ type: 'bot', id: 'news' })
     runner.act({ type: 'bot', id: 'desk' })
     assert.equal(runner.view().top.bots.find((one) => one.id === 'news').status, '', '看过了就回原样')
@@ -333,7 +336,6 @@ test('后台伙伴挂着权限卡（12-10 回归 r4 P1-2）：左边那排马上
     const runner = createRunner({
       root: () => root,
       model: () => ({ ok: true, apiKey: 'k', env: {}, patchTexts: [], model: { value: 'deepseek/x', effort: null }, vendor: 'v', limits: { maxOutput: 256_000, headroom: 65_536 } }),
-      extensions: ['.md'],
       history: createHistory({ tasksDir: join(root, 'tasks'), newsDir: join(root, 'news'), botsDir: botsDir(root) }),
       prepareTask: () => { throw new Error('bot 不该建任务文件夹') },
       prepareBot: (input) => prepareBot({ ...input, root }),
@@ -370,11 +372,10 @@ test('后台伙伴挂着权限卡（12-10 回归 r4 P1-2）：左边那排马上
 // 同一个 root 再建一个就是桌伴重启（从对话记录接上）
 const MODEL = { ok: true, apiKey: 'k', env: {}, patchTexts: [], model: { value: 'deepseek/x', effort: null }, vendor: 'v', limits: { maxOutput: 256_000, headroom: 65_536 } }
 function live(root, more = {}) {
-  const seen = { runs: [] }
+  const seen = { runs: [], answers: [], steered: [] }
   const runner = createRunner({
     root: () => root,
     model: () => MODEL,
-    extensions: ['.md'],
     history: createHistory({ tasksDir: join(root, 'tasks'), newsDir: join(root, 'news'), botsDir: botsDir(root) }),
     prepareTask: () => { throw new Error('bot 不该建任务文件夹') },
     prepareBot: (input) => prepareBot({ ...input, root }),
@@ -386,7 +387,13 @@ function live(root, more = {}) {
       let finish = null
       const run = { say: (event) => options.onEvent({ taskId: options.taskId, ...event }), finish: (status = 'done') => finish({ type: 'end', taskId: options.taskId, at: 9, status }) }
       seen.runs.push(run)
-      return { sessionId: 'dsh-1', cancel: () => run.finish('cancelled'), steer: async () => ({ ok: true, mode: 'steer' }), answerPermission: async () => ({ ok: true }), done: new Promise((done) => { finish = done }) }
+      return {
+        sessionId: 'dsh-1',
+        cancel: () => run.finish('cancelled'),
+        steer: async (text) => { seen.steered.push(text); return { ok: true, mode: 'steer' } },
+        answerPermission: async (id, decision) => { seen.answers.push([id, decision]); return { ok: true } },
+        done: new Promise((done) => { finish = done }),
+      }
     },
     ...more,
   })
@@ -427,7 +434,7 @@ test('插话落在半句上（12-10 回归 r5 P2-6）：原来那个气泡说完
   }
 })
 
-test('淡字和停下那一行记进对话记录（12-10 r5 P3-6、r6 P3-2）：重开以后在原来的位置、照样是淡字、不带按钮；排队中这种过程提示不记', async () => {
+test('停下那一行记进对话记录（12-10 r5 P3-6、r6 P3-2）：重开以后在原来的位置、只带「重试」；放行过的、桌伴拦下的都不出淡字（拦下的插一句告诉模型）；排队中这种过程提示不记', async () => {
   const root = mkdtempSync(join(tmpdir(), 'sidemate-bots-notes-'))
   ensureBotsHome(root)
   addGrant(join(root, 'bots', 'desk'), { act: 'change', folder: 'D:\\outbox' })
@@ -440,7 +447,9 @@ test('淡字和停下那一行记进对话记录（12-10 r5 P3-6、r6 P3-2）：
     seen.runs[0].say({ type: 'reply', text: '我先拷过去。' })
     seen.runs[0].say({ type: 'progress', text: 'tool copy' })
     seen.runs[0].say({ type: 'permission', id: 'p1', tool: 'write', target: 'D:\\outbox\\周报.md', outside: true })
-    seen.runs[0].say({ type: 'permission', id: 'p2', tool: 'pwsh', target: "Set-Content '..\\..\\news\\files\\hello.txt' -Value 'hi'", act: '', files: [] })
+    seen.runs[0].say({ type: 'permission', id: 'p2', tool: 'write', target: '..\\..\\news\\files\\hello.txt', outside: true })
+    // 拦下的那一条：回了拒绝再插一句（这一轮还在跑的时候）
+    for (let i = 0; i < 400 && !seen.steered.length; i += 1) await delay(5)
     seen.runs[0].say({ type: 'reply', text: '拷好了。' })
     seen.runs[0].finish()
     await settle(runner)
@@ -455,18 +464,25 @@ test('淡字和停下那一行记进对话记录（12-10 r5 P3-6、r6 P3-2）：
     // 桌伴重启：淡字、停下那一行都在原处；「排队中」不在
     const again = live(root).runner
     assert.deepEqual(talk(again), before.filter(([kind, text]) => !(kind === 'note' && text === t('St410'))))
+    // 放行过的那一次悄悄放行、桌伴拦下的（别的伙伴的文件夹）也不出淡字（12-15 审，perm.guarded / guardedBot 删了）：只剩停下那一行
     assert.deepEqual(talk(again).filter(([kind]) => kind === 'note'), [
-      ['note', '照你放行过的：往「outbox」里改文件', true],
-      ['note', t('perm.guardedBot'), true],
       ['note', t('St607'), false],
     ])
-    // 最后一样是停下那行：「继续」「重试」补回来（12-10 定）；别的灰字不带钮
-    const notes = again.view().blocks.filter((one) => one.kind === 'note')
-    assert.deepEqual(notes.map((one) => one.buttons.map((b) => b.action)), [[], [], ['continue', 'retry']])
-    assert.equal(again.view().phase, 'stopped')
+    assert.equal(t('St607'), '已手动中断响应')
+    // 拦下的那一条：回 dsh 拒绝，再插一句告诉模型是桌伴拦的（由模型自己跟用户说）；放行过的回 once
+    assert.deepEqual(seen.answers.slice().sort(), [['p1', 'once'], ['p2', 'reject']])
+    assert.equal(seen.steered.length, 1, '拦下的插了一句告诉模型')
     const record = deskRecord(root)
-    assert.equal(record.notes.length, 3)
+    assert.equal(record.notes.length, 1)
     assert.ok(record.messages.every((one) => one.text !== t('St410')))
+    // 当场：停下那行只有「重试」（12-15 审，STOP_BUTTONS）
+    const live0 = runner.view().blocks.filter((one) => one.kind === 'note' && one.text === t('St607'))
+    assert.deepEqual(live0.map((one) => one.buttons.map((b) => [b.action, b.label])), [[['retry', t('output.retry')]]])
+    // 重开以后最后一样是停下那行：还是「停下了」、「重试」补回来（记录里那一行要标成停下那行，./history-open.mjs 才认得）
+    assert.equal(record.notes[0].stop, true, '对话记录里停下那一行要记 stop: true')
+    assert.equal(again.view().phase, 'stopped')
+    const notes = again.view().blocks.filter((one) => one.kind === 'note')
+    assert.deepEqual(notes.map((one) => one.buttons.map((b) => [b.action, b.label])), [[['retry', t('output.retry')]]], '重开以后停下那行的「重试」要补回来')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -494,7 +510,7 @@ test('定时任务的成果（12-09 u4 P1-7）：随信来的文件在这一轮�
 })
 
 test('快压缩了：同一个会话里悄悄补一轮存记忆，界面和对话记录都不多东西；离得远不补', async () => {
-  const w = world({ used: 660_000 }) // 触发点 678464，差 18464 < 33923：该提醒
+  const w = world({ used: 175_000 }) // 触发点压到固定数 20 万，差 25000 < 余量 30000：该提醒
   try {
     const runner = w.make()
     runner.act({ type: 'send', text: '写个通知' })
@@ -517,7 +533,7 @@ test('快压缩了：同一个会话里悄悄补一轮存记忆，界面和对�
   } finally {
     rmSync(w.root, { recursive: true, force: true })
   }
-  const far = world({ used: 200_000 })
+  const far = world({ used: 150_000 })
   try {
     const runner = far.make()
     runner.act({ type: 'send', text: '写个通知' })
@@ -805,12 +821,139 @@ test('从小岛拖文件、拖文件夹：挂在这段对话上，不清对话',
     runner.drop([file], { fresh: true, dragged: true })
     assert.ok(runner.view().blocks.some((one) => one.kind === 'user'), '对话还在')
     assert.deepEqual(runner.view().tags.map((one) => one.name), ['会议记录.md'])
-    // 小岛右键「新任务」：只开窗，不清对话
-    runner.opened({ fresh: true })
-    assert.ok(runner.view().blocks.some((one) => one.kind === 'user'))
     runner.act({ type: 'send', text: '整理成纪要' })
     await settle(runner)
     assert.ok(existsSync(join(w.root, 'bots', 'desk', 'files', 'received', '会议记录.md')), '副本拷进 bot「资料」里的 received')
+  } finally {
+    rmSync(w.root, { recursive: true, force: true })
+  }
+})
+
+test('伙伴的对话里只拖一个文件夹：整个当一份挂上、整棵拷进 received\\<文件夹名>\\（12-15 x7b：原来拆成里面那几份，最外层名字丢了）', async () => {
+  const w = world()
+  try {
+    const runner = w.make()
+    const dir = join(w.root, '年度项目')
+    mkdirSync(join(dir, '合同', '补充'), { recursive: true })
+    writeFileSync(join(dir, '立项说明.docx'), 'x')
+    writeFileSync(join(dir, '合同', '主合同.docx'), 'y')
+    writeFileSync(join(dir, '合同', '补充', '附件.xlsx'), 'z')
+    runner.drop([dir], { dragged: true })
+    assert.deepEqual(runner.view().tags.map((one) => one.name), ['年度项目'], '小签上是文件夹名')
+    runner.act({ type: 'send', text: '列一下有什么' })
+    await settle(runner)
+    const got = join(w.root, 'bots', 'desk', 'files', 'received', '年度项目')
+    assert.ok(existsSync(join(got, '立项说明.docx')))
+    assert.ok(existsSync(join(got, '合同', '补充', '附件.xlsx')))
+    assert.equal(existsSync(join(w.root, 'bots', 'desk', 'files', 'received', '立项说明.docx')), false, '不再拆到 received 根上')
+  } finally {
+    rmSync(w.root, { recursive: true, force: true })
+  }
+})
+
+test('卡住那一期的来信（12-17 起）：气泡上、对话记录里是正文；正文空时是那一句「有一步要你点允许」（伙伴回 HEARTBEAT_OK 也看得到）', async () => {
+  const w = world({ reply: 'HEARTBEAT_OK' })
+  try {
+    const runner = w.make()
+    const tell = t('routines.permDeniedTell.deleteIn', { folder: 'ws' })
+    const letter = routineLetter({
+      routine: { id: 'r_1', botId: 'news', name: '清理旧文件', task: '清理旧文件', at: '22:00', days: 'daily' },
+      run: { text: '', tell, day: '2026-12-13', files: [] },
+    }, [])
+    await runner.deliverTo('news', letter.text, { from: letter.from, said: letter.said, quiet: true })
+    runner.act({ type: 'bot', id: 'news' })
+    const view = runner.view()
+    const bubble = view.blocks.find((one) => one.kind === 'user')
+    assert.ok(bubble, '信照常在')
+    assert.equal(bubble.text, tell, '正文空时气泡写那一句，伙伴回 HEARTBEAT_OK 用户也知道')
+    const record = JSON.parse(readFileSync(join(w.root, 'bots', 'news', '.sidemate', 'conversation.json'), 'utf8'))
+    assert.ok(record.messages.some((one) => String(one.text || '').includes(tell)), '对话记录里也有那一句')
+  } finally {
+    rmSync(w.root, { recursive: true, force: true })
+  }
+})
+
+test('定时任务提醒那一期（12-18）：用户只看到一个气泡，不写「来自「定时任务 …」的信」；模型重复的那句不回、不记；重开还在', async () => {
+  const w = world({ reply: '该喝水啦，记得喝一杯水。' })
+  try {
+    const runner = w.make()
+    const letter = routineLetter({
+      routine: { id: 'r_1', botId: 'desk', name: '喝水提醒', task: '提醒用户喝水', once: Date.now() },
+      run: { text: '该喝水啦，记得喝一杯水。', day: '2026-12-18', files: [] },
+    }, [])
+    await runner.deliverTo('desk', letter.text, { from: letter.from, said: letter.said, quiet: true, routine: '喝水提醒', mute: true })
+    const view = runner.view()
+    const mails = view.blocks.filter((one) => one.kind === 'user')
+    assert.equal(mails.length, 1, '只有一个气泡')
+    assert.equal(mails[0].routine, true, '定时任务那一期：气泡样式，不画来信那行')
+    assert.equal(mails[0].from, undefined, '不写「来自「定时任务 …」的信」')
+    assert.equal(mails[0].text, '该喝水啦，记得喝一杯水。')
+    assert.equal(view.blocks.filter((one) => one.kind === 'reply').length, 0, '模型重复的那句不回')
+    const record = JSON.parse(readFileSync(join(w.root, 'bots', 'desk', '.sidemate', 'conversation.json'), 'utf8'))
+    assert.equal(record.messages.some((one) => one.role === 'it'), false, '重复的话不进对话记录')
+    assert.equal(record.messages.filter((one) => one.role === 'me' && one.routine === true).length, 1, '记着这是定时任务那一期')
+    const again = w.make()
+    assert.equal(again.view().blocks.filter((one) => one.kind === 'user' && one.routine === true).length, 1, '重开还在')
+    assert.equal(again.view().blocks.filter((one) => one.kind === 'reply').length, 0)
+  } finally {
+    rmSync(w.root, { recursive: true, force: true })
+  }
+})
+
+test('定时任务来信那一轮做完（12-17 晚）：小岛收到的做完事件带着定时任务的名字，系统通知写「⏰ 提醒喝水」；不是定时任务的信没有了这个名字', async () => {
+  const w = world()
+  try {
+    const runner = w.make()
+    runner.feed({ type: 'window', foreground: false })
+    const letter = routineLetter({
+      routine: { id: 'r_1', botId: 'desk', name: '提醒喝水', task: '提醒用户喝水', once: Date.now() },
+      run: { text: '该喝水了，记得喝一杯', day: '2026-12-17', files: [] },
+    }, [])
+    await runner.deliverTo('desk', letter.text, { from: letter.from, said: letter.said, quiet: true, routine: '提醒喝水' })
+    const done = w.seen.pet.filter((one) => one.type === 'end' && one.status === 'done').at(-1)
+    assert.ok(done, '小岛收到了做完了')
+    assert.equal(done.routine, '提醒喝水')
+    assert.equal(reduce(createState(), done).state.notice, '⏰ 提醒喝水', '系统通知写定时任务的名字')
+    // 别的来信（不是定时任务）照旧「桌伴 回你了」
+    await runner.deliverTo('desk', '【来自「新闻」的信】\n看一眼', { from: '新闻', said: '看一眼' })
+    const plain = w.seen.pet.filter((one) => one.type === 'end' && one.status === 'done').at(-1)
+    assert.equal(plain.routine, undefined)
+    assert.equal(reduce(createState(), plain).state.notice, '桌伴 回你了')
+  } finally {
+    rmSync(w.root, { recursive: true, force: true })
+  }
+})
+
+test('定时任务的信送进来的那一轮：伙伴回一句「没什么好说的」（HEARTBEAT_OK）就不画气泡、不进对话记录；信和成品卡照常在', async () => {
+  const w = world({ reply: 'HEARTBEAT_OK' })
+  try {
+    const runner = w.make()
+    const day = join(w.root, 'bots', 'news', 'files', 'scheduled', 'r_1', '2026-12-09')
+    mkdirSync(day, { recursive: true })
+    const file = join(day, 'AI新闻-2026-12-09.md')
+    writeFileSync(file, '# AI 新闻\n')
+    // quiet：这封信是定时任务送来的（信里没事要用户做）；回答是「没什么好说的」就不出声
+    const answer = await runner.deliverTo('news', '【定时任务「AI 新闻早报」做完了 · 2026-12-09】（信里没说要用户做什么，这一轮就不用回答）', { from: '定时任务 AI 新闻早报', said: '', quiet: true, files: [file] })
+    assert.equal(answer.error, undefined)
+    runner.act({ type: 'bot', id: 'news' })
+    const view = runner.view()
+    // 信在、成品卡在
+    assert.ok(view.blocks.some((one) => one.kind === 'user' && /做完了/.test(String(one.text))), '信照常在')
+    assert.ok(view.bottom.cards.some((one) => one.path === file), '成品卡照常在')
+    // 那句 HEARTBEAT_OK 不画气泡、不进对话记录
+    assert.ok(!view.blocks.some((one) => /HEARTBEAT_OK/.test(String(one.text))), '不画气泡')
+    const record = JSON.parse(readFileSync(join(w.root, 'bots', 'news', '.sidemate', 'conversation.json'), 'utf8'))
+    assert.ok(!record.messages.some((one) => /HEARTBEAT_OK/.test(String(one.text))), '不进对话记录')
+    // 不是 quiet 的来信（bot 之间的信）：回答照旧画出来，不拦
+    const plain = world({ reply: '好的' })
+    try {
+      const other = plain.make()
+      await other.deliverTo('news', '【来自「桌伴」的信 #m2 · 第 1 轮】（你这一轮最后的回答会自动转回给对方。）\n帮我盯一下新闻', { from: '桌伴', said: '帮我盯一下新闻' })
+      other.act({ type: 'bot', id: 'news' })
+      assert.ok(other.view().blocks.some((one) => one.text === '好的'), '别的信的回答照旧在')
+    } finally {
+      rmSync(plain.root, { recursive: true, force: true })
+    }
   } finally {
     rmSync(w.root, { recursive: true, force: true })
   }

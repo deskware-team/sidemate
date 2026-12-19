@@ -210,6 +210,11 @@ test('dsh 崩了：自动重起、那一轮标已中断、崩了有记录（钥�
   // 钥匙打了码
   assert.equal(record.output.join('\n').includes('sk-abcdef123456'), false, JSON.stringify(record.output))
   assert.ok(record.output.join('\n').includes('***'), JSON.stringify(record.output))
+  // 崩了记一行到 task.log：退出码、信号（导出诊断信息时带着）
+  const logLines = readFileSync(join(lowRoot, 'data', 'task.log'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  const crashLine = logLines.find((one) => one.event === 'dsh-crash')
+  assert.ok(crashLine, `task.log 里没有崩了这一行：${JSON.stringify(logLines)}`)
+  assert.ok('exitCode' in crashLine && 'signal' in crashLine, JSON.stringify(crashLine))
 })
 
 test('点「继续」：在新起的那个进程上接回同一个会话', { timeout: 90_000 }, async () => {

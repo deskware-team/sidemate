@@ -11,13 +11,19 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { t } from '../copy/copy.mjs'
+import { tooBroad } from '../files/too-broad.mjs'
 
 export const FOLDERS_FILE = 'FOLDERS.md'
 const STORE = join('.sidemate', 'folders.json')
+// 撤销过的名单（12-14 测试报告 P1-4）：检索范围（默认的文档、桌面、下载）盖着撤销的那个文件夹，
+// 不记下来的话下一轮照样读得到。跟 folders.json 放一起（.sidemate\，模型写不到）；重新加回时去掉。
+// 读、找文件两道闸都拿它扣（app/dsh/read-scope.mjs、app/files/find.mjs；命令那道闸删了，0.5.2 复审）
+const OUT = join('.sidemate', 'folders-out.json')
 // 一个伙伴最多挂几个（OpenBot 没写上限；多了 FOLDERS.md 太长、用户自己也记不住）
 export const FOLDERS_MAX = 8
 
-const key = (path) => resolve(path).toLowerCase()
+// 末尾的反斜杠去掉再比：'C:\' 跟 'C:' 一回事，不然拼上下一个反斜杠就对不上（盘根就匹配不上数据根了）
+const key = (path) => resolve(path).toLowerCase().replace(/[\\/]+$/, '')
 
 function writeAtomic(path, text) {
   mkdirSync(join(path, '..'), { recursive: true })
@@ -54,15 +60,40 @@ function save(botDir, list) {
   else rmSync(note, { force: true })
 }
 
+// 收回过的（撤销名单）：[{path, at}]。读不了、不像样的条目都当没有；同一条只留一个
+export function readFolderOuts(botDir) {
+  let list = []
+  try { list = JSON.parse(readFileSync(join(botDir, OUT), 'utf8')) } catch { return [] }
+  if (!Array.isArray(list)) return []
+  const seen = new Set()
+  return list.filter((one) => {
+    if (!one || typeof one.path !== 'string' || !isAbsolute(one.path) || seen.has(key(one.path))) return false
+    seen.add(key(one.path))
+    return true
+  }).map((one) => ({ path: resolve(one.path), at: Number(one.at) || 0 }))
+}
+
+function saveOuts(botDir, list) {
+  const file = join(botDir, OUT)
+  if (list.length) writeAtomic(file, `${JSON.stringify(list, null, 2)}\n`)
+  else rmSync(file, { force: true })
+}
+
 // 加一个（用户在选文件夹框里点的）：要是个真的文件夹；不能是伙伴自己的文件夹、桌伴的数据根（那些本来就看得见或者不该给）。
 // 回 { ok, list, path } 或 { ok: false, why }（why 是文案键）
 export function addFolder(botDir, path, { root = '', now = Date.now() } = {}) {
   const target = typeof path === 'string' && isAbsolute(path) ? resolve(path) : ''
   if (!target) return { ok: false, why: 'folders.notFolder' }
+  // 盘根、系统目录、整个用户目录：太宽了，不给加
+  if (tooBroad(target)) return { ok: false, why: 'common.tooBroad' }
   try { if (!statSync(target).isDirectory()) return { ok: false, why: 'folders.notFolder' } } catch { return { ok: false, why: 'folders.notFolder' } }
   const inside = (dir) => dir && (key(target) === key(dir) || key(target).startsWith(`${key(dir)}\\`) || key(dir).startsWith(`${key(target)}\\`))
   if (inside(botDir) || inside(root)) return { ok: false, why: 'folders.ownFolder' }
   const list = readFolders(botDir)
+  // 重新加回：从撤销名单里去掉（不然检索范围盖着它，三道闸照样扣它）
+  const outs = readFolderOuts(botDir)
+  const kept = outs.filter((one) => key(one.path) !== key(target))
+  if (kept.length !== outs.length) saveOuts(botDir, kept)
   if (list.some((one) => key(one.path) === key(target))) return { ok: true, list, path: target }
   if (list.length >= FOLDERS_MAX) return { ok: false, why: 'folders.tooMany' }
   const next = [...list, { path: target, at: now }]
@@ -70,11 +101,16 @@ export function addFolder(botDir, path, { root = '', now = Date.now() } = {}) {
   return { ok: true, list: next, path: target }
 }
 
-// 收回一个：没有这一条就原样
+// 收回一个：没有这一条就原样。收回了的记进撤销名单（范围盖着的也读不到、找不着）；
+// 重新加回（上面的 addFolder）时从名单里去掉
 export function removeFolder(botDir, path) {
   const list = readFolders(botDir)
+  const gone = list.find((one) => key(one.path) === key(String(path ?? '')))
   const next = list.filter((one) => key(one.path) !== key(String(path ?? '')))
-  if (next.length !== list.length) save(botDir, next)
+  if (next.length === list.length) return next
+  save(botDir, next)
+  const outs = readFolderOuts(botDir)
+  if (!outs.some((one) => key(one.path) === key(gone.path))) saveOuts(botDir, [...outs, { path: gone.path, at: Date.now() }])
   return next
 }
 
@@ -91,6 +127,25 @@ export function syncFoldersNote(botDir) {
 // 侧栏那一行要的：短名（文件夹名）+ 全路径（悬停看）
 export function folderRows(botDir) {
   return readFolders(botDir).map((one) => ({ path: one.path, name: basename(one.path) || one.path }))
+}
+
+// 上一次是哪些文件夹不在了：状态没变不重复记（连着读几遍也只记一行）
+const missingFolders = new Map()
+
+// 伙伴能看的文件夹被删了（用户删了、改名了、盘拔了）：只在状态变的时候记一行。
+// FOLDERS.md 里那些路径就是 folders.json 里那几条（同一份清单），这里对一遍还在不在。
+export function checkFolders(botDir, { log = () => {}, bot = '', exists = existsSync } = {}) {
+  const now = new Map()
+  for (const one of readFolders(botDir)) {
+    if (!exists(one.path)) now.set(key(one.path), one.path)
+  }
+  const before = missingFolders.get(botDir) || new Map()
+  for (const [id, path] of now) {
+    if (before.has(id)) continue
+    log('folder-failed', { bot: bot || basename(botDir), path })
+  }
+  missingFolders.set(botDir, now)
+  return [...now.values()]
 }
 
 // ask_folder 工具：伙伴要看用户电脑上某个文件夹时调，桌伴弹系统的选文件夹框给用户自己点

@@ -29,6 +29,22 @@ function fakeStore() {
   return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k), map }
 }
 
+test('刚打进去、还没记在谁名下的字：草稿恢复不盖掉它（盖了用户的话就丢了）', () => {
+  const store = fakeStore()
+  const input = { value: '' }
+  const drafts = createDrafts({ input, store })
+  // 还没有伙伴（0.4 那种任务）：这时打的字没记在谁名下
+  input.value = '刚打的字'
+  // 视图换成有伙伴的：别用草稿盖掉刚打的字
+  assert.equal(drafts.show('desk'), true)
+  assert.equal(input.value, '刚打的字', '刚打的字没被草稿盖掉')
+  // 它记在这个伙伴名下了：重开还在
+  const input2 = { value: '' }
+  const again = createDrafts({ input: input2, store })
+  again.show('desk')
+  assert.equal(input2.value, '刚打的字')
+})
+
 test('草稿一个伙伴一份：在 A 打的字切到 B 不跟过去，切回 A 还在；重启以后还在；发出去就清掉', () => {
   const store = fakeStore()
   const input = { value: '' }
@@ -73,7 +89,10 @@ test('草稿一个伙伴一份：在 A 打的字切到 B 不跟过去，切回 A
 test('页面接线：换伙伴时换草稿、打字和发出去都存', () => {
   const page = readFileSync(new URL('../../app/task/task.js', import.meta.url), 'utf8')
   assert.match(page, /drafts\.show\(bot \? bot\.id : ''\)/)
-  assert.ok((page.match(/drafts\.save\(\)/g) || []).length >= 3, '打字、发出去、改回文字都存')
+  assert.ok((page.match(/drafts\.save\(\)/g) || []).length >= 2, '打字、改回文字都存')
+  // 发出去的那句：主进程收下了才清输入框、清草稿（./send.mjs）
+  const sender = readFileSync(new URL('../../app/task/send.mjs', import.meta.url), 'utf8')
+  assert.match(sender, /drafts\.save\(\)/, '发出去那句收下了以后草稿也清')
   assert.match(page, /keepAtBottom\(els\.flow, \(\) => stick\)/)
 })
 
@@ -86,15 +105,16 @@ test('挂着没发的小签按伙伴存盘：重启挂回去，发出去或去�
   writeFileSync(fileB, 'x')
   const bot = { id: 'desk', name: '桌伴' }
   const one = createSession({ deps, newRunId: () => 'r1', bot })
-  one.feed({ type: 'drop', files: [fileA, fileB], skip: { [fileB]: 'big' } })
+  // 12-15 起拖进来什么都收（不再拦类型、大小）：拖放带的 skip 总是空的
+  one.feed({ type: 'drop', files: [fileA, fileB], skip: {} })
   const saved = join(botDir(root, 'desk'), '.sidemate', 'pending.json')
   assert.equal(existsSync(saved), true, '存在伙伴自己的文件夹里')
   // 别的伙伴不受影响
   assert.deepEqual(toTaskView(createSession({ deps, newRunId: () => 'r2', bot: { id: 'week', name: '周' } }).state()).tags, [])
-  // 重启：同一个伙伴的对话重新建起来，小签挂回去（收不下的那份照旧灰着）
+  // 重启：同一个伙伴的对话重新建起来，小签挂回去（都收下了，没有灰着的）
   const back = createSession({ deps, newRunId: () => 'r3', bot })
   const tags = toTaskView(back.state()).tags
-  assert.deepEqual(tags.map((tag) => [tag.name, tag.off]), [['买菜单.txt', false], ['请假条草稿.docx', true]])
+  assert.deepEqual(tags.map((tag) => [tag.name, tag.off]), [['买菜单.txt', false], ['请假条草稿.docx', false]])
   assert.equal(back.state().phase, 'ready')
   // 去掉一份：存的也跟着少；文件被删了：重启时丢掉
   back.feed({ type: 'remove', path: fileB })

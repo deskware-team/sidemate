@@ -11,3 +11,6 @@
   color: var(--ink, #22201c); text-transform: uppercase;
 }
 .code-boxes input.code-box:focus { outline: none; border-color: var(--ink, #22201c); box-shadow: 0 0 0 3px rgba(34, 32, 28, 0.08); }
+/* 「还差几位」：输了字没输满时写在下面那一行，输满了就没了（空的时候不占地方） */
+.code-remain { margin: 0; font-size: 12px; line-height: 18px; color: var(--note, #5f5a52); }
+.code-remain:empty { display: none; }

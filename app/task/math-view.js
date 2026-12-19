@@ -32,11 +32,23 @@ function drawn(node) {
 // 一个公式：行内是 span，单独一段是 div（居中）。
 // 先摆原样的字，库起来了再换成画好的式子；式子写错就留着原样。
 // trust: false：式子里不许带链接。throwOnError: false：出错也不抛，自己再拦一道。
+// 套得太深的式子不画，原样留着（12-17 x21 P2：\frac 套 140 层左右，排版时整个任务窗爆栈崩掉、自己重开；
+// 写进对话记录的话，一重开又画一遍）。正常公式套不到二三十层
+export const MATH_MAX_DEPTH = 40
+export function tooDeep(source, max = MATH_MAX_DEPTH) {
+  let depth = 0
+  for (const ch of String(source ?? '')) {
+    if (ch === '{') { depth += 1; if (depth > max) return true } else if (ch === '}' && depth > 0) depth -= 1
+  }
+  return false
+}
+
 export function mathEl(text, display) {
   const source = String(text ?? '')
   const wrap = document.createElement(display ? 'div' : 'span')
   wrap.className = display ? 'math math-block' : 'math math-inline'
   wrap.textContent = source
+  if (tooDeep(source)) return wrap
   void loadKatex().then((katex) => {
     const out = document.createElement(display ? 'div' : 'span')
     try {

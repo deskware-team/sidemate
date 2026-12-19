@@ -222,7 +222,8 @@ export function openTermsDialog({ text, needAgree = true }) {
     box.addEventListener('change', () => { ok.disabled = !box.checked })
     // 滚到底（或者全文本来就不用滚）才放开勾选
     const atEnd = () => {
-      if (doc.scrollTop + doc.clientHeight >= doc.scrollHeight - 4) { box.disabled = false; hint.hidden = true }
+      // 提示只是藏起来（还占位），不然弹窗矮一截，底下的勾和按钮跳上去
+      if (doc.scrollTop + doc.clientHeight >= doc.scrollHeight - 4) { box.disabled = false; hint.classList.add('gone') }
     }
     doc.addEventListener('scroll', atEnd)
     d.body.append(hint, check)
@@ -240,7 +241,7 @@ export function openCodeDialog({ submit }) {
     // 四个格子：四格都满了「用这个码」才亮
     const boxes = createCodeBoxes({ onEnter: () => go.click() })
     const msg = el('p', 'pass-msg')
-    d.body.append(el('p', 'pass-intro', t('firstRun.codeIntro')), boxes.el, msg, el('p', 'pass-note', t('firstRun.codeNote')))
+    d.body.append(el('p', 'pass-intro', t('firstRun.codeIntro')), boxes.el, boxes.hint, msg, el('p', 'pass-note', t('firstRun.codeNote')))
     const go = button(t('firstRun.codeUse'), 'btn dark', async () => {
       if (go.disabled || !boxes.value()) return
       go.disabled = true

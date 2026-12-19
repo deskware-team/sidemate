@@ -1,9 +1,10 @@
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, rmSync } from 'node:fs'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hasChoice, pickEffort } from './models.mjs'
 import { maskSecrets } from './secrets.mjs'
 import { reasonForDsh, statusOf } from '../task/codes.mjs'
+import { createToolCalls, wrotePath } from './tool-calls.mjs'
 import { writeAgentsGuide } from './agents-guide.mjs'
 import { failText, progressText } from './progress.mjs'
 import { phaseOfUpdate, createPhaseEmitter } from './phase.mjs'
@@ -20,8 +21,8 @@ import { docxTargets, fixDocxFonts } from './docx-fonts.mjs'
 import { previewInDaemon } from './preview.mjs'
 import { patchFiles } from './patches.mjs'
 export { patchFiles }
-import { fileBlocks, fileLink, presentedFiles } from './prompt-files.mjs'
-import { createPermissionDesk, permissionReason, permissionTarget } from './permission.mjs'
+import { fileLink, presentedFiles, promptBlocks } from './prompt-files.mjs'
+import { createPermissionDesk, contentSize, permissionReason, permissionTarget } from './permission.mjs'
 import { keyEnv, redact, routeOf, secretList } from './secrets.mjs'
 import { startSweep, sweepPending } from './temp-sweep.mjs'
 import { appPaths, appRoot } from '../paths.mjs'
@@ -194,7 +195,7 @@ export function dshLaunch(options) {
   // 用户装给别的 AI 工具用的东西就进不来。起进程前确保它存在，并写一份桌伴自己的 AGENTS.md。
   const agentsHome = join(home, 'agents')
   mkdirSync(agentsHome, { recursive: true })
-  writeAgentsGuide(agentsHome)
+  writeAgentsGuide(agentsHome, options.agentsNow) // agentsNow：说明里「今天」的日子，不给用当天（评测钉在评测集那天用）
   const env = {
     ...keptEnv(),
     PATH: scriptPath(layout.python),
@@ -232,7 +233,7 @@ export function dshLaunch(options) {
   // 算不出来就用原来那行。
   const acp = acpRoute() ?? { provider: options.steerProvider, model: options.steerModel }
   // 桌伴自己的几个小插件（插话、重试播报、逐字流、bot 范围）：写进用户目录下的 patches/，见 ./own-plugins.mjs
-  const { steer, retry, patches } = writeOwnPlugins({ home, payloadRoot: layout.root, steerConfig: { provider: acp?.provider, model: acp?.model } })
+  const { steer, retry, patches } = writeOwnPlugins({ home, payloadRoot: layout.root, steerConfig: { provider: acp?.provider, model: acp?.model }, readGate: { appRoots: [join(repo, 'app', 'skills')], tempRoot: temp }, retryPolicy: options.retryPolicy })
   return {
     command: options.node || layout.node,
     args: [layout.dsh, '--profile', 'acp', ...patchFiles().flatMap(file => ['--patch', file]), ...patches.flatMap(file => ['--patch', file])],
@@ -303,7 +304,6 @@ function startRun(options = {}) {
   let sessionId = options.sessionId
   let logPath = ''
   let dshHome = ''
-  const tools = {} // 这一轮每个工具调了几次（用量页「用到的工具」，app/usage/index.mjs）；搜索次数就是 web_search 那一项
   let lastFailure = null // dsh 最后那次模型请求失败：码、HTTP 状态、原文（重试插件从 turn/end 带来的）
   let failureWaiter = null // 等那一行的人
   let lastConfigOptions = null // 这个会话最近一次的模型选项（热加载完了 dsh 会报一声）
@@ -313,8 +313,8 @@ function startRun(options = {}) {
   // 模型这一轮正在说的这一段话：每开始用一次工具（tool_call）就收住，当一个独立的
   // 气泡发出去；收场时最后一段（没有工具调用就是全部）也照这么发。
   let replyText = ''
-  // 工具调用编号 → 工具名：工具失败时要说出是哪个工具没调通
-  const toolNames = new Map()
+  // 工具调用编号 → 工具名、这一轮每个工具调了几次：都在 ./tool-calls.mjs 里
+  const { toolNames, tools, call } = createToolCalls()
   let daemon = null
   let release = null
   let offSink = null
@@ -399,12 +399,12 @@ function startRun(options = {}) {
     return daemon.request(method, params)
   }
 
-  // 权限申请那张桌：申请收下，用户点了再回（逻辑在 ./permission.mjs）
+  // 权限申请那张桌：申请收下，用户点了再回（逻辑在 ./permission.mjs）；后台跑的那一期（background）当场拒
   const perms = createPermissionDesk({
     send,
     writeLog,
     workspace: options.workspace,
-    news,
+    news, deny: options.background === true, allow: options.background === true ? options.allow : null,
     onAsk: (info) => emit({ type: 'permission', ...info }),
   })
 
@@ -445,7 +445,7 @@ function startRun(options = {}) {
           const { detail: _detail, ...said } = failure
           emit({ type: 'error', ...said, raw: said.raw || '' })
         }
-        endEvent = emit({ type: 'end', status, ...(note ? { note } : {}) })
+        endEvent = emit({ type: 'end', status, ...(note ? { note } : {}), ...(perms.denied.length ? { denied: perms.denied } : {}) })
       } catch (error) {
         writeLog(error?.message || 'finish')
         if (!endEvent) endEvent = emit({ type: 'end', status: 'error' })
@@ -520,11 +520,9 @@ function startRun(options = {}) {
       emit({ type: 'config-options', options: lastConfigOptions })
       return
     }
-    if (update.sessionUpdate === 'agent_thought_chunk') {
-      writeLog(`thought ${(update.content?.text || '').length}`)
-      return
-    }
+    if (update.sessionUpdate === 'agent_thought_chunk') return void writeLog(`thought ${(update.content?.text || '').length}`)
     if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
+      if (live.newMessage(update.messageId, replyText)) replyText = '' // 换了一条模型消息：前一条定格、新的另起
       replyText += update.content.text || ''
       live.settle(update.content.text || '')
       return
@@ -543,14 +541,12 @@ function startRun(options = {}) {
       // 然后换新气泡；新闻那一轮不发（cut 里看）
       live.cut(replyText)
       replyText = ''
-      if (update.title) tools[update.title] = (tools[update.title] || 0) + 1
       // 模型交稿了：这几份是成品（卡上写「文件生成」）
       if (update.title === 'present') {
         const files = presentedFiles(update.rawInput)
         if (files.length) emit({ type: 'present', files })
       }
-      // 工具调用次数：壳那边要数模型到底动没动手
-      if (update.toolCallId) toolNames.set(update.toolCallId, { name: update.title || '', input: update.rawInput })
+      call(update)
       emit({ type: 'tool-call', name: update.title || '' })
     } else if (update.sessionUpdate === 'tool_call_update') {
       // 工具调用失败：说一句，别让模型自己降级成「我只能看工作区」
@@ -559,13 +555,16 @@ function startRun(options = {}) {
         // dsh 回给模型的那句错（记日志用，截短、去掉密钥）
         const error = redact(failText(update), secrets).slice(0, 300)
         emit({ type: 'tool-failed', name: one ? one.name : '', input: one ? one.input : null, error })
+      } else if (update.status === 'completed') {
+        const path = wrotePath(toolNames.get(update.toolCallId)) // 写文件的那一步做完了：写的是哪个（./tool-calls.mjs）
+        if (path) emit({ type: 'wrote', path })
       }
     }
     const text = redact(progressText(update), secrets)
     if (text) emit({ type: 'progress', text })
   }
 
-  // dsh 问一声要权限：不自动拒，转给任务窗，用户点了再回（新闻那一轮直接拒）
+  // dsh 问一声要权限：不自动拒，转给任务窗，用户点了再回（新闻那一轮、后台跑的那一期直接拒）
   const onPermission = (message, params) => {
     const toolCallId = params?.toolCall?.toolCallId ?? ''
     const one = toolNames.get(toolCallId)
@@ -577,7 +576,7 @@ function startRun(options = {}) {
       toolCallId,
       tool: one?.name || '',
       target: permissionTarget(one?.input),
-      justification: permissionReason(one?.input),
+      justification: permissionReason(one?.input), size: contentSize(one?.input),
       workdir: typeof one?.input?.workdir === 'string' ? one.input.workdir : '',
     })
   }
@@ -805,9 +804,8 @@ function startRun(options = {}) {
       // dsh 每重试一次就往播报文件里写一行，桌伴照着出等待行。
       pulse.prompt()
       try {
-        // 这一轮给模型的话：正文 + 用户给的文件（资源链接；看图的模型再带上图片本身）
-        const prompt = [{ type: 'text', text: options.prompt }]
-        for (const one of fileBlocks(options.workspace, options.files, { images: images && options.vision === true })) prompt.push(one)
+        // 这一轮给模型的话：正文 + 用户给的文件（正文太长就存成文件，让模型读）
+        const prompt = promptBlocks(options.workspace, options.prompt, options.files, { images: images && options.vision === true })
         const result = await daemon.prompt(sessionId, { prompt })
         if (settled) return
         // 模型拒答（内容安全审核拦下）：照做完收场，带 note 让任务窗说一句，不当出错

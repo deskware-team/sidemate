@@ -6,7 +6,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { after } from 'node:test'
-import { fileBlocks, fileLink, presentedFiles } from '../../app/dsh/prompt-files.mjs'
+import { fileBlocks, fileLink, presentedFiles, promptBlocks } from '../../app/dsh/prompt-files.mjs'
 
 const roots = []
 
@@ -59,4 +59,22 @@ test('读不出的文件只给链接：图片内容块读不出来就不给', ()
   const ws = scratch('sidemate-nofile-')
   const blocks = fileBlocks(ws, [{ path: join(ws, '没有.png') }], { images: true })
   assert.deepEqual(blocks.map((one) => one.type), ['resource_link'])
+})
+
+test('正文太长就存成文件：模型读到的是那句话加一个文件链接', () => {
+  const ws = scratch('sidemate-long-')
+  const short = promptBlocks(ws, '今天帮我把材料整理一下', [])
+  assert.deepEqual(short, [{ type: 'text', text: '今天帮我把材料整理一下' }])
+  // 12,000 字以内不存文件
+  assert.deepEqual(promptBlocks(ws, '中'.repeat(11999), []), [{ type: 'text', text: '中'.repeat(11999) }])
+  // 4.5 万字那句：跟 dsh 加的规矩、压缩摘要一起超了服务那边一条消息的上限
+  const blocks = promptBlocks(ws, '中'.repeat(45096), [])
+  assert.equal(blocks.length, 2)
+  assert.equal(blocks[0].type, 'text')
+  assert.ok(blocks[0].text.includes('存成文件'), blocks[0].text)
+  assert.ok(blocks[0].text.includes('1 行'), '告诉它文件一共多少行')
+  assert.ok(blocks[0].text.includes('最后一行为止'), '要求它读到最后一行为止')
+  assert.equal(blocks[1].type, 'resource_link')
+  assert.ok(blocks[1].name.startsWith('.sidemate/work/'), blocks[1].name)
+  assert.ok(existsSync(join(ws, blocks[1].name)), '存出来的文件在')
 })

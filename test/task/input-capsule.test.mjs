@@ -16,5 +16,5 @@ test('胶囊里按下鼠标：展开着、不是点在文字框上，右键哪�
 })
 
 test('文字框失焦：整个窗口没焦点（切去别的程序）时不收；页面里点了别处、又没字才收', () => {
-  assert.match(page, /els\.input\.addEventListener\('blur', \(\) => \{\s*if \(!document\.hasFocus\(\)\) return\s*if \(inputOpen && !els\.input\.value\.trim\(\)\) setInputOpen\(false\)/)
+  assert.match(page, /els\.input\.addEventListener\('blur', \(\) => \{\s*if \(!document\.hasFocus\(\)\) return\s*if \(inputOpen && isBlank\(els\.input\.value\)\) setInputOpen\(false\)/)
 })

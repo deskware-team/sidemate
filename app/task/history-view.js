@@ -61,14 +61,10 @@ export function createHistoryView({ where, panel, list, open }) {
     seg.append(btn)
     return btn
   })
-  // 只看一个新闻主题时（右键「更多」带过来的）：一个小签「只看 某某 ×」，点 × 回到全部新闻
-  const topicChip = el('button', 'aptopic')
-  topicChip.type = 'button'
-  topicChip.hidden = true
   const hint = el('div', 'aphint')
   hint.hidden = true
   const listEl = el('div', 'aplist')
-  top.append(pageSearchWrap, seg, topicChip, hint)
+  top.append(pageSearchWrap, seg, hint)
   page.append(head, top, listEl)
   panel.append(page)
 
@@ -82,7 +78,6 @@ export function createHistoryView({ where, panel, list, open }) {
   let pageOn = false
   let pageQuery = ''
   let pageKind = ''
-  let pageTopic = ''
   let pageItems = []
   let pageSeq = 0
   let pageTimer = 0
@@ -192,10 +187,9 @@ export function createHistoryView({ where, panel, list, open }) {
   async function fetchPage() {
     const mine = ++pageSeq
     let data = null
-    try { data = await list(listParams({ query: pageQuery, kind: pageKind, topic: pageTopic })) } catch { data = null }
+    try { data = await list(listParams({ query: pageQuery, kind: pageKind })) } catch { data = null }
     if (mine !== pageSeq || !pageOn) return
     pageItems = Array.isArray(data?.items) ? data.items : []
-    setTopicChip()
     renderPage()
   }
 
@@ -203,22 +197,12 @@ export function createHistoryView({ where, panel, list, open }) {
     for (const btn of segButtons) btn.classList.toggle('on', btn.dataset.kind === pageKind)
   }
 
-  // 「只看 某某 ×」那个小签：名字取这个主题最新那一期的名字
-  function setTopicChip() {
-    const name = pageItems.find((one) => one && one.topicId === pageTopic)?.topicName || ''
-    topicChip.hidden = !pageTopic
-    topicChip.textContent = pageTopic ? t('history.onlyTopic', { name: name || pageTopic }) : ''
-    topicChip.title = t('history.allTopics')
-  }
-
-  // page：{ kind, topic }，右键「更多」带着筛新闻、只看那个主题；不带就是全部
-  function openPage(opts = {}) {
+  // 整页从「全部」开
+  function openPage() {
     pageOn = true
     page.hidden = false
     pageQuery = ''
-    pageKind = opts.kind === 'news' || opts.kind === 'task' ? opts.kind : ''
-    pageTopic = pageKind === 'news' && opts.topic ? String(opts.topic) : ''
-    topicChip.hidden = true
+    pageKind = ''
     pageSearch.value = ''
     pageItems = []
     hint.hidden = true
@@ -270,11 +254,6 @@ export function createHistoryView({ where, panel, list, open }) {
     closeMenu()
     openPage()
   })
-  topicChip.addEventListener('click', () => {
-    pageTopic = ''
-    topicChip.hidden = true
-    void fetchPage()
-  })
   back.addEventListener('click', closePage)
   pageSearch.addEventListener('input', () => {
     pageQuery = pageSearch.value
@@ -290,8 +269,6 @@ export function createHistoryView({ where, panel, list, open }) {
     btn.addEventListener('click', () => {
       if (pageKind === btn.dataset.kind) return
       pageKind = btn.dataset.kind
-      pageTopic = ''
-      topicChip.hidden = true
       hint.hidden = true
       setSeg()
       void fetchPage()

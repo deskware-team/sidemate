@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { basename, extname, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { parkText, parkedPrompt, tooLongForMessage, lineCount, tailOf } from './long-prompt.mjs'
 
 // ACP 认的图片类型就这几种（app 那头也只放这几种）
 const IMAGE_MIME = new Map([
@@ -54,4 +55,15 @@ export function fileBlocks(workspace, files, { images = false } = {}) {
     }
   }
   return blocks
+}
+
+// 这一轮给模型的话：正文 + 用户给的文件（资源链接；看图的模型再带上图片本身）。
+// 正文太长就存成文件：跟 dsh 加的规矩、压缩摘要一起超了服务那边一条消息的上限，
+// 存文件之前那句发过去，服务会回 400「这一句太长了」（用户没变，是我们自己拼长的）
+export function promptBlocks(workspace, text, files, { images = false } = {}) {
+  const parked = tooLongForMessage(text) ? parkText(workspace, text) : null
+  // 存成文件以后告诉它一共多少行、读到最后一行为止，并把末尾几百字摆出来（要求常常写在最后）
+  const body = parked ? parkedPrompt(parked, { lines: lineCount(text), tail: tailOf(text) }) : text
+  const list = parked ? [...(Array.isArray(files) ? files : []), { path: parked }] : files
+  return [{ type: 'text', text: body }, ...fileBlocks(workspace, list, { images })]
 }

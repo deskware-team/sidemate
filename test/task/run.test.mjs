@@ -38,7 +38,6 @@ function harness(over = {}) {
       : (choice) => (over.noModel
         ? { ok: false, reason: 'key', code: 'Si101', stop: 'noKey', vars: { vendor: 'DeepSeek' }, message: '还没填 DeepSeek 的密钥' }
         : { ok: true, apiKey: 'test-key', env: { SIDEMATE_KEY_TEST: 'v' }, patchTexts: ['routes'], model: { value: 'deepseek/chat', effort: null }, vendor: '测试通道' }),
-    extensions: ['.docx', '.xlsx', '.pptx', '.pdf', '.csv', '.md', '.txt'],
     // 中途加材料（接着说时贴的）：跟开工那一遍一样拷进工作区（假的：同名拷到工作区根，但真拷文件）
     copyMaterials: over.copyMaterials
       ? (input) => over.copyMaterials(input, seen)
@@ -85,6 +84,7 @@ function harness(over = {}) {
       : (dir) => { seen.clear.push(dir) },
     // 现在的模型看不看得了图（不给就当不知道：不带「看不了图」那一句）
     ...(over.visionOf ? { visionOf: over.visionOf } : {}),
+    ...(over.probeKey ? { probeKey: over.probeKey } : {}),
     runTask: (options) => {
       const handle = (over.runTask || defaultRun)(options, seen, { disk, doneRun })
       seen.run.push(options)
@@ -215,6 +215,30 @@ test('b 网络错了给人话、能重来；重来换 runId、还是同一个工
   assert.equal(h.seen.prepare.length, 1)
 })
 
+test('b2 出错以后不点「重试」、直接说下一句：还是原来那段会话', async () => {
+  let calls = 0
+  const h = harness({
+    runTask: (options, seen, kit) => {
+      calls += 1
+      if (calls === 1) {
+        options.onEvent({ type: 'error', taskId: options.taskId, at: 5, reason: 'network', message: '没干成：连不上模型那边' })
+        return { sessionId: 's1', cancel() {}, done: Promise.resolve(kit.doneRun(options, 'error')) }
+      }
+      options.onEvent({ type: 'reply', taskId: options.taskId, at: 2, text: '接着说' })
+      return { sessionId: 's1', cancel() {}, done: Promise.resolve(kit.doneRun(options, 'done')) }
+    },
+  })
+  h.runner.act({ type: 'send', text: '先说一条规矩' })
+  await settled(h.runner, 'error')
+  // 用户没点「重试」，直接说下一句
+  h.runner.act({ type: 'send', text: '接着说' })
+  await settled(h.runner, 'done')
+  assert.equal(h.seen.run.length, 2)
+  assert.equal(h.seen.run[1].sessionId, 's1', '还是原来那段会话：前面的规矩、暗号都还在')
+  assert.equal(h.seen.run[1].workspace, h.seen.run[0].workspace, '还在同一个工作区')
+  assert.equal(h.seen.run[1].prompt, '接着说')
+})
+
 test('c 准备中停下立刻停、一次都不起 dsh；跑起来再停调 handle.cancel', async () => {
   let release
   const gate = new Promise((done) => { release = done })
@@ -266,6 +290,29 @@ test('c2 设置变化把这一轮中断的：说改了模型设置，点「继�
   assert.equal(h.seen.run[1].sessionId, 's1')
 })
 
+test('c3 跟默认模型跑的（没选模型）：inUse 认得出实际用的那个，删它只中断这一条（12-15 x7a）', async () => {
+  const h = harness({
+    model: () => ({ ok: true, apiKey: '', env: {}, patchTexts: [], model: { value: 'c-a/m1', effort: null }, entry: 'c-a', modelId: 'm1', vendor: '本机假模型' }),
+    runTask: (options) => {
+      let settle = null
+      return {
+        sessionId: 's1',
+        cancel(note = '') { settle({ type: 'end', taskId: options.taskId, at: 9, status: 'cancelled', note }) },
+        done: new Promise((resolve) => { settle = resolve }),
+      }
+    },
+  })
+  h.runner.act({ type: 'send', text: '干活' })
+  await until(() => h.seen.handles.length === 1)
+  await until(() => h.runner.view().phase === 'working')
+  assert.deepEqual(h.runner.inUse(), ['c-a/m1'])
+  assert.equal(h.runner.interrupt(['c-b/m9']), 0, '删的不是它：不动')
+  assert.equal(h.runner.interrupt(['c-a/m1']), 1)
+  await settled(h.runner, 'stopped')
+  assert.ok(h.runner.view().flow.some((one) => one.text === copy('St609')))
+  assert.deepEqual(h.runner.inUse(), [], '停了就不算在用')
+})
+
 test('d 只聊天：也建自己的任务文件夹、收下清场', async () => {
   const h = harness()
   h.runner.act({ type: 'send', text: '讲个笑话' })
@@ -280,6 +327,17 @@ test('d 只聊天：也建自己的任务文件夹、收下清场', async () => 
   assert.equal(h.runner.view().phase, 'empty')
   await until(() => h.seen.clear.length === 1) // 收下排队：上一轮退完才清
   assert.deepEqual(h.seen.clear, [h.ws])
+})
+
+test('d2 只有空白、零宽字符：算没发出去，不开轮', async () => {
+  const h = harness()
+  h.runner.act({ type: 'send', text: '  \u200b\ufeff ' })
+  await delay(50)
+  assert.equal(h.seen.run.length, 0, '没发出去就不该起 dsh')
+  assert.equal(h.runner.view().phase, 'empty')
+  h.runner.act({ type: 'send', text: '真有事' })
+  await settled(h.runner, 'done')
+  assert.equal(h.seen.run.length, 1)
 })
 
 test('e 前台出错也不弹通知；不在前台才喂一次 error', async () => {
@@ -341,7 +399,7 @@ test('h 小岛拖过来的文件不分左右：都当文件挂上（老的 cell 
   assert.deepEqual(view.tags.map((tag) => [tag.name, 'role' in tag]), [['周报 范本.docx', false], ['数据.docx', false]])
 })
 
-test('i 原件不盯了：收尾不说原件被改；用户给的文件拷不进来（被 Word 占着）才停工（Si803）', async () => {
+test('i 原件不盯了：收尾不说原件被改；拷文件时抛 EBUSY（被 Word 占着）不再单说「文件被锁定」，算「任务进程错误」（Si901），只给「重试」', async () => {
 
   const plain = harness({
     runTask: (options, seen, kit) => {
@@ -358,19 +416,25 @@ test('i 原件不盯了：收尾不说原件被改；用户给的文件拷不进
   assert.equal(v.bottom.cards.length, 1, '产出照给')
   assert.equal(v.bottom.cards[0].path, join(plain.ws, '周报.md'))
   assert.equal(plain.seen.log.some(([event]) => event === 'error-code'), false)
-  // 拷用户给的文件时正被 Word 占着：停工（Si803）
-  const locked = harness({
-    prepareTask: () => {
-      throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY', path: 'C:/材料/甲.docx' })
-    },
-  })
-  const one = locked.write(join(locked.root, '甲.docx'), 'x')
-  locked.runner.drop([one])
-  locked.runner.act({ type: 'send', text: '干活' })
-  await settled(locked.runner, 'error')
-  v = locked.runner.view()
-  assert.equal(v.flow[v.flow.length - 1].text, copy('stops.locked', { name: '甲.docx' }))
-  assert.deepEqual([v.banner.level, v.banner.code], ['block', 'Si803'])
+  // 拷用户给的文件时正被 Word 占着（work() 里抛 EBUSY / EPERM）：12-15 起走 'other'，说「任务进程错误」
+  for (const code of ['EBUSY', 'EPERM']) {
+    const locked = harness({
+      prepareTask: () => {
+        throw Object.assign(new Error(`${code}: resource busy or locked`), { code, path: 'C:/材料/甲.docx' })
+      },
+    })
+    const one = locked.write(join(locked.root, '甲.docx'), 'x')
+    locked.runner.drop([one])
+    locked.runner.act({ type: 'send', text: '干活' })
+    await settled(locked.runner, 'error')
+    v = locked.runner.view()
+    const last = v.flow[v.flow.length - 1]
+    assert.equal(last.text, copy('stops.crash'), code)
+    assert.equal(last.text, '任务进程错误')
+    assert.deepEqual([v.banner.level, v.banner.code], ['block', 'Si901'], code)
+    assert.deepEqual(last.buttons.map((b) => b.action), ['retry'], code)
+    assert.equal(v.banner.text.includes('文件被锁定'), false)
+  }
 })
 
 test('j 文件夹拖进来不记最近、在里面开干了才记；recent 只认列表里的；打开只认视图里出现过的路径', async () => {
@@ -383,7 +447,8 @@ test('j 文件夹拖进来不记最近、在里面开干了才记；recent 只�
   h.runner.drop([folder])
   let v = h.runner.view()
   assert.equal(v.top.path.title, folder)
-  assert.equal(v.tags.length, 2)
+  // 第一层什么类型都收（12-15 起不限类型，图也在）；点开头的不收
+  assert.deepEqual(v.tags.map((tag) => tag.name).sort(), ['图.png', '甲.docx', '笔记.txt'].sort())
   // 只拖进来：不记（拖错了的文件夹不会留在右键「最近」里）
   assert.equal(h.seen.recent.length, 0)
   h.runner.act({ type: 'send', text: '整理一下' })
@@ -401,18 +466,42 @@ test('j 文件夹拖进来不记最近、在里面开干了才记；recent 只�
   assert.equal(h.seen.open, null)
 })
 
-test('k 模型算不通一上来就说，不拷文件', async () => {
+test('k 模型算不通一上来就说，不拷文件：没填密钥跟密钥不对一样说「密钥无效」（不带厂商名），只给「设置」', async () => {
   const noKey = harness({ noModel: true })
   noKey.runner.act({ type: 'send', text: '干活' })
   await settled(noKey.runner, 'error')
   let v = noKey.runner.view()
-  assert.equal(v.flow[v.flow.length - 1].text, 'DeepSeek 密钥未填写')
+  assert.equal(v.flow[v.flow.length - 1].text, copy('stops.keyBroken'))
+  assert.equal(v.flow[v.flow.length - 1].text, '密钥无效')
   assert.equal(v.banner.code, 'Si101')
-  assert.deepEqual(v.flow[v.flow.length - 1].buttons.map((b) => b.action), ['settings', 'retry'])
+  assert.deepEqual(v.flow[v.flow.length - 1].buttons.map((b) => [b.action, b.label]), [['settings', '设置']])
   assert.equal(noKey.seen.run.length, 0)
   assert.equal(noKey.seen.prepare.length, 0)
 })
 
+test('k1b DeepSeek 官方线路报连不上（TRANSPORT）：拿钥匙核一下，回 401 就说「密钥无效」+「设置」；核下来不是钥匙的照旧说连不上（12-16 x9z）', async () => {
+  const failing = (options) => {
+    let settle = null
+    setTimeout(() => {
+      options.onEvent({ type: 'error', taskId: options.taskId, at: 2, reason: 'network', detail: 'DeepSeek Messages transport failed', raw: 'DeepSeek Messages transport failed', dshCode: 'TRANSPORT', status: 0, route: 'deepseek' }) // 照真程序的样子：码在 dshCode（app/dsh/index.mjs 的 failureOf），12-16 x9c
+      settle({ type: 'end', taskId: options.taskId, at: 3, status: 'error' })
+    }, 5)
+    return { sessionId: 's1', cancel() {}, done: new Promise((resolve) => { settle = resolve }) }
+  }
+  const deepseek = () => ({ ok: true, apiKey: 'sk-test-0000', env: {}, patchTexts: [], model: { value: 'deepseek-official/deepseek-flash', effort: null }, entry: 'deepseek', modelId: 'deepseek-flash', vendor: 'DeepSeek', route: 'deepseek' })
+  const asked = []
+  const bad = harness({ model: deepseek, runTask: failing, probeKey: async (key) => { asked.push(key); return { ok: false, kind: 'key', raw: 'Authentication Fails' } } })
+  bad.runner.act({ type: 'send', text: '接着写' })
+  await settled(bad.runner, 'error')
+  assert.deepEqual(asked, ['sk-test-0000'], '拿这一轮的钥匙核')
+  const v = bad.runner.view()
+  assert.equal(v.flow.at(-1).text, '密钥无效')
+  assert.deepEqual(v.flow.at(-1).buttons.map((b) => b.action), ['settings'])
+  const net = harness({ model: deepseek, runTask: failing, probeKey: async () => ({ ok: false, kind: 'network' }) })
+  net.runner.act({ type: 'send', text: '接着写' })
+  await settled(net.runner, 'error')
+  assert.equal(net.runner.view().flow.at(-1).text, '模型服务暂不可用', '真连不上：照旧')
+})
 test('k2 模型算不通：照它给的码和停工那句说，不 prepare 不 runTask', async () => {
   const h = harness({
     model: () => ({ ok: false, reason: 'missing', code: 'Si103', stop: 'missing', message: '模型不可用' }),
@@ -422,9 +511,9 @@ test('k2 模型算不通：照它给的码和停工那句说，不 prepare 不 r
   const v = h.runner.view()
   assert.equal(v.flow[v.flow.length - 1].text, '模型不可用')
   assert.equal(v.banner.code, 'Si103')
-  // 清单里找不到这个模型：给「去设置」，再给「重试」
-  assert.deepEqual(v.flow[v.flow.length - 1].buttons.map((b) => b.action), ['settings', 'retry'])
-  assert.equal(v.banner.buttons[0].action, 'settings')
+  // 清单里找不到这个模型：只给「设置」（12-15 审，不再带「重试」）
+  assert.deepEqual(v.flow[v.flow.length - 1].buttons.map((b) => [b.action, b.label]), [['settings', '设置']])
+  assert.deepEqual(v.banner.buttons.map((b) => b.action), ['settings'])
   assert.equal(h.seen.run.length, 0)
   assert.equal(h.seen.prepare.length, 0)
 })
@@ -660,34 +749,10 @@ test('s1 开新任务后不留「收好了」那一行，上一个任务的成�
   h.runner.act({ type: 'send', text: '写周报' })
   await settled(h.runner, 'done')
   const output = h.runner.view().bottom.cards[0].path
-  h.runner.opened({ fresh: true })
+  h.runner.act({ type: 'new' })
   assert.deepEqual(h.runner.view().flow, [])
   h.runner.act({ type: 'open-settled' })
   assert.equal(h.seen.open ?? null, null, dirname(output))
-})
-
-test('s2 最近的任务只打开扫到的产出目录，不开新任务；全部任务和白名单也受限', () => {
-  const h = harness()
-  const task = join(h.root, '桌伴', 'tasks', '20261105000000')
-  const out = task
-  h.write(join(out, '周报.docx'), 'x')
-  // 标题从那条对话记录里取（不看文件夹名）
-  h.write(join(task, '.sidemate', 'conversation.json'), JSON.stringify({ title: '写周报' }))
-  const listed = h.runner.view().top.recent
-  assert.deepEqual(listed.tasks, [{ dir: out, name: '11-05 写周报' }])
-  assert.equal(listed.allTasks, join(h.root, '桌伴', 'tasks'))
-  assert.equal(h.seen.run.length, 0)
-  h.runner.act({ type: 'open-recent', dir: out })
-  assert.deepEqual(h.seen.open, { path: out, reveal: false })
-  assert.equal(h.seen.run.length, 0)
-  h.seen.open = null
-  h.runner.act({ type: 'open-recent', dir: join(h.root, '桌伴', 'tasks', '别处') })
-  assert.equal(h.seen.open, null)
-  h.runner.act({ type: 'all-tasks', dir: listed.allTasks })
-  assert.deepEqual(h.seen.open, { path: listed.allTasks, reveal: false })
-  h.seen.open = null
-  h.runner.act({ type: 'all-tasks', dir: join(h.root, '别处') })
-  assert.equal(h.seen.open, null)
 })
 
 test('s69a 模型把周报写进任务文件夹根目录：出一张卡、留在原地', async () => {
@@ -995,9 +1060,9 @@ test('打开历史：干活中也能开，这一轮在后台照干、不被打�
   // 历史记录存在任务自己的文件夹里（.sidemate\conversation.json）
   const old = join(h.root, '桌伴', 'tasks', '20261101000000')
   mkdirSync(old, { recursive: true })
-  const id = h.history.start({ workspace: old, prompt: '以前的一次' })
+  const id = h.history.start({ workspace: old, prompt: '以前的一次', open: { at: Date.now(), runId: 'r0' } })
   assert.deepEqual(h.runner.openHistory(id), { ok: true })
-  assert.equal(h.runner.view().phase, 'done', '看的是那条历史')
+  assert.equal(h.runner.view().phase, 'stopped', '看的是那条历史（记录里留着「这一轮开工了」的记号：那一轮没收场，上次没做完）')
   assert.equal(h.seen.handles[0].cancelled, undefined, '后台那轮没被停')
   assert.equal(h.runner.busy(), true)
 })
@@ -1010,12 +1075,12 @@ test('打开历史：工作区不在了只读，发一句提醒重开', async ()
   const folder = join(h.root, '桌伴', 'tasks', '20261101000000')
   const gone = join(h.root, '桌伴', 'tasks', '20261101000001')
   mkdirSync(folder, { recursive: true })
-  const id = h.history.start({ workspace: folder, prompt: '聊聊' })
+  const id = h.history.start({ workspace: folder, prompt: '聊聊', open: { at: Date.now(), runId: 'r0' } })
   h.history.setResume(id, { place: { kind: 'files', dir: gone }, workspace: gone, copied: [] })
   // 先换去一条空的，再从历史里打开它（正看着的那条再点一次不重开）
   h.runner.feed({ type: 'new' })
   assert.deepEqual(h.runner.openHistory(id), { ok: true })
-  assert.equal(h.runner.view().phase, 'done')
+  assert.equal(h.runner.view().phase, 'stopped', '记录里留着「这一轮开工了」的记号：那一轮没收场')
 
   h.runner.act({ type: 'send', text: '接着说' })
   await settled(h.runner, 'done')
@@ -1167,13 +1232,29 @@ test('贴的图、贴的长文字：存成文件、加材料、小签带第二�
   // 一次贴多张：多个小签
   h.runner.pasteImages([{ bytes: new Uint8Array(png), mime: 'image/png' }])
   assert.equal(h.runner.view().tags.length, 3)
-  // 存不上的（格式不对）：输入框上方一行提示（Si702），不加小签
-  h.runner.pasteImages([{ bytes: new Uint8Array(Buffer.from('不是图')), mime: 'image/gif' }])
-  assert.equal(h.runner.view().tags.length, 3)
-  assert.deepEqual(h.runner.view().banner, { level: 'notice', text: '图片格式不支持', code: 'Si702', raw: '', buttons: [] })
-  // 点 × 收起
-  h.runner.act({ type: 'dismiss' })
+  // 不认的格式（gif）：12-15 起不拦，照 MIME 存成普通文件挂上（不当图片），输入框上方什么都不说
+  h.runner.pasteImages([{ bytes: new Uint8Array(Buffer.from('GIF89a')), mime: 'image/gif' }])
+  const gif = h.runner.view().tags.at(-1)
+  assert.equal(h.runner.view().tags.length, 4)
+  assert.match(gif.name, /^贴的图-\d+\.gif$/)
+  assert.equal(gif.kind, '')
   assert.equal(h.runner.view().banner, null)
+  assert.equal(readFileSync(gif.path, 'utf8'), 'GIF89a')
+  // 空的：什么都不挂、什么都不说
+  h.runner.pasteImages([{ bytes: new Uint8Array(0), mime: 'image/png' }])
+  assert.equal(h.runner.view().tags.length, 4)
+  assert.equal(h.runner.view().banner, null)
+})
+
+test('贴的图一张都没存上（空的）：什么都不发，也不说（不再有「粘贴失败」）', () => {
+  const h = harness()
+  const views = h.seen.views.length
+  h.runner.pasteImages([{ bytes: new Uint8Array(0), mime: 'image/png' }, { bytes: new Uint8Array(0), mime: 'image/gif' }])
+  const v = h.runner.view()
+  assert.equal(v.phase, 'empty')
+  assert.deepEqual(v.tags, [])
+  assert.equal(v.banner, null)
+  assert.equal(h.seen.views.length, views, '没发 paste 事件，界面不重画')
 })
 
 // 改回文字：取回原文、删掉文件、去掉小签；只认 桌伴/贴的 里的 贴的文字-数字.md
@@ -1306,19 +1387,22 @@ test('工具失败（不管是哪个工具）：对话里都不出那一行，�
   assert.equal(logged[0].error, 'Error: old_string matched 2 times')
 })
 
-test('外部工具服务的配置 dsh 不认：说一行灰字，这一轮照跑', async () => {
-  const h = harness({
-    runTask: (options, seen, kit) => {
-      options.onEvent({ type: 'mcp-config-failed', taskId: options.taskId, at: 1 })
-      return { sessionId: 's1', cancel() { this.cancelled = true }, done: Promise.resolve(kit.doneRun(options, 'done')) }
-    },
-  })
-  h.runner.act({ type: 'send', text: '查一下铅笔的库存' })
-  await settled(h.runner, 'done')
-  const v = h.runner.view()
-  const note = v.flow.find((one) => one.kind === 'note')
-  assert.ok(note, '要有一行灰字')
-  assert.equal(note.text, copy('St411'))
+test('外部工具服务的配置 dsh 不认（工具、浏览器没接上）：对话里不说（St411 / St413 删了），只记日志 mcp-config-failed，这一轮照跑', async () => {
+  for (const dropped of [undefined, 'browser']) {
+    const h = harness({
+      runTask: (options, seen, kit) => {
+        options.onEvent({ type: 'mcp-config-failed', taskId: options.taskId, at: 1, ...(dropped ? { dropped } : {}) })
+        return { sessionId: 's1', cancel() { this.cancelled = true }, done: Promise.resolve(kit.doneRun(options, 'done')) }
+      },
+    })
+    h.runner.act({ type: 'send', text: '查一下铅笔的库存' })
+    await settled(h.runner, 'done')
+    const v = h.runner.view()
+    assert.equal(v.flow.some((one) => one.kind === 'note'), false, '不出灰字')
+    const logged = h.seen.log.filter(([event]) => event === 'mcp-config-failed').map(([, data]) => data)
+    assert.equal(logged.length, 1)
+    assert.equal(logged[0].dropped, dropped || '')
+  }
 })
 
 test('11-28 e2e：模型看不了图时，任务第一句前面悄悄说一声，接着说不再重复；看得了图就不说', async () => {

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { restoreState, restoreTask } from '../../app/task/history-open.mjs'
 import { reduceTask, toTaskView } from '../../app/task/state.mjs'
+import { t } from '../../app/copy/copy.mjs'
 
 const WS = 'C:/桌伴/任务/2026-11-11-写周报'
 const OUT = WS
@@ -95,7 +96,7 @@ test('restoreState：一来一回重画，产出卡跟在最后那轮后面，ph
   assert.equal(state.round, 2)
   assert.equal(state.seq, 1)
   assert.deepEqual(state.place, { kind: 'files', dir: WS })
-  assert.deepEqual(state.files, [{ path: 'C:/材料/甲.docx', name: '甲.docx' }])
+  assert.deepEqual(state.files, [{ path: 'C:/材料/甲.docx', name: '甲.docx', sent: true }])
   assert.deepEqual(state.model, { entry: '快', model: 'deepseek/chat', effort: 'low' })
   assert.equal(state.startedAt, 100)
   assert.equal(state.foreground, false)
@@ -103,20 +104,21 @@ test('restoreState：一来一回重画，产出卡跟在最后那轮后面，ph
 })
 
 test('restoreState：要留着的灰字挂回原来那句话后面，照样是灰字 / 淡字、不带按钮；越界的收到头尾，坏的跳过（12-10 r5 P3-6）', () => {
+  // 「照你放行过的」「已经拦下了」那几行 12-15 起不再记；老记录里留着的淡字照样画回来
   const state = restoreState(record({
     notes: [
-      { text: '照你放行过的：往「outbox」里改文件', quiet: true, after: 2 },
-      { text: '桌伴自己的记录不让改，已经拦下了', quiet: true, after: 2 },
-      { text: '你让我停下了，点「继续」接着做', after: 4 },
+      { text: '一行淡字', quiet: true, after: 2 },
+      { text: '又一行淡字', quiet: true, after: 2 },
+      { text: t('St607'), after: 4 },
       { text: '越界的', after: 99 },
       { text: '  ' }, null, '字',
     ],
   }))
   assert.deepEqual(state.flow.map((one) => [one.kind, one.round, one.text]), [
     ['user', 1, '写一份周报'], ['reply', 1, '做好了'],
-    ['note', 1, '照你放行过的：往「outbox」里改文件'], ['note', 1, '桌伴自己的记录不让改，已经拦下了'],
+    ['note', 1, '一行淡字'], ['note', 1, '又一行淡字'],
     ['user', 2, '再补一段'], ['reply', 2, '补好了'],
-    ['note', 2, '你让我停下了，点「继续」接着做'], ['note', 2, '越界的'],
+    ['note', 2, t('St607')], ['note', 2, '越界的'],
   ])
   const notes = toTaskView(state).blocks.filter((one) => one.kind === 'note')
   assert.deepEqual(notes.map((one) => [one.quiet === true, one.buttons.length]), [[true, 0], [true, 0], [false, 0], [false, 0]])
@@ -124,22 +126,58 @@ test('restoreState：要留着的灰字挂回原来那句话后面，照样是�
   assert.equal(restoreState(record()).flow.some((one) => one.kind === 'note'), false)
 })
 
-test('restoreState：最后一样是停下的那行，「继续」「重试」补回来、能接着做；后面还说过话的不补（12-10 定）', () => {
-  const stopNote = { text: '你让我停下了，点「继续」接着做', stop: true, after: 4 }
+test('restoreState：最后一样是停下的那行，只补回「重试」、能接着做；后面还说过话的不补', () => {
+  const stopNote = { text: t('St607'), stop: true, after: 4 }
   const state = restoreState(record({ notes: [stopNote] }))
   assert.equal(state.phase, 'stopped')
   assert.equal(state.prompt, '再补一段', '重试要那一轮的要求：最后一句我说的话')
   const last = toTaskView(state).blocks.filter((one) => one.kind === 'note').at(-1)
-  assert.deepEqual(last.buttons.map((one) => one.action), ['continue', 'retry'])
-  // 点「继续」「重试」都能开下一轮
-  assert.equal(reduceTask(state, { type: 'continue', runId: 'r9' }).state.phase, 'working')
-  assert.equal(reduceTask(state, { type: 'retry', runId: 'r9' }).state.phase, 'working')
+  // 停下那几行只给「重试」（12-15 审），不再有「继续」
+  assert.deepEqual(last.buttons, [{ action: 'retry', label: t('output.retry') }])
+  // 点「重试」能开下一轮，接着原来的会话重发那一轮的要求
+  const again = reduceTask(state, { type: 'retry', runId: 'r9' })
+  assert.equal(again.state.phase, 'working')
+  assert.equal(again.start.prompt, '再补一段')
+  assert.equal(again.start.resume, true)
   // 停下以后又说过话（停下那行不是最后一样）：不补钮，照旧是 done
   const later = restoreState(record({ notes: [{ ...stopNote, after: 2 }] }))
   assert.equal(later.phase, 'done')
   assert.ok(toTaskView(later).blocks.filter((one) => one.kind === 'note').every((one) => one.buttons.length === 0))
   // 不是停下的那种灰字在最后：不补
-  assert.equal(restoreState(record({ notes: [{ text: '照你放行过的：往「outbox」里改文件', quiet: true, after: 4 }] })).phase, 'done')
+  assert.equal(restoreState(record({ notes: [{ text: '一行淡字', quiet: true, after: 4 }] })).phase, 'done')
+})
+
+test('restoreState：出错收场的那一轮：横幅是那句人话，「重试」钮照旧', () => {
+  const state = restoreState(record({
+    errors: [{ text: t('stops.broken'), code: 'Si601', raw: 'connect ECONNREFUSED', reason: 'network', phase: 'error', buttons: [{ action: 'retry', label: t('output.retry') }], after: 4 }],
+  }))
+  assert.equal(state.phase, 'error')
+  assert.equal(state.prompt, '再补一段', '重试要那一轮的要求：最后一句我说的话')
+  const banner = toTaskView(state).banner
+  assert.equal(banner.level, 'block')
+  assert.equal(banner.text, t('stops.broken'))
+  assert.deepEqual(banner.buttons.map((one) => one.action), ['retry'])
+  // 点「重试」能开下一轮；会话没坏就接着原来的会话
+  const next = reduceTask(state, { type: 'retry', runId: 'r9' })
+  assert.equal(next.state.phase, 'working')
+  assert.equal(next.start.resume, true)
+  // 老记录没有这一段：一律不算（宁可不提示，不误报）
+  assert.equal(restoreState(record()).phase, 'done')
+  // 错的是更早那一轮：横幅是最后那句话的事，不摆旧错
+  const old = restoreState(record({ errors: [{ text: t('stops.broken'), code: 'Si601', reason: 'network', phase: 'error', buttons: [{ action: 'retry', label: t('output.retry') }], after: 2 }] }))
+  assert.equal(old.phase, 'done')
+})
+
+test('restoreState：重试同一句：对话记录里不叠成两条气泡', () => {
+  const state = restoreState({
+    messages: [
+      { role: 'me', text: '写一份周报', at: 100 },
+      { role: 'me', text: '写一份周报', at: 200, retry: true },
+      { role: 'it', text: '做好了', at: 300 },
+    ],
+  })
+  assert.deepEqual(state.flow.map((one) => [one.kind, one.round]), [['user', 2], ['reply', 2]])
+  assert.deepEqual(state.flow.filter((one) => one.kind === 'user').map((one) => one.text), ['写一份周报'])
 })
 
 test('restoreState：拼出来的状态直接能画：顶栏是那个文件夹，卡在最下面', () => {
@@ -167,9 +205,9 @@ test('restoreState：老记录分开记的范本和材料还能打开：拼成�
   }))
   assert.deepEqual(state.place, { kind: 'folder', dir: 'C:/材料夹' })
   assert.deepEqual(state.files, [
-    { path: 'C:/材料夹/范本.docx', name: '范本.docx' },
-    { path: 'C:/材料夹/甲.md', name: '甲.md' },
-    { path: 'C:/材料夹/乙.md', name: '乙.md' },
+    { path: 'C:/材料夹/范本.docx', name: '范本.docx', sent: false },
+    { path: 'C:/材料夹/甲.md', name: '甲.md', sent: false },
+    { path: 'C:/材料夹/乙.md', name: '乙.md', sent: false },
   ])
   assert.equal('template' in state, false)
   assert.equal('materials' in state, false)
@@ -190,6 +228,53 @@ test('restoreState：老记录分开记的范本和材料还能打开：拼成�
   assert.deepEqual(next.start.files, ['C:/材料夹/范本.docx', 'C:/材料夹/甲.md', 'C:/材料夹/乙.md'])
 })
 
+test('restoreState：拷进过工作区的材料算「已经给过模型了」（认得，但不跟着新一句再发）', () => {
+  // 记录里挂着、也拷进过工作区的：模型见过了，标成 sent
+  const given = restoreState(record())
+  assert.deepEqual(given.files, [{ path: 'C:/材料/甲.docx', name: '甲.docx', sent: true }])
+  // 挂着但没拷进去的（还没发出去）：还算待发，下一句带着走
+  const pending = restoreState(record({ resume: { ...record().resume, copied: [] } }))
+  assert.deepEqual(pending.files, [{ path: 'C:/材料/甲.docx', name: '甲.docx', sent: false }])
+  // 小签上只摆待发的：这几份不再跟着新的一句走
+  const next = reduceTask(given, { type: 'send', text: '再补一段', runId: 'h2' })
+  assert.deepEqual(next.start.shown, [], '旧材料不跟着新的一句走')
+  assert.deepEqual(next.start.files, ['C:/材料/甲.docx'], '工作区里那份拷贝还认得，不删')
+})
+
+test('restoreState：以前没收下的那份不挂回输入框（重开以后别跟着下一句走）', () => {
+  // 一轮里有一份没收下的（12-15 起不拦大小、类型，还会跳过的只剩被占着、原件没了、.env）：
+  // 气泡里那块灰着的小块没有路径（没拷进工作区），只认得名字
+  const rec = record({
+    messages: [
+      { role: 'me', text: '看看这几份', at: 100, files: [
+        { name: '被占着.xlsx', path: '', kind: '', skip: 'locked' },
+        { name: '甲.docx', path: `${WS}/甲.docx`, kind: '' },
+      ] },
+      { role: 'it', text: '甲.docx 收下了', at: 200 },
+    ],
+    resume: {
+      ...record().resume,
+      files: ['C:/材料/被占着.xlsx', 'C:/材料/甲.docx', 'C:/材料/还没发.md'],
+    },
+  })
+  const state = restoreState(rec)
+  // 没收下的那份标成 sent（它从来没进过工作区），收下的那份照旧不挂，还没发的那份照旧待发
+  assert.deepEqual(state.files, [
+    { path: 'C:/材料/被占着.xlsx', name: '被占着.xlsx', sent: true },
+    { path: 'C:/材料/甲.docx', name: '甲.docx', sent: true },
+    { path: 'C:/材料/还没发.md', name: '还没发.md', sent: false },
+  ])
+  // 输入框上面的小签：只剩还没发的那一份
+  assert.deepEqual(toTaskView(state).tags.map((one) => one.name), ['还没发.md'])
+  // 气泡里那块照旧灰着、写着为什么没收下
+  assert.equal(state.flow.find((one) => one.kind === 'user').files[0].skip, 'locked')
+  const chip = toTaskView(state).blocks.find((one) => one.kind === 'user').files[0]
+  assert.equal(chip.note, t('St412.chip', { why: t('St412.locked') }))
+  // 老记录里记着已经不用的原因（图太大这种）：不炸，灰块上不写原因
+  const older = restoreState(record({ messages: [{ role: 'me', text: '看看', at: 100, files: [{ name: '超大分辨率.png', path: '', kind: 'image', skip: 'imageBig' }] }] }))
+  assert.equal(toTaskView(older).blocks.find((one) => one.kind === 'user').files[0].note, '')
+})
+
 test('restoreState：老记录和坏记录也不炸', () => {
   const none = restoreState(null)
   assert.equal(none.phase, 'done')
@@ -198,13 +283,22 @@ test('restoreState：老记录和坏记录也不炸', () => {
   assert.deepEqual(none.place, { kind: 'files', dir: '' })
   assert.equal(none.model, null)
 
-  // 空消息跳过；开头就是它说的也归到第一轮；没路径的产出不出卡
+  // 空消息跳过；开头就是它说的也归到第一轮；没路径的产出不出卡；
+  // 记号还在（这一轮没收场，程序被关了）：补一行「程序被退出」，只带「重试」
   const odd = restoreState({
     messages: [{ role: 'it', text: '先说了一句' }, { role: 'me', text: '   ' }, { role: 'me', text: '干活' }],
     files: [{ name: '没路径' }, { path: `${OUT}/二稿.docx` }],
+    open: { at: 100, runId: 'r1' },
   })
-  assert.deepEqual(odd.flow.map((one) => [one.kind, one.round]), [['reply', 1], ['user', 1]])
+  assert.deepEqual(odd.flow.map((one) => [one.kind, one.round]), [['reply', 1], ['user', 1], ['note', 1]])
+  assert.equal(odd.flow.at(-1).text, t('interrupted.note'))
+  assert.deepEqual(odd.flow.at(-1).buttons.map((one) => one.action), ['retry'])
   assert.deepEqual(odd.cards.map((one) => one.name), ['二稿.docx'])
+
+  // 老记录没有记号：不算被关掉
+  const old = restoreState({ messages: [{ role: 'me', text: '干活' }] })
+  assert.equal(old.flow.some((one) => one.kind === 'note'), false)
+  assert.equal(old.interrupted, false)
 
   // 模型形状不对就当没选；地点不认的当随手
   const bad = restoreState({ model: { entry: '快' }, resume: { place: { kind: '别的', dir: 5 }, workspace: WS } })

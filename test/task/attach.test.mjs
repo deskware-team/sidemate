@@ -227,9 +227,11 @@ test('干活中拖进文件再插一句，插话改成排队：这一轮做完�
   assert.equal(h.seen.runs[1].prompt, '也参考这个表')
   assert.deepEqual(sentNames(h.seen.runs[1]), ['补充数据.md'])
   assert.equal(h.seen.runs[1].sessionId, 's1')
-  // 气泡上只有用户打的那句
+  // 气泡上只有用户打的那句（排队的那句已经画成插话气泡了，不再画一遍用户气泡）
   const mine = h.runner.view().blocks.filter((one) => one.kind === 'user').at(-1)
-  assert.equal(mine.text, '也参考这个表')
+  assert.equal(mine.text, '汇成周报')
+  const bubble = h.runner.view().blocks.filter((one) => one.kind === 'steer').at(-1)
+  assert.equal(bubble.text, '也参考这个表')
   h.seen.handles[1].finish()
   await until(() => h.runner.view().phase === 'done')
 })

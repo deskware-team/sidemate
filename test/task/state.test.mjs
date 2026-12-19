@@ -61,7 +61,6 @@ test('1 空任务的视图逐个对', () => {
     dismiss: copy('input.dismiss'),
     tagRemove: copy('tag.remove'),
     tagRestore: copy('tag.restore'),
-    steer: copy('St502'),
     installTitle: copy('install.title'), installName: copy('install.name'),
     installFrom: copy('install.from'), installDoes: copy('install.does'),
     installYes: copy('install.yes'), installNo: copy('install.no'),
@@ -69,6 +68,8 @@ test('1 空任务的视图逐个对', () => {
     permKeep: copy('perm.keep'), permReject: copy('perm.reject'),
     filesOnly: copy('input.filesOnly'), unfold: copy('flow.unfold'), fold: copy('flow.fold'),
   })
+  // 插话下面那行「已发送…」没了（换成气泡左边一个转圈）：视图里不再带它的字
+  assert.equal('steer' in v.labels, false)
   const v2 = toTaskView(s, { root: 'C:/Users/slow/桌伴', recent: ['C:/Users/slow/Desktop/本周材料', 'C:/别的'] })
   // 没有「随手」了：点小图标打开 ~/桌伴/任务
   assert.deepEqual(v2.top.path, { text: copy('top.tasks'), title: join('C:/Users/slow/桌伴', 'tasks'), open: join('C:/Users/slow/桌伴', 'tasks') })
@@ -183,12 +184,13 @@ test('2e 小签只摆发送前的：发出去就走；出错停下时下一句�
   let next = reduceTask(s, { type: 'send', text: '帮我搜一下北京7日天气', runId: 'r2' })
   assert.deepEqual(next.state.flow.at(-1).files, [])
   assert.deepEqual(next.start.shown, [])
-  // 出错停下：小签照全摆（下一句、重来都开新会话，全部重发），能去掉
+  // 出错停下：旧的材料不挂回输入框（下一句接着原来的会话，只带还没发出去的那几份）
   s = reduceTask(next.state, { type: 'error', taskId: 'r2', reason: 'network' }).state
   assert.equal(s.phase, 'error')
-  assert.deepEqual(toTaskView(s).tags.map((one) => [one.name, one.lock]), [['111.png', false]])
+  assert.deepEqual(toTaskView(s).tags, [], '发出去的那份不挂回来')
   const retry = reduceTask(s, { type: 'retry', runId: 'r3' })
-  assert.deepEqual(retry.start.shown, ['C:/贴的/111.png'], '重来是新会话：气泡里摆全部')
+  assert.equal(retry.start.resume, true, '重来接着原来的会话')
+  assert.deepEqual(retry.start.shown, [], '重来只带这一句自己带的：这一句没带文件')
   // 发过的那份再拖一次：又挂上，跟下一句一起发
   s = reduceTask(retry.state, { type: 'end', taskId: 'r3', status: 'done' }).state
   assert.deepEqual(toTaskView(s).tags, [])
@@ -221,12 +223,13 @@ test('2b 贴的图和长文字：当文件加小签，不重开任务；收下�
   const busy = reduceTask(w, { type: 'paste', files: [{ path: 'C:/贴的图-9.png', name: '贴的图-9.png', kind: 'image' }] })
   assert.deepEqual(busy.state.files.map((one) => one.name), ['贴的图-9.png'])
   assert.equal(busy.state.flow.length, w.flow.length)
-  // 没贴上（格式不支持、什么都没贴上）：输入框上方一行提示（Si702 / Si704），不加小签
-  const bad = reduceTask(createTask(), { type: 'paste', files: [], code: 'Si702' })
-  assert.deepEqual(toTaskView(bad.state).banner, { level: 'notice', text: copy('stops.pasteType'), code: 'Si702', raw: '', buttons: [] })
+  // 什么都没贴上：什么都不说（不再有「图片格式不支持」「粘贴失败」那行提示），不加小签；
+  // 老的 code 字段也不认
+  const empty = createTask()
+  const bad = reduceTask(empty, { type: 'paste', files: [], code: 'Si702' })
+  assert.equal(bad.state, empty)
+  assert.equal(toTaskView(bad.state).banner, null)
   assert.equal(bad.state.files.length, 0)
-  // 点 × 收起
-  assert.equal(toTaskView(reduceTask(bad.state, { type: 'dismiss' }).state).banner, null)
   // 做完了接着说时贴的：不重开任务，照旧进下一轮
   let d = working('写', 'd1')
   d = reduceTask(d, { type: 'end', taskId: 'd1', status: 'done' }).state
@@ -282,13 +285,15 @@ test('2c 贴的图和长文字的小签和灰字：缩略图、第二行小字�
   // 现在的模型看不了图：输入框上方说一句（拦着发）
   const asked = []
   const pics = (files) => { asked.push(files.map((one) => one.name)); return files.filter((one) => /\.(png|jpe?g)$/i.test(one.name)).map((one) => one.name) }
-  // 一个能看图的模型都没配：去设置·模型里配
+  // 一个能看图的模型都没配：「模型不支持此类型输入」，按钮就是「设置」（不再分「模型配置 / 切换模型」）
   const blind = toTaskView(s, { unseen: pics })
-  assert.deepEqual(blind.remind, { text: copy('St601'), label: '模型配置', action: 'settings', block: true })
+  assert.deepEqual(blind.remind, { text: copy('St601'), label: copy('desk.goSettings'), action: 'settings', block: true })
+  assert.equal(blind.remind.text, '模型不支持此类型输入')
+  assert.equal(blind.remind.label, '设置')
   assert.equal(blind.input.canSend, false)
-  // 配了但没选：打开换模型的菜单去选
+  // 配了但没选：也是同一个「设置」（任务窗里不选模型：去设置·模型页换）
   const pick = toTaskView(s, { unseen: pics, hasVision: () => true })
-  assert.deepEqual(pick.remind, { text: copy('St601'), label: copy('input.swapModel'), action: 'settings', block: true }, '任务窗里不选模型：去设置·模型页换')
+  assert.deepEqual(pick.remind, { text: copy('St601'), label: copy('desk.goSettings'), action: 'settings', block: true }, '任务窗里不选模型：去设置·模型页换')
   // 看得了（壳说一份都没有）、没告诉我们（测试的假壳）：不提醒
   assert.equal(toTaskView(s, { unseen: () => [] }).remind, null)
   assert.equal(toTaskView(s).remind, null)
@@ -490,18 +495,30 @@ test('6 只聊天：没卡不是问句 → done，收下回空', () => {
 
 test('7 出错的话：每种 reason 的字和按钮', () => {
   const cases = [
-    // 停工那句照码说（app/copy/errors.mjs）：开工前算不通的由 resolveModel 点名用哪一句
-    [{ reason: 'key', code: 'Si101', stop: 'noKey', vars: { vendor: 'DeepSeek' } }, 'DeepSeek 密钥未填写', 2],
-    // 模型服务说密钥不对（Si401）：「密钥无效」（跟设置里测试说的同一句），后面带码和原文
-    [{ reason: 'key', raw: '401 Unauthorized' }, '密钥无效', 2],
-    [{ reason: 'missing', code: 'Si103', stop: 'missing' }, '模型不可用', 2],
-    [{ reason: 'model' }, '模型不可用', 2],
-    [{ reason: 'quota' }, '模型请求失败，已保存执行进度', 1],
-    [{ reason: 'network' }, '连不上模型服务，已保存执行进度', 1],
-    [{ reason: 'crash' }, '干活的程序意外退出了', 1],
-    [{ reason: 'locked', name: '周报范本.docx' }, copy('stops.locked', { name: '周报范本.docx' }), 1],
+    // 停工那句照码说（app/copy/errors.mjs）：开工前算不通的由 resolveModel 点名用哪一句。
+    // 没填密钥也说「密钥无效」（不带厂商名、不再说「密钥未填写」），只给「设置」
+    [{ reason: 'key', code: 'Si101', stop: 'noKey', vars: { vendor: 'DeepSeek' } }, copy('stops.keyBroken'), 1],
+    // 模型服务说密钥不对（Si401）：「密钥无效」（跟设置里测试说的同一句），只给「设置」
+    [{ reason: 'key', raw: '401 Unauthorized' }, copy('stops.keyBroken'), 1],
+    [{ reason: 'missing', code: 'Si103', stop: 'missing' }, copy('stops.missing'), 1],
+    [{ reason: 'model' }, copy('stops.missing'), 1],
+    // 余额不够：「余额不足」，只给「重试」
+    [{ reason: 'quota' }, copy('stops.balance'), 1],
+    [{ reason: 'network' }, copy('stops.broken'), 1],
+    // 程序类的一律「任务进程错误」
+    [{ reason: 'crash' }, copy('stops.crash'), 1],
+    // 「文件被锁定」不再有：照没归上类的说
+    [{ reason: 'locked', name: '周报范本.docx' }, copy('stops.other'), 1],
     [{ reason: '没听过的' }, copy('stops.other'), 1],
   ]
+  // 字跟 审过的一样
+  assert.equal(copy('stops.keyBroken'), '密钥无效')
+  assert.equal(copy('stops.noKey', { vendor: 'DeepSeek' }), '密钥无效')
+  assert.equal(copy('stops.missing'), '模型不可用')
+  assert.equal(copy('stops.balance'), '余额不足')
+  assert.equal(copy('stops.broken'), '模型服务暂不可用')
+  assert.equal(copy('stops.crash'), '任务进程错误')
+  assert.equal(copy('stops.other'), '任务进程错误')
   for (const [evt, text, n] of cases) {
     const step = reduceTask(working('写', 'e1'), { type: 'error', taskId: 'e1', ...evt })
     assert.equal(step.state.phase, 'error', text)
@@ -519,8 +536,12 @@ test('7 出错的话：每种 reason 的字和按钮', () => {
     assert.equal(bad.blocks.some((one) => one.kind === 'error'), false)
     walk(bad)
   }
+  // 密钥无效：只给「设置」（不再有「去设置」+「重试」）
   const keyStep = reduceTask(working('写', 'e2'), { type: 'error', taskId: 'e2', reason: 'key' })
-  assert.deepEqual(keyStep.state.flow.at(-1).buttons, [{ action: 'settings', label: '去设置' }, { action: 'retry', label: '重试' }])
+  assert.deepEqual(keyStep.state.flow.at(-1).buttons, [{ action: 'settings', label: '设置' }])
+  // 余额不足：只给「重试」
+  const quotaStep = reduceTask(working('写', 'e5'), { type: 'error', taskId: 'e5', reason: 'quota' })
+  assert.deepEqual(quotaStep.state.flow.at(-1).buttons, [{ action: 'retry', label: '重试' }])
   // 前台不打扰：用户正看着这条对话，只是不弹通知
   const fg = reduceTask(reduceTask(createTask(), { type: 'window', foreground: true }).state, { type: 'send', text: '写', runId: 'e3' })
   const fgErr = reduceTask(fg.state, { type: 'error', taskId: 'e3', reason: 'network' })
@@ -537,13 +558,56 @@ test('7 出错的话：每种 reason 的字和按钮', () => {
   walk(toTaskView(endErr.state))
 })
 
-test('7b 模型一直忙：停在这儿，给「接着干」和「换个模型」', () => {
+test('7a 断网、图太大、程序重启：横幅按原因说', () => {
+  // 断网（dsh 说的是 TRANSPORT）：「模型服务暂不可用」
+  const net = reduceTask(working('写', 'r1'), { type: 'error', taskId: 'r1', reason: 'network', dshCode: 'TRANSPORT', raw: 'Connection error' })
+  assert.equal(net.state.flow.at(-1).text, copy('stops.broken'))
+  assert.deepEqual(net.state.flow.at(-1).buttons.map((one) => one.action), ['retry'])
+  // 图太大或者打不开：第一次碰到不出横幅（recovering）——进 error、记下错在哪，不通知、小岛不换，会话那头马上开新会话悄悄重来
+  for (const raw of ['image too large', 'Could not process image', '413 Payload Too Large (image)', 'image too large: photo.png']) {
+    const quiet = reduceTask(working('写', 'r2'), { type: 'error', taskId: 'r2', reason: 'other', raw, recovering: true })
+    assert.equal(quiet.state.phase, 'error', raw)
+    assert.equal(quiet.pet, null, raw)
+    assert.equal(quiet.notify, '', raw)
+    assert.equal(quiet.petText, '', raw)
+    assert.deepEqual(quiet.state.flow.at(-1).buttons, [], raw)
+    assert.equal(quiet.state.flow.at(-1).reason, 'badImage', raw)
+    // 悄悄重来那一次：开新会话（不接那个废掉的会话），带上 autoRecover
+    const auto = reduceTask(quiet.state, { type: 'retry', runId: 'r2b', auto: true })
+    assert.equal(auto.state.phase, 'working', raw)
+    assert.equal(auto.start.resume, false, raw)
+    assert.equal(auto.start.autoRecover, true, raw)
+    // 重来那一轮还不行：才出横幅「模型请求失败」+「重试」，不再说图的事、不带名字
+    const step = reduceTask(working('写', 'r2'), { type: 'error', taskId: 'r2', reason: 'other', raw })
+    assert.equal(step.state.flow.at(-1).text, copy('stops.fail'), raw)
+    assert.equal(step.state.flow.at(-1).text, '模型请求失败', raw)
+    assert.deepEqual(step.state.flow.at(-1).buttons.map((one) => one.action), ['retry'], raw)
+    assert.equal(step.pet, 'fail', raw)
+  }
+  // 那几句图的话没有了
+  for (const gone of ['stops.imageTooBig', 'stops.imageTooBigNamed', 'stops.imageBroken', 'stops.imageBrokenNamed', 'stops.tooLong', 'stops.locked']) {
+    assert.throws(() => copy(gone), /没有/, gone)
+  }
+  // 普通 400：还是原来那句（不再接「，已保存执行进度」）
+  const bad = reduceTask(working('写', 'r4'), { type: 'error', taskId: 'r4', reason: 'other', raw: '400 Bad Request' })
+  assert.equal(bad.state.flow.at(-1).text, copy('stops.fail'))
+  // 干活的程序意外退出：「任务进程错误」，只给「重试」
+  const crashed = reduceTask(working('写', 'r5'), { type: 'end', taskId: 'r5', status: 'interrupted' })
+  const note = crashed.state.flow.at(-1)
+  assert.equal(note.text, copy('St608'))
+  assert.equal(note.text, '任务进程错误')
+  assert.deepEqual(note.buttons.map((one) => one.action), ['retry'])
+})
+
+test('7b 模型一直忙：停在这儿，只给「继续」', () => {
   const step = reduceTask(working('写', 'b1'), { type: 'error', taskId: 'b1', reason: 'busy', vendor: '智谱' })
   assert.equal(step.state.phase, 'paused')
   const last = step.state.flow.at(-1)
   assert.equal(last.kind, 'error')
-  assert.equal(last.text, '模型忙，已保存执行进度')
-  assert.deepEqual(last.buttons, [{ action: 'continue', label: copy('input.continueLabel') }, { action: 'settings', label: copy('input.swapModel') }])
+  assert.equal(last.text, copy('stops.busy'))
+  assert.equal(last.text, '模型忙')
+  // 不再有「切换模型」
+  assert.deepEqual(last.buttons, [{ action: 'continue', label: copy('input.continueLabel') }])
   // 小岛照「等你回话」的样子
   assert.equal(step.pet, 'look')
   assert.equal(step.notify, last.text)
@@ -588,35 +652,47 @@ test('7c 模型忙着重试：出一行等待，秒数自己倒数；模型一�
   assert.equal(idle.state.phase, 'empty')
 })
 
-test('7d 接着干：同一个会话里只说一句短话，原来的要求和文件不再发一遍；换个模型以后也能接着干', () => {
-  let s = reduceTask(working('写个总结', 'c1'), { type: 'error', taskId: 'c1', reason: 'busy', vendor: '智谱' }).state
-  // 换个模型：选中的模型管下一轮
+test('7d 接着干：模型动过了就只说一句短话；这一句压根没到模型那儿就重发原来那句', () => {
+  // 模型说过话了（动过了）：接着干是同一会话里的一句短话
+  let s = reduceTask(working('写个总结', 'c1'), { type: 'reply', taskId: 'c1', text: '我先写着' }).state
+  s = reduceTask(s, { type: 'error', taskId: 'c1', reason: 'busy', vendor: '智谱' }).state
+  // 选了别的模型（横幅上不再有「切换模型」；model 事件照旧）：选中的模型管下一轮
   s = reduceTask(s, { type: 'model', entry: 'c-zhipu', model: 'glm-4.7-flash', effort: null }).state
   assert.equal(s.model.entry, 'c-zhipu')
+  const flowBefore = s.flow.length
   const cont = reduceTask(s, { type: 'continue', runId: 'c2' })
   s = cont.state
   assert.equal(s.phase, 'working')
   // 接着干是同一会话里的一句短话：dsh 那边记着原来那句要求，不再带上。
-  // 那句只给模型：气泡上写按钮上的「继续」，用量的任务名还是用户原来那句
-  assert.equal(s.flow.at(-1).kind, 'user')
-  assert.equal(s.flow.at(-1).text, copy('input.continueLabel'))
+  // 那句只给模型（hidden）：对话里不再出一个「继续」气泡，用量的任务名还是用户原来那句
+  assert.equal(s.flow.length, flowBefore, '不添气泡')
+  assert.deepEqual(s.flow.filter((one) => one.kind === 'user').map((one) => one.text), ['写个总结'])
+  assert.equal(s.flow.some((one) => one.kind === 'user' && one.text === copy('input.continueLabel')), false)
   assert.equal(cont.start.prompt, copy('continue'))
-  assert.equal(cont.start.said, copy('input.continueLabel'))
+  assert.equal(cont.start.hidden, true)
+  assert.equal('said' in cont.start, false)
   assert.equal(cont.start.utterance, '写个总结')
   assert.equal(cont.start.resume, true)
   assert.equal(cont.start.model.entry, 'c-zhipu')
   // 用户原来那句还记着：再点「重来」发的还是它
   assert.equal(s.prompt, '写个总结')
-  // 带着文件也一样：只说那一句，文件名不再列一遍，也不再重新切块
+  // 带着文件也一样：模型没动过就照「重试」走，重发用户原来那句和这一轮带的文件
   const withFiles = reduceTask(reduceTask(createTask(), { type: 'drop', files: ['C:/材料/上周周报.docx', 'C:/材料/数据.xlsx'] }).state, { type: 'send', text: '照上周周报写一份', runId: 'c5' }).state
   const pausedFiles = reduceTask(withFiles, { type: 'error', taskId: 'c5', reason: 'busy' }).state
   const contFiles = reduceTask(pausedFiles, { type: 'continue', runId: 'c6' })
-  assert.equal(contFiles.start.prompt, copy('continue'))
+  assert.equal(contFiles.start.prompt, '照上周周报写一份')
+  assert.deepEqual(contFiles.start.shown, ['C:/材料/上周周报.docx', 'C:/材料/数据.xlsx'], '这一轮带的文件也重发')
   assert.equal('refeed' in contFiles.start, false)
   // 停在这儿的时候直接发话：也是同一个会话
   const paused = reduceTask(working('写', 'c3'), { type: 'error', taskId: 'c3', reason: 'busy' }).state
   const said = reduceTask(paused, { type: 'send', text: '换个方向写', runId: 'c4' })
   assert.equal(said.start.resume, true)
+  // 这一轮模型一点没动过（这句压根没到模型那儿）：照「重试」走，重发用户原来那句和这一轮带的文件
+  const still = reduceTask(working('照上周周报写一份', 'c7'), { type: 'error', taskId: 'c7', reason: 'busy' }).state
+  const again = reduceTask(still, { type: 'continue', runId: 'c8' })
+  assert.equal(again.start.prompt, '照上周周报写一份', '重发用户原来那句')
+  assert.equal(again.start.retry, true, '跟「重试」一样：这一轮带的文件也重发')
+  assert.equal(again.start.resume, true, '会话没坏，接着原来的会话')
 })
 
 test('7e 工具调用对不上：这一轮没干成，给「重来」（重开一轮，不接那个废掉的会话）', () => {
@@ -650,8 +726,9 @@ test('8 停下：stop、end cancelled、stopped 里再发', () => {
   const last = s.flow.at(-1)
   assert.equal(last.kind, 'note')
   assert.equal(last.text, copy('St607'))
-  // 停下以后也给「接着干」：接着原来那件事往下干
-  assert.deepEqual(last.buttons, [{ action: 'continue', label: '继续' }, { action: 'retry', label: '重试' }])
+  assert.equal(last.text, '已手动中断响应')
+  // 停下那一行只给「重试」（不再有「继续」）
+  assert.deepEqual(last.buttons, [{ action: 'retry', label: '重试' }])
   assert.equal(ended.pet, 'idle')
   assert.equal(ended.notify, '')
   assert.equal(s.look, false)
@@ -664,17 +741,19 @@ test('8 停下：stop、end cancelled、stopped 里再发', () => {
   assert.equal(resent.start.prompt, '再写一次')
   assert.equal(toTaskView(resent.state).bottom.cards[0].old, false)
   walk(toTaskView(resent.state))
-  // 停下以后点「接着干」：同一个会话里说一句短话
-  const cont = reduceTask(s, { type: 'continue', runId: 's3' })
-  assert.equal(cont.state.phase, 'working')
-  assert.equal(cont.start.resume, true)
-  assert.equal(cont.start.prompt, copy('continue'))
-  // 接着干以后再点重来：发的还是用户原来那句
-  const ended2 = reduceTask(cont.state, { type: 'error', taskId: 's3', reason: 'network' }).state
+  // 停下以后点「重试」：接着同一个会话重发用户原来那句，不叠新的气泡
+  const again = reduceTask(s, { type: 'retry', runId: 's3' })
+  assert.equal(again.state.phase, 'working')
+  assert.equal(again.start.resume, true)
+  assert.equal(again.start.retry, true)
+  assert.equal(again.start.prompt, '写个总结')
+  assert.equal(again.state.flow.filter((one) => one.kind === 'user').length, 1)
+  // 重试以后又出错、再点重试：发的还是用户原来那句
+  const ended2 = reduceTask(again.state, { type: 'error', taskId: 's3', reason: 'network' }).state
   assert.equal(reduceTask(ended2, { type: 'retry', runId: 's4' }).start.prompt, '写个总结')
 })
 
-test('8b 程序意外停了：跟用户点停下一样，能点「继续」接着做', () => {
+test('8b 程序意外停了：跟用户点停下一样，只给「重试」', () => {
   let s = working('写个总结', 's1')
   const ended = reduceTask(s, { type: 'end', taskId: 's1', status: 'interrupted' })
   s = ended.state
@@ -682,14 +761,15 @@ test('8b 程序意外停了：跟用户点停下一样，能点「继续」接�
   const last = s.flow.at(-1)
   assert.equal(last.kind, 'note')
   assert.equal(last.text, copy('St608'))
-  assert.deepEqual(last.buttons, [{ action: 'continue', label: '继续' }, { action: 'retry', label: '重试' }])
+  assert.equal(last.text, copy('stops.crash'))
+  assert.deepEqual(last.buttons, [{ action: 'retry', label: '重试' }])
   assert.equal(ended.pet, 'idle')
   walk(toTaskView(s))
-  // 点「继续」：同一个会话上接着做
-  const cont = reduceTask(s, { type: 'continue', runId: 's2' })
-  assert.equal(cont.state.phase, 'working')
-  assert.equal(cont.start.resume, true)
-  assert.equal(cont.start.prompt, copy('continue'))
+  // 点「重试」：同一个会话上重发用户原来那句
+  const again = reduceTask(s, { type: 'retry', runId: 's2' })
+  assert.equal(again.state.phase, 'working')
+  assert.equal(again.start.resume, true)
+  assert.equal(again.start.prompt, '写个总结')
 })
 
 test('8c 改了模型设置中断的：说改了模型设置，不说用户点的停下', () => {
@@ -701,7 +781,8 @@ test('8c 改了模型设置中断的：说改了模型设置，不说用户点�
   assert.equal(last.text, copy('St609'))
   assert.notEqual(last.text, copy('St607'))
   assert.notEqual(last.text, copy('St608'))
-  assert.deepEqual(last.buttons, [{ action: 'continue', label: '继续' }, { action: 'retry', label: '重试' }])
+  assert.equal(last.text, '修改模型设置，已保存执行进度')
+  assert.deepEqual(last.buttons, [{ action: 'retry', label: '重试' }])
 })
 
 test('8d 内容安全审核拦下：照做完收场，回答下面一行灰字，不报错、不给重试', () => {
@@ -711,6 +792,7 @@ test('8d 内容安全审核拦下：照做完收场，回答下面一行灰字�
   const last = ended.state.flow.at(-1)
   assert.equal(last.kind, 'note')
   assert.equal(last.text, copy('St610'))
+  assert.equal(last.text, '响应被中断，内容未通过安全审核')
   assert.deepEqual(last.buttons, [])
   assert.equal(ended.state.flow.some((one) => one.kind === 'error'), false)
 })
@@ -723,15 +805,15 @@ test('9 重来：error 里 retry，working 里原样', () => {
   assert.equal(reduceTask(s, { type: 'retry' }).state, s)
   const retried = reduceTask(s, { type: 'retry', runId: 'r2' })
   assert.equal(retried.start.runId, 'r2')
-  assert.equal(retried.start.resume, false)
+  assert.equal(retried.start.resume, true, '重来接着原来的会话')
   assert.equal(retried.start.round, 2)
   assert.equal(retried.start.prompt, '照范本写一份')
   assert.deepEqual(retried.start.files, ['C:/材料/范本一.docx', 'C:/材料/一份.pdf'])
   assert.equal(retried.state.phase, 'working')
   assert.equal(retried.pet, 'work')
   const user = retried.state.flow.filter((one) => one.kind === 'user')
-  assert.equal(user.length, 2)
-  assert.equal(retried.state.flow.at(-1).text, '照范本写一份')
+  assert.equal(user.length, 1, '重来不叠新的气泡')
+  assert.equal(user[0].text, '照范本写一份')
   assert.equal(toTaskView(retried.state).bottom.cards[0].old, true)
   assert.deepEqual(retried.state.flow.find((one) => one.kind === 'error').buttons, [])
   assert.equal(reduceTask(retried.state, { type: 'retry', runId: 'r3' }).state, retried.state)
@@ -1039,7 +1121,7 @@ test('21 error 里 send 标旧卡；done、asking 里 retry', () => {
   e = reduceTask(e, { type: 'output', taskId: 'y1', name: '一.docx', to: 'C:/o/一.docx' }).state
   e = reduceTask(e, { type: 'error', taskId: 'y1', reason: 'network' }).state
   const sent = reduceTask(e, { type: 'send', text: '再来', runId: 'y2' })
-  assert.equal(sent.start.resume, false)
+  assert.equal(sent.start.resume, true, '出错以后直接说下一句：接着原来的会话')
   assert.equal(sent.start.round, 2)
   const cards = toTaskView(sent.state).bottom.cards
   assert.equal(cards.length, 1)
@@ -1048,19 +1130,19 @@ test('21 error 里 send 标旧卡；done、asking 里 retry', () => {
   d = reduceTask(d, { type: 'output', taskId: 'y3', name: '周.docx', to: 'C:/o/周.docx' }).state
   d = reduceTask(d, { type: 'end', taskId: 'y3', status: 'done' }).state
   const dr = reduceTask(d, { type: 'retry', runId: 'y4' })
-  assert.equal(dr.start.resume, false)
+  assert.equal(dr.start.resume, true, '重来接着原来的会话')
   assert.equal(dr.start.round, 2)
   assert.equal(dr.start.prompt, '写周报')
-  assert.equal(dr.state.flow.filter((one) => one.kind === 'user').length, 2)
+  assert.equal(dr.state.flow.filter((one) => one.kind === 'user').length, 1, '重来不叠新的气泡')
   assert.equal(dr.state.flow.at(-1).text, '写周报')
   let a = working('问', 'y5')
   a = reduceTask(a, { type: 'reply', taskId: 'y5', text: '哪一份？' }).state
   a = reduceTask(a, { type: 'end', taskId: 'y5', status: 'done' }).state
   assert.equal(a.phase, 'asking')
   const ar = reduceTask(a, { type: 'retry', runId: 'y6' })
-  assert.equal(ar.start.resume, false)
+  assert.equal(ar.start.resume, true, '重来接着原来的会话')
   assert.equal(ar.start.round, 2)
-  assert.equal(ar.state.flow.filter((one) => one.kind === 'user').length, 2)
+  assert.equal(ar.state.flow.filter((one) => one.kind === 'user').length, 1, '重来不叠新的气泡')
 })
 
 test('23 新任务不留「收好了」那一行；最近分两组的视图形状', () => {
@@ -1170,10 +1252,10 @@ test('25 小岛的五种：做完了是笑眼（done），没干成是平线（f
   // 任务窗这头不再有「做完了」那一句：小岛自己说「有新消息」
   assert.equal(done.petText, '')
   assert.equal(done.notify, '')
-  // 没干成 → fail（小岛平线）
+  // 没干成 → fail（小岛平线）；余额不够说「余额不足」
   const fail = reduceTask(working('写', 'p2'), { type: 'error', taskId: 'p2', reason: 'quota' })
   assert.equal(fail.pet, 'fail')
-  assert.equal(fail.petText, copy('stops.fail'))
+  assert.equal(fail.petText, copy('stops.balance'))
   // 它问你一句 → look（小岛睁大 + 红点）
   let q = working('写', 'p3')
   q = reduceTask(q, { type: 'reply', taskId: 'p3', text: '要不要再短一点？' }).state
@@ -1293,9 +1375,9 @@ test('壳补的一句（工具没调通）：单独一行，不是它说的话',
   assert.equal(foreignOne.state, s)
 })
 
-test('壳补的一句只走一个 note：看图那条带「去设置」，能力那条不带，文字都去掉首尾空白', () => {
+test('壳补的一句只走一个 note：看图那条带「设置」，能力那条不带，文字都去掉首尾空白', () => {
   const s = working()
-  const caps = { action: 'settings-caps', label: '去设置' }
+  const caps = { action: 'settings-caps', label: copy('desk.goSettings') }
   const first = reduceTask(s, { type: 'note', text: ' 这几张图这一轮看不了：a.png。 ', buttons: [caps, { bad: true }], taskId: 'w1' })
   const second = reduceTask(first.state, { type: 'note', text: '「库存服务」（MCP）这会儿连不上', taskId: 'w1' })
   const notes = second.state.flow.filter((item) => item.kind === 'note')
@@ -1379,7 +1461,7 @@ test('2z4 句末后面跟着的右引号、括号也算这一句；插话那一�
   assert.equal('open' in p.flow[1], false)
   p = reduceTask(p, { type: 'reply', taskId: 'm1', text: '做好了。\n\n标题写会议名称。' }).state
   assert.deepEqual(repliesOf(p), ['做好了。\n', '标题写会议名称。'])
-  // 还在等句末的时候，插话下面那行「已发送，正在等待模型响应」照旧写着
+  // 还在等句末的时候，插话照旧是「插进去了」（status steer：气泡左边那个转圈照旧转着；下面那行「已发送…」没了）
   let w = steered('会上汇报的情况')
   w = reduceTask(w, { type: 'steer-status', taskId: 'm1', id: 'st1', status: 'steer' }).state
   w = reduceTask(w, { type: 'reply', taskId: 'm1', text: '会上汇报的情况、背景' }).state
@@ -1388,8 +1470,9 @@ test('2z4 句末后面跟着的右引号、括号也算这一句；插话那一�
 
 test('2z5 要留着的灰字（lasting）：壳插的淡字带上才记，停下的那一行都带；排队中这种过程提示不带', () => {
   const s = working()
-  const kept = reduceTask(s, { type: 'note', text: '照你放行过的：往「outbox」里改文件', quiet: true, lasting: true, taskId: 'w1' }).state
-  assert.deepEqual(kept.flow.at(-1), { kind: 'note', text: '照你放行过的：往「outbox」里改文件', ask: false, buttons: [], round: 1, quiet: true, lasting: true })
+  // 「照你放行过的」「已经拦下了」那几行 12-15 起不出了；reducer 照旧认带 lasting 的淡字
+  const kept = reduceTask(s, { type: 'note', text: '壳插的一行淡字', quiet: true, lasting: true, taskId: 'w1' }).state
+  assert.deepEqual(kept.flow.at(-1), { kind: 'note', text: '壳插的一行淡字', ask: false, buttons: [], round: 1, quiet: true, lasting: true })
   const queued = reduceTask(s, { type: 'note', text: copy('St410'), taskId: 'w1' }).state
   assert.equal('lasting' in queued.flow.at(-1), false)
   for (const [end, said] of [[{ status: 'cancelled' }, 'St607'], [{ status: 'cancelled', note: 'settings' }, 'St609'], [{ status: 'interrupted' }, 'St608']]) {

@@ -1,9 +1,9 @@
-// 用量记录：每个任务每一轮结束，把这一轮的用量记进 userData 下的 usage.json，
+// 用量记录：每个任务每一轮结束，把这一轮的用量记进 data\usage.json，
 // 设置页看最近 6 个月每月用了多少、每月怎么组成（缓存命中 / 没命中 / 输出）、哪个模型用了多少，
 // 和「最近 10 个任务各用了多少」。记录只攒数；用量页上数都带单位（词元，界面上不写 token）。
 // 不算钱（12-04）：估不准（峰谷价、起任务名和搜索背后的模型调用 dsh 不报），钱以各家后台为准。
 // 每轮还记各工具调了几次（tools），用量页列「用到的工具」。
-// 纯 Node、不碰 electron：node --test 直接测；壳（app/byok/shell.mjs）起进程时把 userData 交进来。
+// 纯 Node、不碰 electron：node --test 直接测；主进程起来时（app/main/main.mjs）把 data 目录交进来。
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -180,7 +180,7 @@ function writeAll(file, { records, rounds }) {
 
 let store = null
 
-// 壳起进程时把 userData 交进来；传空等于解绑（测试收尾用）。没绑过就什么都不记
+// 主进程起来时把 data 目录交进来；传空等于解绑（测试收尾用）。没绑过就什么都不记
 export function bindUsageStore(dir) {
   store = dir ? createUsageStore({ file: join(dir, USAGE_FILE) }) : null
   return store

@@ -379,13 +379,13 @@ test('setParams / params：合进当前参数、重算刚度阻尼、不重置�
   copy.saccK = 999
   assert.equal(m.params().saccK, DEFAULT_MOTION.saccK, 'params() 给的是拷贝')
   m.setPose('look')
-  for (let i = 0; i < 0.5 / DT; i++) m.tick(DT) // 睁大的眼睛到位
+  for (let i = 0; i < 0.5 / DT; i++) m.tick(DT) // look 到位（12-15 起眼睛跟平时一样大）
   m.setParams({ saccK: 60, saccZeta: 1.1 })
   assert.equal(m.params().saccK, 60)
   assert.equal(m.params().saccZeta, 1.1)
   assert.equal(m.params().blinkMinSec, DEFAULT_MOTION.blinkMinSec, '没给的参数留着')
   const f = m.tick(DT)
-  assert.ok(Math.abs(f.L.rx * 2 - 14) < 0.3, `不重置状态（还在 look）：宽 ${f.L.rx * 2}`)
+  assert.ok(Math.abs(f.L.rx * 2 - 10.6) < 0.3 && Math.abs(f.L.cx - 46) < 0.3, `不重置状态（还在 look，不东张西望）：宽 ${f.L.rx * 2}、x ${f.L.cx}`)
   // 刚度真换算了：软弹簧跟新视线慢一截
   m.setGaze({ x: 3, y: 0 })
   let soft = 0

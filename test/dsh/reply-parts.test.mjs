@@ -134,10 +134,12 @@ test('没有工具调用：话原样就是回答', { timeout: 60_000 }, async ()
   assert.deepEqual(replies, ['话A'])
 })
 
-test('两段话、中间没有工具：合起来就是回答', { timeout: 60_000 }, async () => {
+// 12-16 起：两条模型消息（messageId 不同）各一个气泡，不再拼成「话A话B」——
+// 插话以后模型又回一条时，拼起来就成了「清单 + 清单」，而且前一条又被当成下一条的前缀，多出一份
+test('两段话、中间没有工具：两条消息各一个气泡', { timeout: 60_000 }, async () => {
   const { end, events, replies } = await runPeer('two', 'reply-two')
   assert.equal(end.status, 'done', JSON.stringify(events))
-  assert.deepEqual(replies, ['话A话B'])
+  assert.deepEqual(replies, ['话A', '话B'])
 })
 
 test('话 → 工具 → 出错：动手前那段照冒，没有别的回答', { timeout: 60_000 }, async () => {

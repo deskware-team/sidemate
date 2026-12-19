@@ -57,7 +57,7 @@ export function wireBrowserWindow({ ipcMain, hosts, currentBot, bot = () => null
     win.setTitle(t('browserWin.title', { name: info.name || '' }))
     win.webContents.send('browser:init', {
       bot: id, name: info.name || '', color: info.color || '',
-      labels: { browserIdle: t('side.browserIdle'), takingOver: t('side.takingOver'), done: t('side.done'), addressHint: t('side.addressHint'), newTab: t('side.newTab') },
+      labels: { browserIdle: t('side.browserIdle'), takingOver: t('side.takingOver'), done: t('side.done'), addressHint: t('side.addressHint'), newTab: t('side.newTab'), closeTab: t('side.closeTab'), zoomOut: t('side.zoomOut'), zoomIn: t('side.zoomIn'), zoomReset: t('side.zoomReset') },
     })
   }
 
@@ -85,10 +85,15 @@ export function wireBrowserWindow({ ipcMain, hosts, currentBot, bot = () => null
     })
     win.webContents.on('will-navigate', (event) => event.preventDefault())
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    // 跟设置窗、预览窗一样叠在对话窗上一层（app/main/stack.mjs）
-    stack.addFront(win)
+    // 跟任务窗平级（app/main/stack.mjs，12-16 P0）：谁被点到谁在前，置顶跟着任务窗
+    stack.addPeer(win)
     win.once('ready-to-show', () => win.show())
     win.webContents.once('did-finish-load', () => { init(id); go?.() })
+    // 最小化、藏起来：停画面；还原、露出来：接着要（12-16 「最小化再点开就卡死」）
+    win.on('minimize', () => side.pause(true))
+    win.on('hide', () => side.pause(true))
+    win.on('restore', () => side.pause(false))
+    win.on('show', () => { if (!win.isMinimized()) side.pause(false) })
     const keep = () => { if (alive(win) && !win.isMaximized() && !win.isMinimized()) last = win.getBounds() }
     win.on('resize', keep)
     win.on('move', keep)
@@ -110,5 +115,7 @@ export function wireBrowserWindow({ ipcMain, hosts, currentBot, bot = () => null
       side.stop()
       if (alive(win)) win.close()
     },
+    // 用户在对话里跟这个伙伴说话了：接管着就算交还（窗口不关）
+    free: (botId) => side.free(botId),
   }
 }

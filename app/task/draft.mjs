@@ -23,9 +23,14 @@ export function createDrafts({ input, store = globalThis.localStorage } = {}) {
     show(id) {
       const next = typeof id === 'string' ? id : ''
       if (next === who) return false
-      if (who) write(who, input.value)
+      const mine = input.value
+      const mineKept = who === '' // 这些字还没记在谁名下（刚打进去的）
+      if (who) write(who, mine)
       who = next
-      input.value = next ? read(next) : ''
+      const theirs = next ? read(next) : ''
+      // 刚打进去、还没记在谁名下的字：别用草稿盖掉（盖了用户的话就丢了），记到新伙伴名下
+      input.value = mineKept && mine ? mine : theirs
+      if (mineKept && mine && next) write(next, mine)
       return true
     },
     // 打了字、发出去了、改回文字以后：记下现在这一份

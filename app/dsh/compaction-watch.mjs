@@ -7,7 +7,20 @@ import { t } from '../copy/copy.mjs'
 // dsh 的压缩余量默认值（compaction-basic 的 headroomTokens）
 export const DEFAULT_HEADROOM = 65_536
 
-// dsh 的触发点公式：floor(min(size × ratio, size − 输出上限 − 余量))
+// 压缩门槛的固定数（词元）：窗口再大也到这个数就压。上下文窗口 1M 的模型按 0.8 的比例要等到七八十万才压，
+// 压缩前那一轮缓存整段失效、按没命中算钱，十二轮「收到」就把周额度从 18% 吃到 45%；
+// 照 autoCompactWindow 的思路压到固定数。dsh 只认比例不认绝对数，同一个数在 app/dsh/models.mjs
+// 里按窗口换算成比例写进路线配置（跟清单一起重写，换模型跟着变），这边算提醒点用同一个数，
+// 两边一致才不会先压缩后提醒（先记忆再压缩的顺序不能乱）
+//
+// 这个数是真用量（服务端报的那个词元数）。dsh 判断压不压拿的也是真用量：
+// token-meter 的 measurement.totalTokens 以服务端报的那个数为锚（payload dsh-token-meter/src/index.ts 的 measure()），
+// 门槛按真用量写比例（app/dsh/models.mjs 的 compactThresholdRatio）。
+// 两边指的是同一个真用量：这边到 17 万（20 万提前 3 万）提醒存记忆，dsh 那边到 20 万就压，
+// 顺序不能反（先记忆再压缩）
+export const COMPACT_CAP = 200_000
+
+// dsh 的触发点公式：floor(min(size × ratio, size − 输出上限 − 余量))，再压到固定数
 export function compactTrigger({ size, maxOutput, headroom = DEFAULT_HEADROOM, ratio = 0.8 } = {}) {
   const w = Number(size)
   const o = Number(maxOutput)
@@ -15,7 +28,7 @@ export function compactTrigger({ size, maxOutput, headroom = DEFAULT_HEADROOM, r
   const r = ratio === null || ratio === undefined ? 0.8 : Number(ratio)
   if (!Number.isFinite(w) || !Number.isFinite(o) || !Number.isFinite(h) || !Number.isFinite(r)) return 0
   if (w <= 0 || o <= 0 || h < 0 || r <= 0) return 0
-  const trigger = Math.floor(Math.min(w * r, w - o - h))
+  const trigger = Math.floor(Math.min(w * r, w - o - h, COMPACT_CAP))
   // 算不出正数就是不知道，不提醒
   return trigger > 0 ? trigger : 0
 }
@@ -27,6 +40,10 @@ export function flushMargin(trigger) {
   if (!Number.isFinite(t) || t <= 0) return 0
   return Math.max(30_000, Math.floor(t * 0.05))
 }
+
+// 压缩以后用量降了多少算「新的一段对话」：少 3 万以上，或者（掉到提醒线以下时）少了至少一成
+const DROP_ABSOLUTE = 30_000
+const DROP_RATIO = 0.1
 
 // 每个会话一份小状态：上一次报的用量、这一轮压缩周期里提醒过没有。
 export function createFlushWatch({ limitsOf } = {}) {
@@ -53,18 +70,21 @@ export function createFlushWatch({ limitsOf } = {}) {
       if (trigger <= 0) return false
 
       const state = states.get(sessionId) ?? { lastUsed: null, reminded: false }
-      // used 突然掉到上次的一半以下 = 压缩过了，新的一段对话开始，可以再提醒
-      if (state.lastUsed !== null && used < state.lastUsed / 2) {
-        state.reminded = false
-        state.lastUsed = used
-        states.set(sessionId, state)
-        return false
-      }
+      const margin = flushMargin(trigger)
+      // 压缩复位：用量跟上次比降了一截 = 新的一段对话，重新武装，下一次快到门槛再提醒一次。
+      // 不用「掉一半」：实测压完还剩 11 万 8 千（压之前 22 万），掉一半以下判不出来，
+      // 提醒就再也不会来（第二个周期过了 20 万都没存记忆）。
+      // 「降了一截」取两种：少 3 万以上，或者掉到提醒线以下而且少了至少一成
+      // （小窗口的模型压完只掉一点点，但掉到提醒线以下就说明是新的一段）。
+      const dropped = state.lastUsed === null ? 0 : state.lastUsed - used
+      const rearm = state.lastUsed !== null
+        && (dropped >= DROP_ABSOLUTE || (used < trigger - margin && dropped >= state.lastUsed * DROP_RATIO))
+      if (rearm) state.reminded = false
       state.lastUsed = used
       states.set(sessionId, state)
 
       if (state.reminded) return false
-      if (trigger - used < flushMargin(trigger)) {
+      if (trigger - used < margin) {
         state.reminded = true
         return true
       }

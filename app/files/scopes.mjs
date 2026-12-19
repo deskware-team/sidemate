@@ -7,11 +7,13 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { tooBroad } from './too-broad.mjs'
 
 // 最多几个（再多查询拼出来太长，用户自己也管不过来）
 export const SCOPES_MAX = 12
 
-const key = (path) => resolve(path).toLowerCase()
+// 末尾的反斜杠去掉再比：'C:\' 跟 'C:' 一回事，不然拼上下一个反斜杠就对不上
+const key = (path) => resolve(path).toLowerCase().replace(/[\\/]+$/, '')
 
 function readWhole(file) {
   try {
@@ -61,10 +63,17 @@ export function addFindScope(file, path, defaults = []) {
   const list = loadFindScopes(file, defaults)
   const target = typeof path === 'string' && isAbsolute(path) ? resolve(path) : ''
   if (!target) return { ok: false, why: 'findScope.notFolder', list }
+  // 盘根、系统目录、整个用户目录：太宽了，不给加
+  if (tooBroad(target)) return { ok: false, why: 'common.tooBroad', list }
   try { if (!statSync(target).isDirectory()) return { ok: false, why: 'findScope.notFolder', list } } catch { return { ok: false, why: 'findScope.notFolder', list } }
   if (list.some((one) => key(target) === key(one) || key(target).startsWith(`${key(one)}\\`))) return { ok: true, list }
   if (list.length >= SCOPES_MAX) return { ok: false, why: 'findScope.tooMany', list }
   return { ok: true, list: saveFindScopes(file, [...list, target]) }
+}
+
+// 恢复默认：范围回到默认那几个（文档、桌面、下载的真实位置）
+export function resetFindScopes(file, defaults = []) {
+  return saveFindScopes(file, defaults)
 }
 
 // 删一个

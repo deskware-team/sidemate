@@ -13,8 +13,9 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { BOOTSTRAP_TEMPLATE, COLORS, DEFAULT_BOTS, IDENTITY_LABELS, MEMORY_TEMPLATE, USER_TEMPLATE, agentsText, identityLine, identityText, patchIdentity, renameInAgents, rulesText } from './templates.mjs'
 import { pickColor } from './colors.mjs'
+import { NAME_MAX, flatName, nameChars, nameIssue } from './name.mjs'
 import { t } from '../copy/copy.mjs'
-import { renameWithRetry } from '../routines/store.mjs'
+import { readRoutines, renameWithRetry, writeRoutines } from '../routines/store.mjs'
 
 export const ROOT_MARKER = '.sidemate-root'
 // 删掉的 bot（12-09 u4 P1-4）：文件夹整个留着，根上放这个记号，列表、同事名单、例行都当它没有。
@@ -23,6 +24,11 @@ export const REMOVED_MARK = '.removed'
 export const USER_FILE = 'USER.md'
 // 第一次见面的带路（照 OpenClaw）：只有新装好时的桌伴有，走完伙伴写空、这里删掉
 export const BOOTSTRAP_FILE = 'BOOTSTRAP.md'
+// 带路跑了几个回合：记在伙伴目录里（点开头，moveIntoWork 会跳过，不挪进「资料」）
+export const BOOTSTRAP_ROUNDS = '.bootstrap-rounds'
+// 走完带路的几样（照 OpenClaw 的收尾判断，不靠模型自己写空）：跑够这么多回合、或者跑起来以后过了这么久
+const BOOTSTRAP_ROUNDS_MAX = 3
+const BOOTSTRAP_MAX_MS = 24 * 60 * 60 * 1000
 export const BOTS_DIR = 'bots'
 // bots\ 这一层的共用规矩：叫 AGENTS.md 是为了 dsh 照常读（app/dsh/bots.patch.yml 的候选名单）
 export const RULES_FILE = 'AGENTS.md'
@@ -33,17 +39,21 @@ const GUIDE_SOURCE = new URL('./sidemate-guide.md', import.meta.url)
 // botId：小写字母、数字、连字符，字母或数字开头，最长 32
 export const BOT_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
 // bot 文件夹根上属于 bot 自己的东西：不算成品，收下时也不清（app/workspace、app/task/outputs）
-export const BOT_OWN = Object.freeze(['AGENTS.md', 'IDENTITY.md', 'MEMORY.md', 'BOOTSTRAP.md', 'FOLDERS.md', 'memory', 'routines'])
+// 放行清单（GRANTS_FILE / ONCE_FILE）也是伙伴自己的：写在伙伴目录里，模型写不到，不能自己给自己放行。
+// 名字照 app/task/grants.mjs 里的 GRANTS_FILE / ONCE_FILE（直接写字符串，免得循环引用）
+export const BOT_OWN = Object.freeze(['AGENTS.md', 'IDENTITY.md', 'MEMORY.md', 'BOOTSTRAP.md', 'FOLDERS.md', 'memory', 'routines', 'grants.json', 'grants-once.json'])
+// 放行清单被挪进 files\ 之后的找回标记（点开头，moveIntoWork 本来就跳过）
+const RESTORE_MARK = '.grants-restored'
 // 它干活的地方：bot 文件夹里的 files\（任务窗右边抽屉那一页叫「资料」）。
 // 程序建的路径一律用英文名，少出编码、命令行、第三方工具认不了中文路径的岔子；改了老 bot 的成品就找不到，别改
 export const WORK_DIR = 'files'
-// 定时任务每一期的产出：files\scheduled\<定时任务 id>\<日期>\
+// 定时任务每一期的产出：files\scheduled\<定时任务 id>\<日期>\<时分秒>\
 export const ROUTINE_OUT = 'scheduled'
 // 0.5 定稿前用过一小段时间的中文名（资料\、资料\定时任务\）：只用来找到它们、改成上面的英文名
 const LEGACY_WORK = t('botFolder.legacyWork')
 const LEGACY_ROUTINES = t('botFolder.legacyRoutines')
-// 名字、管什么的长度上限（界面和 IDENTITY.md 都照这个）
-export const NAME_MAX = 12
+// 名字、管什么的长度上限（界面和 IDENTITY.md 都照这个；名字的规矩在 ./name.mjs）
+export { NAME_MAX }
 export const ABOUT_MAX = 120
 
 export function botsDir(root) {
@@ -101,12 +111,95 @@ function seedBot(root, { id, name, color, about, role, bootstrap = false }) {
   return dir
 }
 
-// 第一次见面走完了：伙伴把 BOOTSTRAP.md 写成了空的（它删文件要问用户，所以写空），这里替它删掉
-function dropDoneBootstrap(dir) {
+// 带路（BOOTSTRAP.md）走完了没有（纯函数，好单独验）：
+// 用户在 USER.md 里记了自己的事、伙伴在 MEMORY.md 或 memory\ 里记了东西、跑够了三个回合，都算走完；
+// 跑了至少一轮以后又过了 24 小时（从第一次跑那回合算起）也算走完。
+// 24 小时不从放文件的时候算：装好两天后才第一次打开，那会儿带路才刚开始，不算走完
+export function bootstrapDone({ seededAt = 0, now = 0, userChangedAt = 0, userIsTemplate = false, memoryChangedAt = 0, rounds = 0, firstRoundAt = 0 } = {}) {
+  if (userChangedAt > seededAt && !userIsTemplate) return true
+  if (memoryChangedAt > seededAt) return true
+  if (Number(rounds || 0) >= BOOTSTRAP_ROUNDS_MAX) return true
+  if (Number(rounds || 0) >= 1 && Number(firstRoundAt || 0) > 0 && now - Number(firstRoundAt) > BOOTSTRAP_MAX_MS) return true
+  return false
+}
+
+// 文件最后一次改的时间；读不到算 0
+function mtimeOf(path) {
+  try { return statSync(path).mtimeMs } catch { return 0 }
+}
+
+// 伙伴自己的记忆：MEMORY.md 和 memory\ 里的文件，最近一次改的时间
+function memoryChangedAt(dir) {
+  let newest = mtimeOf(join(dir, 'MEMORY.md'))
+  let names = []
+  try { names = readdirSync(join(dir, 'memory'), { withFileTypes: true }) } catch { return newest }
+  for (const one of names) {
+    if (!one.isFile()) continue
+    const at = mtimeOf(join(dir, 'memory', one.name))
+    if (at > newest) newest = at
+  }
+  return newest
+}
+
+// 共用的 USER.md 还是模板原样吗（还是原样，说明用户还没写自己的事）
+function userFileIsTemplate(root) {
+  let text = ''
+  try { text = readFileSync(join(root, USER_FILE), 'utf8') } catch { return true }
+  return text.trim() === String(USER_TEMPLATE).trim()
+}
+
+// 带路跑了几个回合、第一次跑是什么时候（老写法只记了数，firstAt 就不知道了）
+function readBootstrapRounds(dir) {
+  const none = { rounds: 0, firstAt: 0 }
+  let text = ''
+  try { text = readFileSync(join(dir, BOOTSTRAP_ROUNDS), 'utf8') } catch { return none }
+  const raw = String(text).trim()
+  if (!raw) return none
+  if (raw.startsWith('{')) {
+    let data = null
+    try { data = JSON.parse(raw) } catch { return none }
+    const rounds = Number(data?.rounds ?? 0)
+    const firstAt = Number(data?.firstAt ?? 0)
+    return {
+      rounds: Number.isFinite(rounds) && rounds > 0 ? rounds : 0,
+      firstAt: Number.isFinite(firstAt) && firstAt > 0 ? firstAt : 0,
+    }
+  }
+  const n = Number(raw)
+  return { rounds: Number.isFinite(n) && n > 0 ? n : 0, firstAt: 0 }
+}
+
+// 带路走完了就把 BOOTSTRAP.md 删掉（伙伴照老办法写空了也一样删），计数文件一起清。
+// 走没走完由程序判，不只看模型写没写空。
+export function pruneBootstrap(dir, { root = '', now = Date.now } = {}) {
   const file = join(dir, BOOTSTRAP_FILE)
   let text = null
-  try { text = readFileSync(file, 'utf8') } catch { return }
-  if (!text.trim()) { try { rmSync(file, { force: true }) } catch { /* 删不掉下次再说 */ } }
+  try { text = readFileSync(file, 'utf8') } catch { return false }
+  const { rounds, firstAt } = readBootstrapRounds(dir)
+  const done = !text.trim() || bootstrapDone({
+    seededAt: mtimeOf(file),
+    now: now(),
+    userChangedAt: mtimeOf(join(root, USER_FILE)),
+    userIsTemplate: userFileIsTemplate(root),
+    memoryChangedAt: memoryChangedAt(dir),
+    rounds,
+    firstRoundAt: firstAt,
+  })
+  if (!done) return false
+  try { rmSync(file, { force: true }) } catch { return false }
+  try { rmSync(join(dir, BOOTSTRAP_ROUNDS), { force: true }) } catch { /* 删不掉下次再说 */ }
+  return true
+}
+
+// 伙伴做完一轮就记一笔（BOOTSTRAP.md 不在了就不记）
+export function noteBootstrapRound(dir) {
+  if (!existsSync(join(dir, BOOTSTRAP_FILE))) return 0
+  const cur = readBootstrapRounds(dir)
+  const rounds = cur.rounds + 1
+  // 第一次跑的那会儿也记下来：24 小时从这儿算，不是从放文件的时候算
+  const firstAt = cur.firstAt || Date.now()
+  try { writeAtomic(join(dir, BOOTSTRAP_ROUNDS), `${JSON.stringify({ rounds, firstAt })}\n`) } catch { /* 写不成下次再说 */ }
+  return rounds
 }
 
 // 设置 › 关于「再认识一次桌伴」：桌伴文件夹里重新放一份 BOOTSTRAP.md（已经有、没走完的不动），回这个伙伴的文件夹
@@ -116,7 +209,11 @@ export function seedBootstrapAgain(root, id = 'desk') {
   const file = join(dir, BOOTSTRAP_FILE)
   let text = ''
   try { text = readFileSync(file, 'utf8') } catch { text = '' }
-  if (!text.trim()) writeAtomic(file, BOOTSTRAP_TEMPLATE)
+  if (!text.trim()) {
+    writeAtomic(file, BOOTSTRAP_TEMPLATE)
+    // 重新带一遍：回合数从头数
+    try { rmSync(join(dir, BOOTSTRAP_ROUNDS), { force: true }) } catch { /* 删不掉下次再说 */ }
+  }
   return dir
 }
 
@@ -138,7 +235,7 @@ export function ensureBotsHome(root) {
   const bots = listBots(base)
   // 老样子（成品、received\ 直接在 bot 文件夹根上；用过一小段的中文名）：挪进 files\
   for (const bot of bots) moveIntoWork(bot.dir)
-  for (const bot of bots) dropDoneBootstrap(bot.dir)
+  for (const bot of bots) pruneBootstrap(bot.dir, { root: base })
   return bots
 }
 
@@ -158,6 +255,25 @@ function syncGuide(base) {
 // 挪不动的（被 Word 占着）、目标里已经有同名文件的：留在原地，下次起来再试，不盖掉任何东西。
 // 返回挪了几样（测试看）
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+// 0.5.1 升上来的：放行清单被挪进了 files\（「资料」里），挪回伙伴目录。只找回一次（记号 .grants-restored）：
+// 以后伙伴在 files\ 里自己写个同名文件，不能当成真放行挪进伙伴目录。
+function restoreGrants(home, work) {
+  if (existsSync(join(home, RESTORE_MARK))) return
+  let done = true
+  for (const name of BOT_OWN.filter((one) => one.endsWith('.json'))) {
+    const from = join(work, name)
+    if (!existsSync(from)) continue
+    const to = join(home, name)
+    try {
+      if (existsSync(to)) rmSync(from, { force: true }) // 伙伴目录里那份是真的，files\ 里那份删掉
+      else renameWithRetry(renameSync, from, to)
+    } catch {
+      done = false // 挪不动（被占着）：不写记号，下次起来再挪
+    }
+  }
+  if (!done) return
+  try { writeAtomic(join(home, RESTORE_MARK), '') } catch { /* 写不成下次再来 */ }
+}
 export function moveIntoWork(dir) {
   const home = String(dir ?? '')
   const work = join(home, WORK_DIR)
@@ -178,6 +294,7 @@ export function moveIntoWork(dir) {
   if (existsSync(join(home, LEGACY_WORK))) move(join(home, LEGACY_WORK), work)
   try { mkdirSync(work, { recursive: true }) } catch { return moved }
   if (existsSync(join(work, LEGACY_ROUTINES))) move(join(work, LEGACY_ROUTINES), join(work, ROUTINE_OUT))
+  restoreGrants(home, work)
   let names = []
   try { names = readdirSync(home, { withFileTypes: true }) } catch { return moved }
   for (const one of names) {
@@ -250,14 +367,28 @@ function newBotId(root, now, random) {
   throw new Error('cannot pick a bot id')
 }
 
-// 新建一个 bot：名字必填，颜色不给就挑用得最少的（./colors.mjs），role 是「你是谁」那几句（不给就用默认那句）。
+// 已经有的名字（除了 exceptId 那一个）：现有的伙伴都算，删掉的不算（它的文件夹还在那儿，但名字还回来了）
+function takenNames(root, exceptId = '') {
+  return listBots(root).filter((one) => one.id !== exceptId).map((one) => one.name).filter(Boolean)
+}
+
+// 名字有问题：带上一个码，界面照码说红字
+function nameError(issue) {
+  const error = new Error(`bot name ${issue}`)
+  error.code = `name-${issue}`
+  return error
+}
+
+// 新建一个 bot：名字必填，颜色不给就挑没人用的（./colors.mjs），role 是「你是谁」那几句（不给就用默认那句）。
 // 「＋」里的现成伙伴 12-10 去掉了：只认这几样，不再认 preset、不再多带文件；
 // 以前照现成的建好的（带着自己的规矩、BOOTSTRAP.md）就是普通伙伴，照常读
 export function createBot(root, fields = {}, { now = Date.now, random = Math.random } = {}) {
   const { name, color, about = '', role = null } = fields
-  const clean = clip(name, NAME_MAX)
-  if (!clean) throw new Error('bot name required')
   ensureBotsHome(root)
+  const clean = flatName(name)
+  // 空名、太长、跟已有的重名都不建（重名连「桌伴」「新闻」也算：那是两个默认伙伴的名字）
+  const issue = nameIssue(clean, { taken: takenNames(root) })
+  if (issue) throw nameError(issue)
   const used = listBots(root).map((bot) => bot.color.toUpperCase())
   const pick = /^#[0-9a-fA-F]{6}$/.test(String(color ?? '')) ? color : pickColor(used)
   const id = newBotId(root, now, random)
@@ -272,9 +403,16 @@ export function updateBot(root, id, patch = {}) {
   if (!existsSync(dir)) return null
   const now = readIdentity(dir, id)
   const next = {
-    name: patch.name !== undefined ? clip(patch.name, NAME_MAX) || now.name : now.name,
+    name: now.name,
     color: /^#[0-9a-fA-F]{6}$/.test(String(patch.color ?? '')) ? patch.color : now.color,
     about: patch.about !== undefined ? clip(patch.about, ABOUT_MAX) : now.about,
+  }
+  // 改名字：空名、太长、跟别的伙伴重名都不改（自己原来的名字不算重名）
+  if (patch.name !== undefined) {
+    const clean = flatName(patch.name)
+    const issue = nameIssue(clean, { taken: takenNames(root, id) })
+    if (issue) throw nameError(issue)
+    next.name = clean
   }
   const file = join(dir, 'IDENTITY.md')
   let text = ''
@@ -304,13 +442,27 @@ export function canRemoveBot(id) {
 }
 
 // 删一个 bot（12-09 u4 P1-4）：文件夹根上放个记号（REMOVED_MARK），列表里就没它了；文件夹、成品、对话记录都不动。
-// 它的定时任务、同事名单由调用方收拾（app/task/bots-wire.mjs）。删成了回 true
+// 它的定时任务一起去掉（例行都在 <数据根>\routines\routines.json 里，照 botId 挑；app/routines/store.mjs 读写）。
+// 同事名单由调用方收拾（app/task/bots-wire.mjs）。删成了回 true
 export function removeBot(root, id) {
   if (!canRemoveBot(id)) return false
   const dir = botDir(root, id)
   if (!existsSync(dir) || existsSync(join(dir, REMOVED_MARK))) return false
   writeAtomic(join(dir, REMOVED_MARK), `${JSON.stringify({ removedAt: new Date().toISOString() })}\n`)
+  removeRoutinesOf(root, id)
   return true
+}
+
+// 删伙伴：把它的例行从 routines.json 里去掉（别的伙伴的留着）
+function removeRoutinesOf(root, botId) {
+  const dir = join(String(root ?? ''), 'routines')
+  let state = null
+  try { state = readRoutines(dir) } catch { return 0 }
+  const keep = state.routines.filter((one) => one && one.botId !== botId)
+  const gone = state.routines.length - keep.length
+  if (!gone) return 0
+  try { writeRoutines(dir, { routines: keep, lastRuns: state.lastRuns }) } catch { return 0 }
+  return gone
 }
 
 export function writeCurrent(file, id) {
@@ -324,7 +476,7 @@ export function writeCurrent(file, id) {
   }
 }
 
+// 截到几个字：按字形簇算（一个表情算 1 个字），不是按 UTF-16 码元
 function clip(text, max) {
-  const flat = String(text ?? '').replace(/\s+/g, ' ').trim()
-  return Array.from(flat).slice(0, max).join('')
+  return nameChars(flatName(text)).slice(0, max).join('')
 }

@@ -48,6 +48,8 @@ export function createMailbox(options = {}) {
     isBusy: isBusyOption = null,
     // 转交文件（0.5.1）：send_to_bot 带了 files，把这几份复制进对方的资料（received\），回 { copied: [对方那边的路径], skipped: [没拷成的] }
     attach = null,
+    // 一个伙伴的文件夹在哪（12-16：伙伴之间能互相读，list_bots 每行后面带上）；不给就不带
+    folderOf = null,
   } = options
   if (typeof deliver !== 'function') throw new Error(t('mail.needDeliver'))
 
@@ -511,7 +513,9 @@ export function createMailbox(options = {}) {
     for (const bot of others) {
       const twin = others.some(one => one !== bot && one.name === bot.name)
       const name = twin ? t('mail.twinName', { name: bot.name, id: bot.id }) : t('mail.botName', { name: bot.name })
-      rows.push(`${name}：${bot.description}${bot.busy ? t('mail.busyMark') : ''}`)
+      let folder = ''
+      try { folder = typeof folderOf === 'function' ? String(folderOf(bot.id) || '') : '' } catch { folder = '' }
+      rows.push(`${name}：${bot.description}${bot.busy ? t('mail.busyMark') : ''}${folder ? t('mail.botFolder', { path: folder }) : ''}`)
     }
     if (!rows.length) return t('mail.noOthers')
     return rows.join('\n')

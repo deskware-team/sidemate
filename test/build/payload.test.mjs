@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { deflateRawSync } from 'node:zlib'
-import { NODE_SHA256, NODE_VERSION, PLOT_WHEELS, PYPDF_WHEEL, bundledPackages, hostTarget, listedNodeSha, runtimePackages, selectWheels, unzip, wheelKey } from '../../build/payload.mjs'
+import { CHARSET_WHEEL, NODE_SHA256, NODE_VERSION, PLOT_WHEELS, PYPDF_WHEEL, bundledPackages, hostTarget, listedNodeSha, runtimePackages, selectWheels, unzip, wheelKey } from '../../build/payload.mjs'
 
 test('wheel names match the eight office packages', () => {
   assert.equal(wheelKey('https://files.pythonhosted.org/packages/aa/python_docx-1.2.0-py3-none-any.whl'), 'python-docx')
@@ -57,6 +57,21 @@ test('pypdf 6.1.1 is pinned beside the office wheels', () => {
   }
   assert.equal(bundledPackages(lock).pypdf, '6.1.1')
   assert.equal(runtimePackages(lock).pypdf, undefined)
+})
+
+// 读 txt 的编码要靠它（app/files/read_document.py 的 detect_text），所以随包 Python 里必须有
+test('charset-normalizer 3.5.3 is pinned as a pure python wheel', () => {
+  assert.equal(CHARSET_WHEEL.version, '3.5.3')
+  assert.match(CHARSET_WHEEL.url, /\/charset_normalizer-3\.5\.3-py3-none-any\.whl$/)
+  assert.equal(CHARSET_WHEEL.sha256, '96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132')
+  const lock = {
+    pythonPackages: {
+      Pillow: '12.3.0', lxml: '6.1.3', 'python-docx': '1.2.0', 'typing-extensions': '4.16.0',
+      'python-pptx': '1.0.2', XlsxWriter: '3.2.9', openpyxl: '3.1.5', 'et-xmlfile': '2.0.0',
+    },
+  }
+  assert.equal(bundledPackages(lock)['charset-normalizer'], '3.5.3')
+  assert.equal(runtimePackages(lock)['charset-normalizer'], undefined)
 })
 
 // 24.13.0 的 fs.rmSync 碰上中文路径删不掉、有的直接崩；24.13.1 起修了

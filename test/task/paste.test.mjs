@@ -1,4 +1,6 @@
 // 往任务窗贴东西：太长的文字存成文件、图片存成文件、能改回文字。
+// 12-15 审：贴图不再拦——认得的三种（文件头也对）当图片存（image: true），
+// 别的格式、文件头对不上的照 MIME 起扩展名存成普通文件（image: false）交给模型；空的不存也不说（不再有 Si702 / Si704）。
 
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -114,21 +116,21 @@ test('存进去的内容和原文一字不差', () => {
   }
 })
 
-test('三种图片都能存，扩展名对得上', () => {
+test('三种图片都能存，扩展名对得上，当图片（image: true）', () => {
   const dir = tempDir()
   try {
     const png = saveImage(dir, PNG_BUF, 'image/png')
-    assert.equal(png.ok, true)
-    assert.equal(png.name, '贴的图-1.png')
-    assert.equal(png.path, join(dir, '贴的图-1.png'))
+    assert.deepEqual(png, { ok: true, path: join(dir, '贴的图-1.png'), name: '贴的图-1.png', image: true })
 
     const jpg = saveImage(dir, JPG_BUF, 'image/jpeg')
     assert.equal(jpg.ok, true)
     assert.equal(jpg.name, '贴的图-2.jpg')
+    assert.equal(jpg.image, true)
 
     const webp = saveImage(dir, WEBP_BUF, 'image/webp')
     assert.equal(webp.ok, true)
     assert.equal(webp.name, '贴的图-3.webp')
+    assert.equal(webp.image, true)
 
     assert.equal(readFileSync(png.path).length, PNG_BUF.length, '图片内容不对')
   } finally {
@@ -136,22 +138,58 @@ test('三种图片都能存，扩展名对得上', () => {
   }
 })
 
-test('说是图片但内容不对、格式不支持的、空的，都不收', () => {
+test('不认的图片格式（gif、bmp、svg……）、文件头对不上的：照 MIME 起扩展名存成普通文件（image: false），不再拦', () => {
   const dir = tempDir()
   try {
+    const gifBytes = Buffer.from('GIF89a……')
+    const gif = saveImage(dir, gifBytes, 'image/gif')
+    assert.deepEqual(gif, { ok: true, path: join(dir, '贴的图-1.gif'), name: '贴的图-1.gif', image: false })
+    assert.equal('code' in gif, false, '不再回码')
+    assert.deepEqual(readFileSync(gif.path), gifBytes, '原样存')
+
+    // 同一天贴的图不管什么扩展名共用一套号（12-15 x7b：原来 gif、bmp 各从 1 开始）
+    const bmp = saveImage(dir, Buffer.from('BM……'), 'image/bmp')
+    assert.equal(bmp.ok, true)
+    assert.equal(bmp.name, '贴的图-2.bmp')
+    assert.equal(bmp.image, false)
+
+    const svg = saveImage(dir, Buffer.from('<svg/>'), 'image/svg+xml')
+    assert.match(svg.name, /^贴的图-\d+\.svg$/)
+    assert.equal(svg.image, false)
+
+    // 说是 PNG、文件头哪种图都对不上：存成 .bin、不当图片（小签按扩展名画，别画成图）
     const fake = saveImage(dir, Buffer.from('这其实是文字', 'utf8'), 'image/png')
-    assert.equal(fake.ok, false)
-    assert.equal(fake.code, 'Si702')
+    assert.equal(fake.ok, true)
+    assert.match(fake.name, /^贴的图-\d+\.bin$/)
+    assert.equal(fake.image, false)
+    // 说是 PNG、其实是 JPEG：照文件头认，存成 .jpg、当图片
+    const jpeg = saveImage(dir, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]), 'image/png')
+    assert.match(jpeg.name, /^贴的图-\d+\.jpg$/)
+    assert.equal(jpeg.image, true)
+    assert.equal('code' in fake, false)
+    assert.equal(readFileSync(fake.path, 'utf8'), '这其实是文字')
 
-    const gif = saveImage(dir, Buffer.from('GIF89a'), 'image/gif')
-    assert.equal(gif.ok, false)
-    assert.equal(gif.code, 'Si702')
+    // 认不出 MIME 的：存成 .bin
+    const odd = saveImage(dir, Buffer.from('??'), 'application/octet-stream')
+    assert.equal(odd.ok, true)
+    assert.match(odd.name, /^贴的图-\d+\.bin$/)
+    assert.equal(odd.image, false)
 
-    const empty = saveImage(dir, Buffer.alloc(0), 'image/png')
-    assert.equal(empty.ok, false)
-    assert.equal(empty.code, 'Si704')
+    // 五份都在，谁也没盖掉谁
+    assert.deepEqual(readdirSync(dir).sort(), [gif.name, bmp.name, svg.name, fake.name, jpeg.name, odd.name].sort())
+    assert.equal(new Set([gif.name, bmp.name, svg.name, fake.name, jpeg.name, odd.name]).size, 6)
+  } finally {
+    cleanup(dir)
+  }
+})
 
-    assert.deepEqual(readdirSync(dir), [], '不该存下任何文件')
+test('什么都没贴上（空的）：回 { ok: false }，不带码、不存文件', () => {
+  const dir = tempDir()
+  try {
+    assert.deepEqual(saveImage(dir, Buffer.alloc(0), 'image/png'), { ok: false })
+    assert.deepEqual(saveImage(dir, Buffer.alloc(0), 'image/gif'), { ok: false })
+    assert.deepEqual(saveImage(dir, null, 'image/png'), { ok: false })
+    assert.equal(existsSync(dir) ? readdirSync(dir).length : 0, 0, '不该存下任何文件')
   } finally {
     cleanup(dir)
   }

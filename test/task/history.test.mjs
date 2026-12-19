@@ -191,13 +191,13 @@ test('addNote 记一行要留着的灰字（12-10 r5 P3-6）：挂在现在这�
     const id = history.start({ workspace: taskDir(tasksDir, '20261111150405'), prompt: '复制到 outbox' })
     history.say(id, 'it', '我先复制。')
     now.advance(1000)
-    history.addNote(id, { text: '照你放行过的：往「outbox」里改文件', quiet: true })
+    history.addNote(id, { text: '照你放行过的：往「outbox」里修改文件', quiet: true })
     history.addNote(id, { text: '   ', quiet: true })
     history.say(id, 'it', '复制好了。')
     history.addNote(id, { text: '你让我停下了，点「继续」接着做' })
     const record = history.get(id)
     assert.deepEqual(record.notes, [
-      { text: '照你放行过的：往「outbox」里改文件', quiet: true, at: BASE + 1000, after: 2 },
+      { text: '照你放行过的：往「outbox」里修改文件', quiet: true, at: BASE + 1000, after: 2 },
       { text: '你让我停下了，点「继续」接着做', quiet: false, at: BASE + 1000, after: 3 },
     ])
     assert.equal(record.messages.length, 3, '灰字不算一句话')

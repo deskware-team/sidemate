@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import test, { after } from 'node:test'
 import { measure } from '../../build/lines.mjs'
+import * as workspaceModule from '../../app/workspace/index.mjs'
 import {
-  MATERIAL_EXTENSIONS, MAX_FILE_BYTES, MAX_TOTAL_BYTES, clearWorkspace, copyMaterials, listFiles,
+  MATERIAL_EXTENSIONS, clearWorkspace, copyMaterials, listFiles,
   prepareTask,
   snapshotWorkspace,
 } from '../../app/workspace/index.mjs'
+import { jpegBytes, pngBytes, webpBytes } from './image-bytes.mjs'
 
 const roots = []
 const now = new Date(2026, 10, 4)
@@ -26,6 +28,13 @@ function write(path, text) {
   return path
 }
 
+// 图：手搓的文件头（宽高写在里头），不写假的扩展名
+function writeImage(path, bytes) {
+  mkdirSync(join(path, '..'), { recursive: true })
+  writeFileSync(path, bytes)
+  return path
+}
+
 after(() => {
   for (const dir of roots) { try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) } catch { /* Windows 上进程刚收掉还占着文件：删不掉就留给系统清 */ } }
 })
@@ -34,7 +43,7 @@ test('a task gets its own folder under tasks, and the products stay in its root'
   const root = scratch('sidemate-root-')
   const folder = join(root, '用户 的文件夹')
   const source = write(join(folder, '上周 周报.docx'), '范本')
-  write(join(folder, '子目录', '不该拷.md'), '里面')
+  write(join(folder, '子目录', '里面.md'), '里面')
   const dropped = prepareTask({ paths: [folder], prompt: '汇成本周周报后面这些不要了', root, now })
   assert.equal(dropped.kind, 'folder')
   assert.equal(dropped.sourceDir, folder)
@@ -45,6 +54,8 @@ test('a task gets its own folder under tasks, and the products stay in its root'
   // 用户给的文件副本在任务文件夹的 received\ 里
   assert.equal(readFileSync(dropped.copied[0].to, 'utf8'), '范本')
   assert.equal(dropped.copied[0].to.startsWith(join(dropped.workspace, 'received')), true)
+  // 子文件夹整棵照拷（12-15 起不再只收第一层）
+  assert.equal(readFileSync(join(dropped.workspace, 'received', '子目录', '里面.md'), 'utf8'), '里面')
   // 成品就写在任务文件夹根目录：桌伴不再往别处拷一份
   const product = write(join(dropped.workspace, '本周周报.docx'), '新的')
   assert.equal(readFileSync(product, 'utf8'), '新的')
@@ -87,29 +98,34 @@ test('chinese names, spaces, and a long path all copy', () => {
   assert.equal(task.copied[0].to.startsWith(join(task.workspace, 'received')), true)
 })
 
-test('copy keeps the first level, skips env, links, and the wrong type', (t) => {
+test('copy takes every type and the subfolders, and only skips env and links', (t) => {
   const root = scratch('sidemate-copy-')
   const folder = join(root, '材料')
   write(join(folder, '笔记.MD'), '正文')
   write(join(folder, '.env'), 'DSH_HOME=/tmp/nope')
-  write(join(folder, '照片.png'), 'png')
+  writeImage(join(folder, '照片.png'), pngBytes(100, 100))
   write(join(folder, '程序.exe'), 'exe')
   write(join(folder, '空.txt'), '')
-  write(join(folder, '子目录', '里面.docx'), '不拷')
+  write(join(folder, '子目录', '里面.docx'), '也拷')
   const outside = write(join(root, '外面.docx'), '链接目标-不该出现')
   const linkPath = join(folder, '联接.docx')
   const linked = tryLink(t, outside, linkPath)
   const task = prepareTask({ paths: [folder], prompt: '汇成/本周:周报', root, now })
   const names = task.copied.map(item => item.to.split(/[/\\]/).pop()).sort()
-  // 图片算材料（拖图片文件进来不再算类型不对），照旧拷进工作区
-  assert.deepEqual(names, ['照片.png', '空.txt', '笔记.MD'])
+  // 12-15 审：不做输入限制——不认的类型（.exe）照拷，子文件夹整棵拷进 received\子目录\（记成一条 dir）
+  assert.deepEqual(names, ['照片.png', '空.txt', '程序.exe', '笔记.MD', '子目录'].sort())
+  const sub = task.copied.find((item) => item.dir === true)
+  assert.equal(basename(sub.to), '子目录')
+  assert.equal(sub.count, 1)
+  assert.equal(readFileSync(join(task.workspace, 'received', '子目录', '里面.docx'), 'utf8'), '也拷')
   assert.equal(/^\d{14}$/.test(basename(task.workspace)), true)
   assert.equal(task.skipped.some(item => item.reason === 'env-file'), true)
   if (linked) assert.equal(task.skipped.some(item => item.reason === 'link'), true)
-  assert.equal(task.skipped.some(item => item.reason === 'wrong-type' && item.path.endsWith('程序.exe')), true)
+  // 不再有 wrong-type、subfolder 这两种记录
+  assert.equal(task.skipped.some(item => item.reason === 'wrong-type'), false)
+  assert.equal(task.skipped.some(item => item.reason === 'subfolder'), false)
   assert.equal(task.skipped.some(item => item.reason === 'not-a-file'), false)
-  // 子文件夹不拷，但记下来、数清里面有几份（对话里要告诉用户「子文件夹里的 N 份没带上」）
-  assert.deepEqual(task.skipped.filter(item => item.reason === 'subfolder').map(item => [basename(item.path), item.count]), [['子目录', 1]])
+  assert.deepEqual(task.skipped.map(item => item.reason).sort(), linked ? ['env-file', 'link'] : ['env-file'])
   assert.equal(readFileSync(outside, 'utf8'), '链接目标-不该出现')
   if (linked) {
     const again = prepareTask({ paths: [linkPath], prompt: '链接', root, now })
@@ -118,59 +134,147 @@ test('copy keeps the first level, skips env, links, and the wrong type', (t) => 
   }
 })
 
-test('materials include images: png jpg jpeg webp are copied, not watched as the wrong type', () => {
+test('materials include images, and images of other kinds (gif) are copied too', () => {
   assert.deepEqual(MATERIAL_EXTENSIONS.slice(-4), ['.png', '.jpg', '.jpeg', '.webp'])
   const root = scratch('sidemate-img-')
   const folder = join(root, '材料')
-  write(join(folder, '截图.png'), 'png')
-  write(join(folder, '照片.JPG'), 'jpg')
-  write(join(folder, '样张.webp'), 'webp')
+  writeImage(join(folder, '截图.png'), pngBytes(100, 100))
+  writeImage(join(folder, '照片.JPG'), jpegBytes(800, 600))
+  writeImage(join(folder, '样张.webp'), webpBytes(800, 600))
   write(join(folder, '动画.gif'), 'gif')
   const task = prepareTask({ paths: [folder], prompt: '图', root, now })
-  assert.deepEqual(task.copied.map(item => basename(item.to)).sort(), ['截图.png', '样张.webp', '照片.JPG'])
-  assert.equal(task.skipped.some(item => item.reason === 'wrong-type' && item.path.endsWith('动画.gif')), true)
+  // MATERIAL_EXTENSIONS 只管预览窗左栏认哪些算材料，拷进工作区不看它
+  assert.deepEqual(task.copied.map(item => basename(item.to)).sort(), ['动画.gif', '截图.png', '样张.webp', '照片.JPG'].sort())
+  assert.deepEqual(task.skipped, [])
 })
 
 test('copyMaterials adds files to a working workspace under the same rules', () => {
   const root = scratch('sidemate-more-')
   const ws = join(root, 'tasks', '202611040000')
   write(join(ws, '甲.md'), '已经在工作区里')
-  const image = write(join(root, '贴的图-1.png'), 'png')
-  const big = write(join(root, '太大.zip'), 'x')
-  const more = copyMaterials({ workspace: ws, paths: [image, big] })
-  assert.deepEqual(more.copied.map(item => [basename(item.from), basename(item.to)]), [['贴的图-1.png', '贴的图-1.png']])
-  assert.equal(more.skipped.some(item => item.reason === 'wrong-type' && item.path === big), true)
+  const image = writeImage(join(root, '贴的图-1.png'), pngBytes(100, 100))
+  const zip = write(join(root, '资料包.zip'), 'x')
+  const more = copyMaterials({ workspace: ws, paths: [image, zip] })
+  // 不认的类型（.zip）也照拷
+  assert.deepEqual(more.copied.map(item => [basename(item.from), basename(item.to)]), [['贴的图-1.png', '贴的图-1.png'], ['资料包.zip', '资料包.zip']])
+  assert.deepEqual(more.skipped, [])
   // 副本拷进任务文件夹的 received\ 里
-  assert.equal(readFileSync(join(ws, 'received', '贴的图-1.png'), 'utf8'), 'png')
-  assert.equal(existsSync(join(ws, '太大.zip')), false)
+  assert.equal(readFileSync(join(ws, 'received', '贴的图-1.png')).length, pngBytes(100, 100).length)
+  assert.equal(readFileSync(join(ws, 'received', '资料包.zip'), 'utf8'), 'x')
+  assert.equal(existsSync(join(ws, '资料包.zip')), false)
   // 同名不覆盖：带序号另存
-  write(join(root, '贴的图-1.png'), '第二张同名的图')
+  writeImage(join(root, '贴的图-1.png'), pngBytes(120, 120))
   const again = copyMaterials({ workspace: ws, paths: [join(root, '贴的图-1.png')] })
   assert.equal(basename(again.copied[0].to), '贴的图-1-2.png')
 })
 
-test('a file or a batch over the cap is left out', () => {
+test('老格式（.doc .wps .xls .ppt）也收下：模型自己转成新格式再读', () => {
+  const root = scratch('sidemate-old-')
+  const folder = join(root, '材料')
+  write(join(folder, '周报.doc'), '老')
+  write(join(folder, '表.wps'), '老')
+  write(join(folder, '数.xls'), '老')
+  write(join(folder, '讲.ppt'), '老')
+  const task = prepareTask({ paths: [folder], prompt: '看看', root, now })
+  assert.deepEqual(task.copied.map(item => basename(item.to)).sort(), ['周报.doc', '数.xls', '表.wps', '讲.ppt'])
+  // 拷进去那会儿原件的样子记下了（大小、修改时间）：以后靠它认出这份改过了
+  assert.match(task.copied[0].stamp, /^\d+:\d+(\.\d+)?$/)
+})
+
+test('原件改过了：重新拷到同一个位置，名字不变', () => {
+  const root = scratch('sidemate-again-')
+  const ws = join(root, 'tasks', '202611040000')
+  const source = write(join(root, '周报.docx'), '第一版')
+  const first = copyMaterials({ workspace: ws, paths: [source] })
+  assert.equal(readFileSync(first.copied[0].to, 'utf8'), '第一版')
+  write(join(root, '周报.docx'), '第二版，改过了')
+  const again = copyMaterials({ workspace: ws, paths: [source], targets: new Map([[resolve(source), first.copied[0].to]]) })
+  assert.equal(again.copied[0].to, first.copied[0].to, '还是同一个位置')
+  assert.equal(readFileSync(first.copied[0].to, 'utf8'), '第二版，改过了')
+  assert.equal(existsSync(join(ws, 'received', '周报-2.docx')), false, '名字不变')
+})
+
+test('no size cap: a file over 32 MB and a batch over the old caps are all copied', () => {
+  // 12-15 审：不做输入限制，MAX_FILE_BYTES / MAX_TOTAL_BYTES 删了，老的 maxFileBytes / maxTotalBytes 传了也不管
+  assert.equal('MAX_FILE_BYTES' in workspaceModule, false)
+  assert.equal('MAX_TOTAL_BYTES' in workspaceModule, false)
+  assert.equal(existsSync(new URL('../../app/workspace/image-size.mjs', import.meta.url)), false, 'image-size 模块删了')
   const root = scratch('sidemate-cap-')
   const folder = join(root, '材料')
   const small = write(join(folder, 'a.txt'), '12345678')
   const also = write(join(folder, 'b.txt'), 'abcdefgh')
   const huge = write(join(folder, 'c.txt'), '123456789')
-  const task = prepareTask({
-    paths: [folder],
-    prompt: '上限',
-    root,
-    now,
-    maxFileBytes: 8,
-    maxTotalBytes: 12,
-  })
-  assert.equal(task.copied.length, 1)
-  assert.equal(task.copied[0].from, small)
-  assert.equal(task.skipped.filter(item => item.reason === 'too-big').map(item => item.path).sort().join(), [also, huge].sort().join())
-  // 单份太大和加起来太大分开记：跟用户说的不一样
-  assert.equal(task.skipped.find(item => item.path === huge).total, undefined)
-  assert.equal(task.skipped.find(item => item.path === also).total, true)
-  assert.equal(MAX_FILE_BYTES, 32 * 1024 * 1024)
-  assert.equal(MAX_TOTAL_BYTES, 128 * 1024 * 1024)
+  const capped = prepareTask({ paths: [folder], prompt: '上限', root, now, maxFileBytes: 8, maxTotalBytes: 12 })
+  assert.deepEqual(capped.copied.map(item => item.from).sort(), [small, also, huge].sort())
+  assert.deepEqual(capped.skipped, [])
+  // 真超过 32 MB 的一份（原来的单份上限），还是个不认的类型：照拷
+  const big = join(root, '录像-33MB.mkv')
+  writeFileSync(big, Buffer.alloc(32 * 1024 * 1024 + 1, 7))
+  const task = prepareTask({ paths: [big, small], prompt: '大文件', root, now })
+  assert.deepEqual(task.copied.map(item => basename(item.to)).sort(), ['a.txt', '录像-33MB.mkv'].sort())
+  assert.deepEqual(task.skipped, [])
+  const copy = join(task.workspace, 'received', '录像-33MB.mkv')
+  assert.equal(readFileSync(copy).length, 32 * 1024 * 1024 + 1)
+  // 不留在 tmp 里占地方
+  unlinkSync(copy)
+  unlinkSync(big)
+})
+
+test('a dropped folder copies its subfolders as whole trees into received\\<subfolder>\\, a folder dropped with files too', (t) => {
+  const root = scratch('sidemate-tree-')
+  const folder = join(root, '部门资料')
+  write(join(folder, '甲.md'), '甲')
+  write(join(folder, '2025归档', '乙.docx'), '乙')
+  write(join(folder, '2025归档', '更早', '丙.xlsx'), '丙')
+  write(join(folder, '2025归档', '更早', '压缩包.zip'), 'z')
+  write(join(folder, '2025归档', '~$乙.docx'), 'word 开着')
+  write(join(folder, '2025归档', '.env'), 'KEY=1')
+  mkdirSync(join(folder, '空的'), { recursive: true })
+  const outside = write(join(root, '外面.docx'), '链接目标')
+  const linked = tryLink(t, outside, join(folder, '2025归档', '链接.docx'))
+  // 目录联接（普通用户也建得了）：指到外面的文件夹，不顺着拷进去
+  const outsideDir = join(root, '外面的文件夹')
+  write(join(outsideDir, '别拷.md'), '外面')
+  const joined = process.platform === 'win32' && tryLink(t, outsideDir, join(folder, '2025归档', '联接'), 'junction')
+  const task = prepareTask({ paths: [folder], prompt: '列个清单', root, now })
+  const received = join(task.workspace, 'received')
+  assert.equal(task.kind, 'folder')
+  assert.equal(readFileSync(join(received, '甲.md'), 'utf8'), '甲')
+  assert.equal(readFileSync(join(received, '2025归档', '乙.docx'), 'utf8'), '乙')
+  assert.equal(readFileSync(join(received, '2025归档', '更早', '丙.xlsx'), 'utf8'), '丙')
+  assert.equal(readFileSync(join(received, '2025归档', '更早', '压缩包.zip'), 'utf8'), 'z')
+  assert.equal(existsSync(join(received, '空的')), true, '空的子文件夹也建出来')
+  // 子文件夹里的也是同一套规矩：临时文件不拷也不报，.env、链接不拷、记下来
+  assert.equal(existsSync(join(received, '2025归档', '~$乙.docx')), false)
+  assert.equal(existsSync(join(received, '2025归档', '.env')), false)
+  assert.equal(existsSync(join(received, '2025归档', '链接.docx')), false)
+  assert.equal(existsSync(join(received, '2025归档', '联接')), false)
+  assert.deepEqual(
+    task.skipped.map(item => [basename(item.path), item.reason]).sort(),
+    [['.env', 'env-file'], ...(linked ? [['链接.docx', 'link']] : []), ...(joined ? [['联接', 'link']] : [])].sort(),
+  )
+  // 每一样副本都记着原件在哪儿（以后认得出改没改过）：子文件夹整个记成一条（dir），小签、「拷过了没有」照这一条认
+  const pairs = task.copied.map(item => [item.from, item.to, item.dir === true]).sort((a, b) => a[0].localeCompare(b[0]))
+  assert.deepEqual(pairs, [
+    [join(folder, '2025归档'), join(received, '2025归档'), true],
+    [join(folder, '甲.md'), join(received, '甲.md'), false],
+    [join(folder, '空的'), join(received, '空的'), true],
+  ].sort((a, b) => a[0].localeCompare(b[0])))
+  assert.equal(task.copied.find(item => item.dir && basename(item.to) === '2025归档').count, 3)
+  for (const item of task.copied) assert.match(item.stamp, /^\d+:\d+(\.\d+)?$/)
+  // 文件夹跟文件一起拖：文件夹整棵拷进 received\<文件夹名>\，跟已有的重名加 -2
+  const note = write(join(root, '备注.txt'), '备注')
+  const mixed = prepareTask({ paths: [folder, note], prompt: '一起', root, now })
+  const got = join(mixed.workspace, 'received')
+  assert.equal(mixed.kind, 'files')
+  assert.equal(readFileSync(join(got, '备注.txt'), 'utf8'), '备注')
+  assert.equal(readFileSync(join(got, '部门资料', '甲.md'), 'utf8'), '甲')
+  assert.equal(readFileSync(join(got, '部门资料', '2025归档', '更早', '丙.xlsx'), 'utf8'), '丙')
+  const ws = join(root, 'tasks', '202611040000')
+  mkdirSync(join(ws, 'received', '部门资料'), { recursive: true })
+  const more = copyMaterials({ workspace: ws, paths: [folder] })
+  assert.equal(readFileSync(join(ws, 'received', '部门资料-2', '2025归档', '乙.docx'), 'utf8'), '乙')
+  assert.ok(more.copied.some(item => item.dir === true && item.to === join(ws, 'received', '部门资料-2')))
 })
 
 test('two sources with the same name get a number', () => {
@@ -316,7 +420,7 @@ test('the file scan leaves out the copies, the process files, and the lock files
   assert.equal(seen.some((rel) => rel.includes('~$')), false)
 })
 
-test('word and wps temp files are not copied', () => {
+test('word and wps temp files are not copied, and not reported either', () => {
   const root = scratch('sidemate-temp-')
   const folder = join(root, '材料夹')
   write(join(folder, '~$临时.docx'), 'word-temp')
@@ -324,7 +428,9 @@ test('word and wps temp files are not copied', () => {
   write(join(folder, '要点.md'), '正文')
   const task = prepareTask({ paths: [folder], prompt: '整理材料', root, now })
   assert.deepEqual(task.copied.map(item => item.to.split(/[/\\]/).pop()), ['要点.md'])
-  assert.equal(task.skipped.filter(item => item.reason === 'temp-file').length, 2)
+  // 12-15 起临时文件跳过但不报（不进 skipped）
+  assert.equal(task.skipped.filter(item => item.reason === 'temp-file').length, 0)
+  assert.deepEqual(task.skipped, [])
 })
 
 test('workspace does not remove a tree in one call and each file stays within the per-file limit', () => {

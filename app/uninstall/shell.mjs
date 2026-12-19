@@ -38,13 +38,18 @@ export function runUninstallConfirm() {
       useContentSize: true,
       center: true,
       frame: false,
+      // 12-15 用户：窗外不要阴影（无边框窗默认带系统阴影，hasShadow 管不了，只有 thickFrame: false 去得掉）。
+      // 12-16 用户：又要圆角。系统画的圆角会把阴影带回来（实测，DWM 圆角偏好怎么配都带），所以窗口透明、圆角页面自己画（page.css 末尾，跟任务窗一样）
+      transparent: true,
+      hasShadow: false,
+      thickFrame: false,
       show: false,
       resizable: false,
       maximizable: false,
       minimizable: false,
       alwaysOnTop: true,
       autoHideMenuBar: true,
-      backgroundColor: '#f5f1e8',
+      backgroundColor: '#00000000',
       title: t('uninstall.title'),
       icon: iconPath,
       webPreferences: {

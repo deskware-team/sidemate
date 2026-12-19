@@ -9,6 +9,7 @@ import { basename, dirname, extname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { toolsRunTask } from '../abilities/deepseek-tools.mjs'
 import { deviceIdentity, passHeaders } from '../models/sidepass-account.mjs'
+import { internalNow } from '../main/internal.mjs'
 import { openSettings } from '../settings/shell.mjs'
 import { openPreview as openPreviewWindow, openPreviewFolder as openPreviewFolderWindow } from '../preview/shell.mjs'
 import { listFolder, reachable } from '../preview/list.mjs'
@@ -19,7 +20,7 @@ import { modelFiles } from '../models/files.mjs'
 import { hasKeyOf } from '../models/resolve.mjs'
 import { openKeyring } from '../models/system-crypto.mjs'
 import { iconPath } from '../assets/icon.mjs'
-import { MATERIAL_EXTENSIONS, clearWorkspace, copyMaterials, prepareBot, prepareTask } from '../workspace/index.mjs'
+import { clearWorkspace, copyMaterials, prepareBot, prepareTask } from '../workspace/index.mjs'
 import { botsDir, ensureBotsHome, seedBootstrapAgain } from '../bots/index.mjs'
 import { wireBots } from './bots-wire.mjs'
 import { wireBrowserWindow } from './browser-window.mjs'
@@ -29,6 +30,7 @@ import { appPaths, appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
 import { defaultScopes, loadFindScopes } from '../files/scopes.mjs'
 import { createRunner } from './run.mjs'
 import { pickModel as pickModelFor } from './pick-model.mjs'
+import { probeDeepseek } from '../models/probe.mjs'
 import { cardMenuTemplate } from './card-menu.mjs'
 import { chartFileName, chartMenuTemplate } from './chart-menu.mjs'
 import { keyQueue } from './queue.mjs'
@@ -38,15 +40,18 @@ import { openablePath } from './chips.mjs'
 import { imagePath, imageTarget } from './image-path.mjs'
 import { imageAction } from './image-menu.mjs'
 import { createDragIcons } from './drag-icon.mjs'
-import { menuOpen, trackMenu } from '../main/menu-state.mjs'
+import { afterMenu, menuOpen, trackMenu } from '../main/menu-state.mjs'
 import { applyOnTop } from '../pet/on-top.mjs'
 import { stack } from '../main/stack.mjs'
 import { RECALL_TOP_MS } from '../pet/recall.mjs'
 import { createReloadGuard } from './reload-guard.mjs'
+import { guardQuit } from './quit-guard.mjs'
+import { inAppDialog } from '../confirm/shell.mjs'
 import { createAnimSender } from './anim-send.mjs'
 import { count } from '../usage/counts.mjs'
 import { justWoke } from '../main/stall.mjs'
 import { createCloseCycle } from './close.mjs'
+import { createReadyGate } from './ready-gate.mjs'
 import { createPicker } from './pick.mjs'
 import { createToggler } from './toggle.mjs'
 import { httpUrl, imageKind } from './markdown.mjs'
@@ -84,8 +89,6 @@ let sideOpen = false // 右边侧栏：false / true / 'preview'（在侧栏那�
 // 侧栏那个位置的预览（./side-preview.mjs）：页面里点 × 回到侧栏
 const sidePreview = createSidePreview({ win: () => win, scale: () => fontScale, onClose: () => runner?.act({ type: 'side', preview: '' }) })
 let pendingOpen = false
-// 「全部对话」整页要开成什么样（右键新闻订阅里「更多」）：页面还没起来时先记着
-let pendingPage = null
 let onOpen = () => {}
 let onTop = true
 // 小岛叫回最前时，任务窗跟着到前面：临时置顶到头了再照勾的来
@@ -124,6 +127,10 @@ const cycle = createCloseCycle({
   // 因失焦收起来的记一笔：紧跟着的那一下点击别再把窗弹出来
   onBlurred: () => toggler.blurred(),
 })
+
+// 页面说 ready 才露脸，但最多等 1.5 秒：页面迟迟不说（还在加载、加载卡住、页面脚本出错）
+// 也照旧露脸，别让用户点小岛这一下白等；页面好了以后自己会补一声（bind 里 task:ready 那段）
+const readyGate = createReadyGate({ onTimeout: () => { if (!pendingOpen) return; pendingOpen = false; log('open-timeout'); showNow() } })
 
 // 收回：照收回动画往上收，收完活接着干
 function hideWindow() {
@@ -196,11 +203,12 @@ function anchorBox() {
 function boundsFor(next) {
   const box = anchorBox()
   const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) }
-  const area = screen.getDisplayNearestPoint(point).workArea
+  const { scaleFactor: displayScale, workArea: area } = screen.getDisplayNearestPoint(point)
   const placed = placeTaskWindow({
     island: box, workArea: area, panel: next,
     maxPanel: maxHeightFor(area.height), clamp: clampHeight,
     scale: fontScale, minPanel: MIN_H * fontScale, side: sideOpen,
+    displayScale, // 那块屏的缩放比：窗顶按物理像素落在小条底边（缝 0）
   })
   panelHeight = placed.panelHeight
   return placed.bounds
@@ -261,12 +269,15 @@ function createWindow() {
   // 新页面从收起开始，等它说 ready；ready 之前攒下的动画 did-finish-load 补发（不靠 ready-to-show：窗露着它就不发）
   anim.reset()
   win.webContents.on('did-finish-load', () => anim.loaded())
+  // 普通重载（Ctrl+R、调试器 Page.reload）也是新页面、从收起开始：复位，等它说 ready 时窗露着就补 in。
+  // 挂 did-navigate（主框真换了文档才发），不挂「开始跳转」那个：它在 will-navigate 拦下之前就发，拖文件进窗这种被拦的跳转也会误复位
+  win.webContents.on('did-navigate', () => anim.reset())
   // 层级只在任务窗自己露脸、被点到的时候说一遍。不定期抢：别的置顶窗（截图、输入法、别的悬浮窗）被用户点到就该在上面，
   // 没勾「置顶」时也不该一下下跳到用户正在用的程序前面（12-11：以前失焦了每 500ms 往最前提一次，就是为了压住
   // 小岛垫出来的那截透明边；现在那截在小岛那头裁掉了，见 app/pet/shell.mjs 的 fitShape）
   win.on('focus', () => { applyOnTop(win, raiseTop || onTop); raiseAbove() })
   win.on('show', () => { applyOnTop(win, raiseTop || onTop); raiseAbove() })
-  // 任务窗收起：设置 / 预览这些前窗退回普通窗（app/main/stack.mjs）
+  // 任务窗收起：前窗、平级窗（浏览器 / 预览 / 设置）退回普通窗（app/main/stack.mjs）
   win.on('hide', () => { stack.liftFronts() })
   win.on('closed', () => { sidePreview.drop() })
   win.on('resize', () => sidePreview.layout())
@@ -303,7 +314,7 @@ function raiseAbove() {
   if (!win || win.isDestroyed() || menuOpen()) return false
   try {
     applyOnTop(win, raiseTop || onTop)
-    // 设置 / 预览露着的话只提到小岛上面，它们留在任务窗上一层
+    // 首次运行这类前窗露着的话只提到小岛上面；浏览器 / 预览 / 设置是平级窗，任务窗被点到就在它们前面
     stack.raiseTask(win)
     return true
   } catch {
@@ -330,10 +341,12 @@ function open(detail) {
   if (anim.isReady()) {
     // 页面说了一声准备好了：直接摆好露脸
     pendingOpen = false
+    readyGate.clear()
     showNow()
   } else {
-    // 页面还没起来：先别露脸，等它说一声（免得先闪出一块，再跳一下）
+    // 页面还没起来：先别露脸，等它说一声（免得先闪出一块，再跳一下）；最多等 1.5 秒（ready-gate.mjs）
     pendingOpen = true
+    readyGate.arm()
   }
   if (detail) runner.opened(detail)
   // 小岛在等这个：任务窗开了，做完了、要你看一眼、没干成就收回去
@@ -396,7 +409,7 @@ function bind() {
     log('ready', { phase: view.phase })
     // 页面挂好了收动画的口子才说 ready：从这起动画直接发。高度是定好的，不等页面量：说一声就露脸
     anim.ready()
-    if (pendingPage) { const page = pendingPage; pendingPage = null; setImmediate(() => { if (win && !win.isDestroyed()) win.webContents.send('task:history-page', page) }) }
+    readyGate.clear()
     if (pendingOpen) {
       pendingOpen = false
       showNow()
@@ -596,7 +609,7 @@ function bind() {
 async function pickFiles() {
   const chosen = await picker.pick(win, {
     title: t('input.pickTitle'),
-    filters: [{ name: t('input.pickKind'), extensions: MATERIAL_EXTENSIONS.map((one) => one.slice(1)) }],
+    // 12-15 起不限类型（不做输入限制，交给模型自己的工具读）：系统框里列出所有文件
     properties: ['openFile', 'multiSelections'],
   })
   if (chosen && !chosen.canceled && chosen.filePaths.length) runner.drop(chosen.filePaths)
@@ -652,7 +665,7 @@ function previewInfo(folder) {
 // 另存为（下载钮、右键菜单）：默认放「下载」、只列同类型；文件不在了、拷不成都说一声（12-10 r5：原来停在上次的位置、悄悄失败）
 async function saveAs(path) {
   if (typeof path !== 'string' || !path) return { ok: false }
-  const tell = (message) => void dialog.showMessageBox(win, { type: 'info', title: t('output.saveAs'), message, buttons: [t('output.gotIt')] }).catch(() => {})
+  const tell = (message) => void inAppDialog.showMessageBox(win, { type: 'info', title: t('output.saveAs'), message, buttons: [t('output.gotIt')] }).catch(() => {})
   if (!existsSync(path)) { tell(t('output.saveGone')); return { ok: false } }
   const ext = extname(path).slice(1)
   try {
@@ -716,7 +729,7 @@ export function startTask(options = {}) {
   const withTools = toolsRunTask(runTask, {
     catalog: () => loadCatalog(modelFiles().catalog),
     keyring: openKeyring,
-    passHeaders: () => passHeaders({ device: deviceIdentity(dataPaths().device), version: app.getVersion() }),
+    passHeaders: () => passHeaders({ device: deviceIdentity(dataPaths().device), version: app.getVersion(), internal: internalNow() }),
     log,
   })
   // bot 列表、信箱、例行（./bots-wire.mjs）：bot 那段对话的每一轮都带上本地工具服务
@@ -729,15 +742,14 @@ export function startTask(options = {}) {
     // bot 的一轮：就在它自己的文件夹里干（拖进来的拷进它的 received\）
     prepareBot: (input) => prepareBot({ ...input, root: appRoot() }),
     // bot 列表、现在看哪个（看哪个记在 data\bots.json）；「我来登录」：右边浏览器人接管
-    bots: botList, introduce: true, takeover: () => sideBrowser?.take(), openBrowser: (arg) => sideBrowser?.open(arg),
-    browserOf: (botId) => ({ on: botHost?.hosts?.isRunning?.(botId) === true }), // 它的浏览器起着没有（顶栏那个小图标）
-    // 每把密钥的排队器：同一把钥匙同时只能跑几个请求
-    keyQueue,
+    bots: botList, introduce: true, takeover: () => sideBrowser?.take(), freeBrowser: (id) => sideBrowser?.free?.(id), openBrowser: (arg) => sideBrowser?.open(arg),
+    browserOf: (botId) => (botHost?.hosts ? { on: true, running: botHost.hosts.isRunning?.(botId) === true } : { on: false }), // 顶栏浏览器小图标：有浏览器功能就常驻（12-16 ）；running = 它的浏览器起着没有
+    keyQueue, // 每把密钥的排队器：同一把钥匙同时只能跑几个请求
     root: appRoot,
     // 开工前先算清楚用哪个模型，再并上能力（技能开关、外部工具服务）：能力的补丁排在模型补丁后面，钥匙进子进程环境变量。
     // 通行证退出了、默认被换回没填密钥的 DeepSeek：横幅改说通行证退出了（./pass-out.mjs）
     model: (choice) => pickModel(choice),
-    extensions: MATERIAL_EXTENSIONS,
+    probeKey: (key) => probeDeepseek({ key, timeoutMs: 5000 }), // DeepSeek 报「连不上」时核钥匙（./key-probe.mjs）
     copyMaterials,
     visionOf,
     hasVisionModel,
@@ -775,36 +787,29 @@ export function startTask(options = {}) {
   const paged = new Set()
   botHost?.hosts?.onEvent?.((event) => { if (event.type === 'started' && !paged.has(event.botId)) { paged.add(event.botId); botHost.hosts.panelOf(event.botId).onPages((pages) => runner.notePages(event.botId, pages)) } if (event.type === 'started' || event.type === 'exited') push(runner.view()) })
   const sideBrowser = wireBrowserWindow({ ipcMain, hosts: botHost?.hosts, currentBot: () => runner.currentBot(), bot: (id) => botList?.get(id), taskWin: () => win, iconPath, flagOf: (botId) => takeoverBotFlag(takeoverDir(appRoot()), botId), flagDir: takeoverDir(appRoot()), onHandBack: (botId) => runner.loginBack(botId), log })
-  app.on('before-quit', () => { clearTimeout(raiseTimer); stopDisplay(); runner.quit(); sideBrowser.stop(); void botHost?.stop() })
+  // 退出前问一声：还有伙伴在干活时，先弹桌伴自己画的问话框问用户（./quit-guard.mjs，框在 app/confirm）
+  guardQuit({
+    app, dialog: inAppDialog, busy: () => runner.busyList(), win: () => win,
+    onQuit: () => { clearTimeout(raiseTimer); stopDisplay(); runner.quit(); sideBrowser.stop(); void botHost?.stop() },
+  })
   // 小岛在任务窗之后才起来：等这一拍走完再告诉它现在的模型看不看得了图
   setImmediate(() => { options.onPet?.({ type: 'sees', sees: runner.sees() }); runner.paintPet() })
   log('boot')
   return {
     open,
-    recent: () => runner.recent(),
     isOpen: () => cycle.isOpen(),
-    bounds: () => (win && !win.isDestroyed() && win.isVisible() ? win.getBounds() : null), // 新手引导的卡别盖住任务窗
     // detail：打开时交给任务窗（小岛点开时带着它说的那一轮的 taskId）
     toggle: (detail) => toggler.toggle(detail),
-    // 换去看另一个 bot（小岛右键「新闻」、红点点下去都走它）：现在看着的在干活就留在后台接着干
+    // 换去看另一个 bot（小岛新闻红点点下去走它）：现在看着的在干活就留在后台接着干
     showBot: (id) => runner.showBot(String(id ?? '')),
     // 一个 bot 那段对话是不是「后台做完了还没回来看」（小岛的新闻红点照它）
     botUnread: (botId) => runner.botUnread(String(botId ?? '')),
-    // 打开一条对话（早报入口用）：跟任务窗历史下拉同一个口子，干活中也能开，那条在后台接着跑
-    openHistory: (id) => runner.openHistory(String(id ?? '')),
-    // 打开「全部对话」整页：kind 'news' 筛 0.4 的新闻对话，topic 只看那个主题。
-    // 页面还没起来就先记着，它说准备好了再发
-    showHistory: (page = {}) => {
-      pendingPage = { kind: page.kind === 'news' || page.kind === 'task' ? page.kind : '', topic: String(page.topic ?? '') }
-      open()
-      if (anim.isReady() && win && !win.isDestroyed()) { win.webContents.send('task:history-page', pendingPage); pendingPage = null }
-    },
     // 小岛的「保持在最顶」：任务窗跟着
     setOnTop: (value) => {
       onTop = !!value
       applyOnTop(win, onTop)
-      // 小岛刚改完层级（它自己会提到最前），任务窗抢回前面来
-      raiseAbove()
+      // 小岛刚改完层级（它自己会提到最前），任务窗抢回前面来、平级窗跟着改层级；是从小岛菜单里勾的，等菜单收起再做
+      afterMenu(raiseAbove)
       return onTop
     },
     // 小岛叫回最前时，任务窗跟着到前面

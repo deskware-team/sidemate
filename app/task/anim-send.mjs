@@ -5,7 +5,9 @@
 // 不管还在不在 loading 都直接发；没说过 ready 时只记最后一个，等 ready 或 did-finish-load 再补发。
 // 以前只靠 ready-to-show 补发一次：可那时窗多半已经被 task:ready 叫出来了，Electron 对露着的窗不发 ready-to-show，
 // 早发过的也不会再发，in 就丢了——系统窗露着，页面 #panel 停在收起（透明），要再点两下小岛（鬼窗）。
-// 页面重载（崩溃重开、窗重建）时 reset：新页面又是收起的，要等它再说 ready。
+// 页面重载（崩溃重开、窗重建，也包括 Ctrl+R / 调试器 Page.reload 这种普通重载，壳里挂在 did-navigate 上）时 reset：
+// 新页面又是收起的，要等它再说 ready（：以前普通重载不 reset，shown() 还是旧页面的 true，task:ready 不补 in，
+// 窗露着、#panel 一直收起透明）。
 export function createAnimSender(contents) {
   let pending = ''
   let ready = false

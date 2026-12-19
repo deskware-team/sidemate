@@ -1,0 +1,49 @@
+/* 桌伴自己画的问话框：420 宽，颜色、圆角、按钮跟卸载前那一问（app/uninstall/page.css）、设置窗一套 */
+:root {
+  --paper: #f5f1e8;
+  --ink: #22201c;
+  --faint: #5f5a52;
+  --line: #e3ded3;
+  --accent: #c53a22;
+  --radius: 8px;
+  font-family: 'Noto Sans SC', 'Microsoft YaHei UI', sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+body { margin: 0; overflow: hidden; }
+main { box-sizing: border-box; padding: 28px 28px 22px; display: flex; flex-direction: column; gap: 10px; }
+
+/* 没有系统标题栏：顶上那一条拖窗口；右上角一个圆形关闭按钮，嵌在窗口里 */
+#winbar { position: fixed; top: 0; left: 0; right: 0; height: 24px; -webkit-app-region: drag; z-index: 10; }
+#win-close {
+  position: fixed; top: 10px; right: 10px; width: 24px; height: 24px; margin: 0; padding: 0; z-index: 11;
+  border: 0; border-radius: 50%; background: rgba(34, 32, 28, 0.06); cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+#win-close::before, #win-close::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 10px; height: 1.5px; border-radius: 1px;
+  background: var(--faint); transform: translate(-50%, -50%) rotate(45deg);
+}
+#win-close::after { transform: translate(-50%, -50%) rotate(-45deg); }
+#win-close:hover { background: rgba(34, 32, 28, 0.12); }
+#win-close:hover::before, #win-close:hover::after { background: var(--ink); }
+
+/* 问的那句：长了折行，不省略 */
+h1 { margin: 0 16px 0 0; font-size: 15px; font-weight: 500; line-height: 22px; word-break: break-word; overflow-wrap: anywhere; }
+#detail { margin: 0; font-size: 13px; line-height: 19px; color: var(--faint); word-break: break-word; overflow-wrap: anywhere; }
+
+/* 底下的按钮靠右：「不」的那个描边，别的深色底；警告的（退出这种）红底 */
+#actions { margin-top: 8px; display: flex; justify-content: flex-end; gap: 10px; }
+#actions button {
+  font: inherit; font-size: 13px; line-height: 16px; padding: 7px 18px; border-radius: var(--radius); cursor: pointer;
+}
+#actions .secondary { border: 1px solid var(--line); background: #ffffff; color: var(--ink); }
+#actions .primary { border: 0; background: var(--ink); color: var(--paper); font-weight: 500; }
+#actions .danger { border: 0; background: var(--accent); color: var(--paper); font-weight: 500; }
+#actions button:focus-visible { outline: 2px solid var(--faint); outline-offset: 2px; }
+
+/* 窗角（12-16 用户：要圆角、不要窗外阴影）：系统画的圆角会把阴影带回来，所以窗口透明（shell.mjs），圆角在这里画。
+   底色不能放 body 上（根元素透明时 body 的底色会铺满整个窗口），放在铺满窗口的 ::before 上；clip-path 把里面的东西一起裁成圆角 */
+:root { background: transparent; }
+body { min-height: 100vh; clip-path: inset(0 round 14px); }
+body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: var(--paper); }

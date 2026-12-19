@@ -12,6 +12,8 @@ import { t } from '../copy/copy.mjs'
 // 回完了那一句：有新消息（St705，跟小岛悬停那行同一句）；通知知道是哪个伙伴就说「某某 回你了」
 export const DONE_NOTE = t('St705')
 const doneNotice = (who) => (typeof who === 'string' && who.trim() ? t('St705.who', { name: who.trim() }) : DONE_NOTE)
+// 定时任务来信那一轮做完：通知写定时任务的名字（「⏰ 提醒喝水」），不写「某某 回你了」（12-17 晚）
+const routineNotice = (name) => t('St705.routine', { name: name.trim() })
 
 const HELD = new Set(['done', 'look', 'fail', 'confirm'])
 // 任务窗开着时不上小岛的三种（12-10）：做完了、在等你回一句、没干成，窗里都看得到
@@ -119,7 +121,8 @@ function reduceMode(state, event) {
   }
   // 回完了：笑眼 + 红点（有新消息），一直保持到用户点开。不给「打开文件夹」（12-11），所以不记文件
   if (event.type === 'end' && event.status === 'done') {
-    return { state: { mode: 'done', taskId, message: DONE_NOTE, artifact: '', notice: doneNotice(event.who) }, notify: true, hold: true }
+    const notice = typeof event.routine === 'string' && event.routine.trim() ? routineNotice(event.routine) : doneNotice(event.who)
+    return { state: { mode: 'done', taskId, message: DONE_NOTE, artifact: '', notice }, notify: true, hold: true }
   }
   if (other) return none
   // 干活中：往下看 + 左右慢慢扫；在等重试时记下倒数到头的时刻和错的种类（悬停那行照种类说）

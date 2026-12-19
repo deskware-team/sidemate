@@ -1,11 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BOT_OWN, REMOVED_MARK, ROOT_MARKER, USER_FILE, botDir, botIdOf, canRemoveBot, createBot, ensureBotsHome, getBot, listBots, readCurrent, readIdentity, removeBot, updateBot, writeCurrent } from '../../app/bots/index.mjs'
-import { COLORS } from '../../app/bots/templates.mjs'
+import { BOT_OWN, BOOTSTRAP_FILE, BOOTSTRAP_ROUNDS, NAME_MAX, REMOVED_MARK, ROOT_MARKER, USER_FILE, botDir, botIdOf, bootstrapDone, botsDir, canRemoveBot, createBot, ensureBotsHome, getBot, listBots, moveIntoWork, noteBootstrapRound, pruneBootstrap, readCurrent, readIdentity, removeBot, seedBootstrapAgain, updateBot, writeCurrent } from '../../app/bots/index.mjs'
+import { COLORS, USER_TEMPLATE } from '../../app/bots/templates.mjs'
 import { pickColor } from '../../app/bots/colors.mjs'
+import { t } from '../../app/copy/copy.mjs'
+import { createRunner } from '../../app/task/run.mjs'
+import { createHistory } from '../../app/task/history.mjs'
+import { copyMaterials, prepareBot } from '../../app/workspace/index.mjs'
 
 function scratch() {
   return mkdtempSync(join(tmpdir(), 'sidemate-bots-'))
@@ -95,8 +99,10 @@ test('新建 bot：名字必填、颜色挑没人用的、排在默认的两个�
     assert.notEqual(gw.color, COLORS.mo)
     assert.notEqual(gw.color, COLORS.song)
     assert.ok(!existsSync(join(gw.dir, 'BOOTSTRAP.md')), '现成伙伴 12-10 去掉了：新建的不再多带文件')
-    const hb = createBot(root, { name: '汇报很长的名字超过十二个字了吧', color: COLORS.dian }, { now: () => (t += 1000), random: () => 0.1 })
-    assert.equal(hb.name.length, 12)
+    // 名字太长：不悄悄截断，直接不建（说清最多几个字）
+    assert.throws(() => createBot(root, { name: '汇报很长的名字超过十二个字了吧', color: COLORS.dian }, { now: () => (t += 1000), random: () => 0.1 }), (error) => error?.code === 'name-long')
+    const hb = createBot(root, { name: '汇报很长的名字', color: COLORS.dian }, { now: () => (t += 1000), random: () => 0.1 })
+    assert.equal(hb.name, '汇报很长的名字')
     assert.deepEqual(listBots(root).map((bot) => bot.id), ['desk', 'news', gw.id, hb.id])
     const before = readFileSync(join(gw.dir, 'AGENTS.md'), 'utf8')
     const renamed = updateBot(root, gw.id, { name: '公文写作', color: COLORS.jiang })
@@ -262,6 +268,404 @@ test('删伙伴（12-09 u4 P1-4）：桌伴不能删；删了列表里没它、�
     ensureBotsHome(root)
     assert.deepEqual(listBots(root).map((one) => one.id), ['desk'], '默认的新闻删了，下次起来不重建')
     assert.equal(removeBot(root, 'nobody'), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// 放行清单留在伙伴目录里（0.5.2）：以前它不在 BOT_OWN 里，下次起来就被挪进 files\（「资料」里），放行记录丢了，模型还看得见改得了
+const GRANT_HOME = '[{"id":"g-1","act":"change","folder":"C:\\work"}]\n'
+const ONCE_HOME = '[{"id":"o-1","act":"change","folder":"C:\\work"}]\n'
+
+function grantHome() {
+  const dir = join(scratch(), 'bot')
+  mkdirSync(join(dir, 'files'), { recursive: true })
+  return dir
+}
+
+test('放行清单在伙伴目录里：起多少次都在，「资料」里没有', () => {
+  const dir = grantHome()
+  try {
+    writeFileSync(join(dir, 'grants.json'), GRANT_HOME)
+    writeFileSync(join(dir, 'grants-once.json'), ONCE_HOME)
+    moveIntoWork(dir)
+    moveIntoWork(dir)
+    assert.equal(readFileSync(join(dir, 'grants.json'), 'utf8'), GRANT_HOME)
+    assert.equal(readFileSync(join(dir, 'grants-once.json'), 'utf8'), ONCE_HOME)
+    assert.ok(!existsSync(join(dir, 'files', 'grants.json')), '没挪进「资料」')
+    assert.ok(!existsSync(join(dir, 'files', 'grants-once.json')), '没挪进「资料」')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('0.5.1 挪进「资料」的放行清单：升上来后挪回伙伴目录，只找回一次', () => {
+  const dir = grantHome()
+  try {
+    writeFileSync(join(dir, 'files', 'grants.json'), GRANT_HOME)
+    moveIntoWork(dir)
+    assert.equal(readFileSync(join(dir, 'grants.json'), 'utf8'), GRANT_HOME, '挪回来了')
+    assert.ok(!existsSync(join(dir, 'files', 'grants.json')), '「资料」里那份没了')
+    assert.ok(existsSync(join(dir, '.grants-restored')), '记下了：只找回一次')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('允许过一次的（grants-once.json）：0.5.1 挪进「资料」的也挪回来', () => {
+  const dir = grantHome()
+  try {
+    writeFileSync(join(dir, 'files', 'grants-once.json'), ONCE_HOME)
+    moveIntoWork(dir)
+    assert.equal(readFileSync(join(dir, 'grants-once.json'), 'utf8'), ONCE_HOME)
+    assert.ok(!existsSync(join(dir, 'files', 'grants-once.json')))
+    assert.ok(existsSync(join(dir, '.grants-restored')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('两边都有放行清单：伙伴目录里那份留着，「资料」里那份删掉', () => {
+  const dir = grantHome()
+  try {
+    writeFileSync(join(dir, 'grants.json'), GRANT_HOME)
+    writeFileSync(join(dir, 'files', 'grants.json'), '[{"id":"g-2"}]\n')
+    moveIntoWork(dir)
+    assert.equal(readFileSync(join(dir, 'grants.json'), 'utf8'), GRANT_HOME, '伙伴目录里那份没动')
+    assert.ok(!existsSync(join(dir, 'files', 'grants.json')), '「资料」里那份删了')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('找回只做一次：记号在了以后，伙伴在「资料」里自己写的同名文件不挪回来', () => {
+  const dir = grantHome()
+  try {
+    writeFileSync(join(dir, '.grants-restored'), '')
+    writeFileSync(join(dir, 'files', 'grants.json'), '[{"id":"g-3"}]\n')
+    moveIntoWork(dir)
+    assert.ok(existsSync(join(dir, 'files', 'grants.json')), '还在「资料」里')
+    assert.ok(!existsSync(join(dir, 'grants.json')), '没挪进伙伴目录')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// 带路（BOOTSTRAP.md）走没走完，由程序判，不靠模型自己写空（照 OpenClaw 的收尾判断）
+const HOUR = 60 * 60 * 1000
+// 把文件的时间改成多少小时以前
+function back(file, hours) {
+  const when = new Date(Date.now() - hours * HOUR)
+  utimesSync(file, when, when)
+}
+// 伙伴目录里的带路文件和计数
+const deskDir = (root) => botDir(root, 'desk')
+const roundsFile = (root) => join(deskDir(root), BOOTSTRAP_ROUNDS)
+
+test('带路走完没有：用户记了自己的事、伙伴记了东西、跑够三个回合、跑起来以后过了 24 小时，都算走完', () => {
+  const now = 1_800_000_000_000
+  const seeded = now - HOUR
+  // 什么都没动：没走完
+  assert.equal(bootstrapDone({ seededAt: seeded, now, userChangedAt: seeded, userIsTemplate: true, memoryChangedAt: seeded, rounds: 0 }), false)
+  // 用户在 USER.md 里记了自己的事（改的时间在放带路之后）
+  assert.equal(bootstrapDone({ seededAt: seeded, now, userChangedAt: seeded + 1, userIsTemplate: false, memoryChangedAt: seeded, rounds: 0 }), true)
+  // USER.md 还是模板原样：不算（改过时间也不算）
+  assert.equal(bootstrapDone({ seededAt: seeded, now, userChangedAt: seeded + 1, userIsTemplate: true, memoryChangedAt: seeded, rounds: 0 }), false)
+  // 伙伴在 memory\ 里记了东西
+  assert.equal(bootstrapDone({ seededAt: seeded, now, userChangedAt: seeded, userIsTemplate: true, memoryChangedAt: seeded + 1, rounds: 0 }), true)
+  // 跑够三个回合
+  assert.equal(bootstrapDone({ seededAt: seeded, now, userChangedAt: seeded, userIsTemplate: true, memoryChangedAt: seeded, rounds: 2 }), false)
+  assert.equal(bootstrapDone({ seededAt: seeded, now, userChangedAt: seeded, userIsTemplate: true, memoryChangedAt: seeded, rounds: 3 }), true)
+  // 24 小时从第一次跑那回合算起：一轮都没跑过，多久都不算走完
+  assert.equal(bootstrapDone({ seededAt: now - 24 * HOUR, now, userChangedAt: now - 24 * HOUR, userIsTemplate: true, memoryChangedAt: now - 24 * HOUR, rounds: 0 }), false)
+  assert.equal(bootstrapDone({ seededAt: now - 25 * HOUR, now, userChangedAt: now - 25 * HOUR, userIsTemplate: true, memoryChangedAt: now - 25 * HOUR, rounds: 0 }), false)
+  // 跑过一轮、离第一次跑过了 25 小时：走完
+  assert.equal(bootstrapDone({ seededAt: now - 26 * HOUR, now, userChangedAt: now - 26 * HOUR, userIsTemplate: true, memoryChangedAt: now - 26 * HOUR, rounds: 1, firstRoundAt: now - 25 * HOUR }), true)
+  // 跑过一轮、才过去 10 小时：还没走完
+  assert.equal(bootstrapDone({ seededAt: now - 11 * HOUR, now, userChangedAt: now - 11 * HOUR, userIsTemplate: true, memoryChangedAt: now - 11 * HOUR, rounds: 1, firstRoundAt: now - 10 * HOUR }), false)
+})
+
+test('带路走完了：用户在 USER.md 里记了自己的事 → 删掉 BOOTSTRAP.md；还是模板原样 → 不删', () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    const dir = deskDir(root)
+    const file = join(dir, BOOTSTRAP_FILE)
+    // USER.md 还是模板原样：不算走完
+    writeFileSync(join(root, USER_FILE), USER_TEMPLATE)
+    assert.equal(pruneBootstrap(dir, { root }), false)
+    assert.ok(existsSync(file), '没走完的留着')
+    // 用户把自己的事写进去了：走完
+    writeFileSync(join(root, USER_FILE), '# 关于用户\n\n- 单位：综合办\n')
+    assert.equal(pruneBootstrap(dir, { root }), true)
+    assert.equal(existsSync(file), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('带路走完了：伙伴在 memory\ 里记了东西 → 删掉 BOOTSTRAP.md', () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    const dir = deskDir(root)
+    const file = join(dir, BOOTSTRAP_FILE)
+    writeFileSync(join(dir, 'memory', '2026-12-14.md'), '# 今天\n\n- 记了一笔\n')
+    assert.equal(pruneBootstrap(dir, { root }), true)
+    assert.equal(existsSync(file), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('带路走完了：跑够三个回合 → 删掉 BOOTSTRAP.md；两个回合不删', () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    const dir = deskDir(root)
+    const file = join(dir, BOOTSTRAP_FILE)
+    noteBootstrapRound(dir)
+    noteBootstrapRound(dir)
+    assert.equal(pruneBootstrap(dir, { root }), false, '两个回合：还没走完')
+    assert.ok(existsSync(file))
+    noteBootstrapRound(dir)
+    assert.equal(pruneBootstrap(dir, { root }), true, '第三个回合：走完了')
+    assert.equal(existsSync(file), false)
+    assert.equal(existsSync(roundsFile(root)), false, '计数文件一起清')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('带路走完了：跑过一轮以后过了 24 小时 → 删掉 BOOTSTRAP.md；一轮都没跑过，多久都不删', () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    const dir = deskDir(root)
+    const file = join(dir, BOOTSTRAP_FILE)
+    // 别的东西都别让它走完：USER.md 还是模板、伙伴的记着的东西也老早的
+    writeFileSync(join(root, USER_FILE), USER_TEMPLATE)
+    back(join(root, USER_FILE), 100)
+    back(join(dir, 'MEMORY.md'), 100)
+    // 装好三天了才第一次打开，带路还没开始跑：不删
+    back(file, 72)
+    assert.equal(pruneBootstrap(dir, { root }), false, '一轮都没跑过：不删')
+    assert.ok(existsSync(file))
+    // 第一次跑是 25 小时前，只跑过一轮：走完了，删
+    writeFileSync(roundsFile(root), `${JSON.stringify({ rounds: 1, firstAt: Date.now() - 25 * HOUR })}\n`)
+    assert.equal(pruneBootstrap(dir, { root }), true)
+    assert.equal(existsSync(file), false)
+    assert.equal(existsSync(roundsFile(root)), false, '计数文件一起清')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('带路的计数是老写法（只有一个数）：读得出回合数；不知道第一次跑的时间，24 小时那条不算', () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    const dir = deskDir(root)
+    const file = join(dir, BOOTSTRAP_FILE)
+    writeFileSync(join(root, USER_FILE), USER_TEMPLATE)
+    back(join(root, USER_FILE), 100)
+    back(join(dir, 'MEMORY.md'), 100)
+    back(file, 72)
+    writeFileSync(roundsFile(root), '1\n')
+    assert.equal(pruneBootstrap(dir, { root }), false, '老写法：没有第一次跑的时间')
+    assert.ok(existsSync(file))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('带路走完了：伙伴照老办法把 BOOTSTRAP.md 写成空的 → 一样删掉', () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    const dir = deskDir(root)
+    const file = join(dir, BOOTSTRAP_FILE)
+    writeFileSync(file, '  \n')
+    assert.equal(pruneBootstrap(dir, { root }), true)
+    assert.equal(existsSync(file), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('「再认识一次」：放回 BOOTSTRAP.md 不马上删，跑完三个回合才删；计数从头数', () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    const dir = deskDir(root)
+    const file = join(dir, BOOTSTRAP_FILE)
+    rmSync(file)
+    // 用户早就把自己的事写好了（改的时间在放回之前）：不算走完
+    writeFileSync(join(root, USER_FILE), '# 关于用户\n\n- 单位：综合办\n')
+    const before = Date.now()
+    seedBootstrapAgain(root, 'desk')
+    assert.ok(existsSync(file), '放回来了')
+    assert.equal(pruneBootstrap(dir, { root, now: () => before + 1000 }), false, '刚放回：不马上删')
+    assert.ok(existsSync(file))
+    // 跑完三个回合才删
+    noteBootstrapRound(dir)
+    noteBootstrapRound(dir)
+    assert.equal(pruneBootstrap(dir, { root, now: () => before + 2000 }), false)
+    noteBootstrapRound(dir)
+    assert.equal(pruneBootstrap(dir, { root, now: () => before + 3000 }), true)
+    assert.equal(existsSync(file), false)
+    assert.equal(existsSync(roundsFile(root)), false, '计数文件一起清')
+    // 再来一次：计数从头数
+    seedBootstrapAgain(root, 'desk')
+    noteBootstrapRound(dir)
+    assert.equal(pruneBootstrap(dir, { root, now: () => before + 4000 }), false, '从头数：跑了一个回合还没走完')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('起来的时候（ensureBotsHome）：带路走完了的删掉，没走完的留着', () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    const dir = deskDir(root)
+    const file = join(dir, BOOTSTRAP_FILE)
+    assert.ok(existsSync(file), '刚装好：留着')
+    // 用户记了自己的事：下次起来就删掉
+    writeFileSync(join(root, USER_FILE), '# 关于用户\n\n- 单位：综合办\n')
+    ensureBotsHome(root)
+    assert.equal(existsSync(file), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// 每一轮做完，程序自己看这个伙伴的带路走没走完（回合数记在伙伴目录里）
+const delay = (ms) => new Promise((done) => setTimeout(done, ms))
+async function waitFor(ok, tries = 400) {
+  for (let i = 0; i < tries; i += 1) {
+    if (ok()) return true
+    await delay(5)
+  }
+  return false
+}
+
+test('伙伴做完一轮：带路的回合数加一；桌伴替它开的招呼那轮不算', async () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    const runs = []
+    const runner = createRunner({
+      root: () => root,
+      model: () => ({ ok: true, apiKey: 'k', env: {}, patchTexts: [], model: { value: 'deepseek/x', effort: null }, vendor: 'v' }),
+      history: createHistory({ tasksDir: join(root, 'tasks'), newsDir: join(root, 'news'), botsDir: botsDir(root) }),
+      prepareTask: () => { throw new Error('bot 不该建任务文件夹') },
+      prepareBot: (input) => prepareBot({ ...input, root }),
+      clearWorkspace: () => {},
+      copyMaterials,
+      bots: { list: () => listBots(root), get: (id) => getBot(root, id), current: () => 'desk', setCurrent: () => {} },
+      log: () => {},
+      runTask: (options) => {
+        let finish = null
+        const run = { say: (event) => options.onEvent({ taskId: options.taskId, ...event }), finish: (status = 'done') => finish({ type: 'end', taskId: options.taskId, at: 9, status }) }
+        runs.push(run)
+        return { sessionId: 'dsh-1', cancel: () => run.finish('cancelled'), done: new Promise((done) => { finish = done }) }
+      },
+    })
+    const rounds = () => JSON.parse(readFileSync(roundsFile(root), 'utf8')).rounds
+    // 用户说了一句：这一轮做完，带路的回合数加一
+    runner.act({ type: 'send', text: '写个通知' })
+    assert.ok(await waitFor(() => runs.length === 1), '第一轮起了')
+    runs[0].say({ type: 'reply', text: '好' })
+    runs[0].finish()
+    assert.ok(await waitFor(() => runner.view().phase === 'done'))
+    assert.equal(rounds(), 1)
+    // 桌伴替它开的招呼那一轮（再认识一次）：不算
+    assert.equal(runner.meetAgain('desk'), true)
+    assert.ok(await waitFor(() => runs.length === 2), '招呼那一轮起了')
+    runs[1].say({ type: 'reply', text: '你好，我是桌伴' })
+    runs[1].finish()
+    assert.ok(await waitFor(() => runner.view().phase === 'done'))
+    assert.equal(rounds(), 1, '招呼那轮不算')
+    // 用户又说了一句：再加一
+    runner.act({ type: 'send', text: '再短一点' })
+    assert.ok(await waitFor(() => runs.length === 3), '第三轮起了')
+    runs[2].say({ type: 'reply', text: '好' })
+    runs[2].finish()
+    assert.ok(await waitFor(() => runner.view().phase === 'done'))
+    assert.equal(rounds(), 2)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// 名字的规矩（重名、空名、超长）：桌伴、新闻这两个默认伙伴的名字也算占着
+test('新建伙伴：重名不建（桌伴、新闻、前后空格、全角、大小写），空名不建', () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    for (const name of ['新闻', ' 新闻 ', '桌伴', '　新闻　']) {
+      assert.throws(() => createBot(root, { name }), (error) => error?.code === 'name-taken', `「${name}」跟已有的重了，不该建`)
+    }
+    // 自己建的也算：大小写、全角半角一样都算重名
+    createBot(root, { name: 'ABC' })
+    for (const name of ['abc', 'ＡＢＣ', 'ABC']) {
+      assert.throws(() => createBot(root, { name }), (error) => error?.code === 'name-taken', `「${name}」跟已有的重了，不该建`)
+    }
+    assert.throws(() => createBot(root, { name: '   ' }), (error) => error?.code === 'name-empty')
+    assert.deepEqual(listBots(root).map((one) => one.name), ['桌伴', '新闻', 'ABC'], '只有 ABC 建出来了')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('名字按字算：12 个表情存得下，13 个字不行（说清最多 12 个字）', () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    const twelve = '👋'.repeat(12)
+    const bot = createBot(root, { name: twelve })
+    assert.equal(bot.name, twelve, '12 个表情都存下了')
+    assert.throws(() => createBot(root, { name: '👋'.repeat(13) }), (error) => error?.code === 'name-long')
+    assert.match(t('top.newBotNameLong', { count: NAME_MAX }), /12/, '红字里说清最多几个字')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('改名：跟别的伙伴重名不改；改成自己原来的名字不算重名', () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    const bot = createBot(root, { name: '周报' })
+    assert.throws(() => updateBot(root, bot.id, { name: '新闻' }), (error) => error?.code === 'name-taken')
+    assert.equal(getBot(root, bot.id).name, '周报', '没改成')
+    const same = updateBot(root, bot.id, { name: '周报' })
+    assert.equal(same.name, '周报', '改成自己原来的名字不算重名')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('删伙伴：它的定时任务一起去掉，别的伙伴的留着', () => {
+  const root = scratch()
+  try {
+    ensureBotsHome(root)
+    const bot = createBot(root, { name: '周报' })
+    const other = createBot(root, { name: '纪要' })
+    const dir = join(root, 'routines')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'routines.json'), `${JSON.stringify({
+      version: 1,
+      routines: [
+        { id: 'r1', botId: bot.id, name: '每周一交周报', when: '周一 08:00', enabled: true },
+        { id: 'r2', botId: other.id, name: '每周五写纪要', when: '周五 18:00', enabled: true },
+      ],
+      lastRuns: {},
+    })}\n`)
+    assert.equal(removeBot(root, bot.id), true)
+    const left = JSON.parse(readFileSync(join(dir, 'routines.json'), 'utf8')).routines
+    assert.deepEqual(left.map((one) => one.id), ['r2'], '删掉的伙伴的例行没了，别的还在')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

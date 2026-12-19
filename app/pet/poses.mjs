@@ -402,12 +402,12 @@ function failAt(t) {
   return g
 }
 
-// ---------- look：要你看一眼 / 等确认。两眼睁大到半径 7，不动 ----------
+// ---------- look：要你看一眼 / 等确认。眼睛就是平时的大小、不动，只亮红点（红点在 pet.html） ----------
+// 12-15 用户：原来两眼睁大到半径 7（直径 14），200% 缩放下 28px 的大圆眼像显示出错，改成平时大小、只留红点
 
 function lookAt(t, gazeAt) {
   const g = base()
-  const k = easeOut(seg(t, 0, 0.15))
-  g.wL = g.hL = g.wR = g.hR = lerp(REST, 14, k) // 卡：半径 7 = 直径 14
+  g.wL = g.hL = g.wR = g.hR = REST
   const gz = gazeAt && gazeAt(t)
   if (gz) {
     // 卡：setGaze 在 look 里也跟（右眼晚 36ms）

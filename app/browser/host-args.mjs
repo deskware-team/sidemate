@@ -43,6 +43,33 @@ export const MAX_TITLE_CHARS = 200
 export const MAX_LIST_PAGES = 20
 // 同时最多 5 个页面，超了不再开新的
 export const MAX_PAGES = 5
+
+// 页面窗口多大（12-16 P0）：
+// - 高跟着浏览器窗口里看画面那一块的高宽比走，画面正好填满、不留白边（原来固定 1280×800，窗口比例不一样左右各空一大块）；
+// - 宽是「网页按多宽排」：窗口那边按画面区的宽 ÷ 缩放算好送来（100% 就是实际大小，125% 网页按窄一些排、看着变大）。
+//   不用浏览器自己的缩放（setZoomFactor）：模型用 Playwright 点网页时会点歪；改排版宽度它照常。
+// 宽夹在 400–2560、高夹在 360–2400；没给宽用 1280；比例不像样回 null（不改）
+export const PAGE_MIN_WIDTH = 400
+export const PAGE_MAX_WIDTH = 2560
+export const PAGE_MIN_HEIGHT = 360
+export const PAGE_MAX_HEIGHT = 2400
+export function pageSizeFor(aspect, width) {
+  const a = Number(aspect)
+  if (!Number.isFinite(a) || a <= 0) return null
+  const given = Number(width)
+  let w = Number.isFinite(given) && given > 0 ? Math.max(PAGE_MIN_WIDTH, Math.min(PAGE_MAX_WIDTH, Math.round(given))) : 1280
+  let h = Math.round(w * a)
+  // 高被夹住时宽按比例跟着变（等于实际缩放小一点），比例不变、画面照样填满（12-16 x17 P2：原来只夹高，矮窗放大到 200% 左右出白边）
+  if (h < PAGE_MIN_HEIGHT) { h = PAGE_MIN_HEIGHT; w = Math.min(PAGE_MAX_WIDTH, Math.round(h / a)) }
+  if (h > PAGE_MAX_HEIGHT) { h = PAGE_MAX_HEIGHT; w = Math.max(PAGE_MIN_WIDTH, Math.round(h / a)) }
+  return { width: w, height: h }
+}
+
+// 关掉当前页以后切到哪一页（照 Chrome）：页签按打开先后排，切到它右边那一页，右边没有就左边那一页（12-16 x17 P2：原来跳到最后打开的）
+export function nextAfterClose(orders, closed) {
+  const list = [...orders].filter(Number.isFinite).sort((x, y) => x - y)
+  return list.find((one) => one > closed) ?? list[list.length - 1] ?? null
+}
 // 页面列表的发送节流：最多每 250 毫秒一次
 export const PAGES_INTERVAL_MS = 250
 // 单个下载最大 200 MB，超了直接取消
@@ -64,7 +91,28 @@ export function buildPageList(entries, activeId) {
       url: clampText(p.url, MAX_URL_CHARS),
       title: clampText(p.title, MAX_TITLE_CHARS),
       active: p.id === activeId,
+      // 正在加载（12-16 P0：地址栏回车以后什么动静都没有）：页签上一个跳动的小点、地址栏底下一条细线
+      loading: p.loading === true,
+      // 打不开（loadErrorText 那句）：浏览器窗口画面上写出来
+      error: clampText(p.error, MAX_TITLE_CHARS),
     }))
+}
+
+// 网页打不开时画面上那句（did-fail-load 的错误码 → 人话）。-3 是被新的跳转打断，不算打不开，回空串
+export function loadErrorText(code, url = '') {
+  const n = Number(code)
+  if (!Number.isFinite(n) || n === -3 || n === 0) return ''
+  let host = ''
+  try { host = new URL(String(url)).host } catch { host = '' }
+  host = host || String(url || '').slice(0, 80)
+  let why
+  if (n === -105 || n === -137) why = t('browserHost.whyNotFound')
+  else if (n === -106) why = t('browserHost.whyOffline')
+  else if (n === -7 || n === -118) why = t('browserHost.whyTimeout')
+  else if (n === -100 || n === -101 || n === -102 || n === -104 || n === -109 || n === -324) why = t('browserHost.whyRefused')
+  else if (n <= -200 && n > -300) why = t('browserHost.whyCert')
+  else why = t('browserHost.whyOther', { code: n })
+  return t('browserHost.loadFailed', { host, why })
 }
 
 // 页面列表怎么发：内容没变不发；变了最多每 intervalMs 毫秒发一次，

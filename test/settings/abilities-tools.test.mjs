@@ -20,3 +20,14 @@ test('能用时右边不写（跟联网那行重复）；都不是就灰着写�
   const none = pick(toolRows({}, { toolsRoute: null }))
   assert.deepEqual(none.map((row) => [row.status, row.statusMuted]), [[t('abilities.toolsNeedSetup'), true]])
 })
+
+// 「检索电脑里的文件」那一行：第二行写现在在哪几个地方找；一个都没有就说找不了
+test('检索电脑里的文件那一行：第二行写现在在哪几个地方找', () => {
+  const find = (scopes) => toolRows({}, { findScopes: scopes, platform: 'win32' }).filter((row) => row.id === 'find')
+  const one = (name) => ({ path: `C:\\${name}`, name })
+  assert.deepEqual(find([one('文档'), one('桌面'), one('下载')]).map((row) => row.note), [t('abilities.findWhere', { list: '文档、桌面、下载' })])
+  assert.deepEqual(find([one('文档'), one('桌面'), one('下载'), one('材料')]).map((row) => row.note), [t('abilities.findWhereMore', { first: '文档、桌面', count: 4 })])
+  assert.deepEqual(find([]).map((row) => row.note), [t('abilities.findNoScope')])
+  // 不是 Windows 上没有这一行
+  assert.equal(toolRows({}, { findScopes: [one('文档')], platform: 'darwin' }).some((row) => row.id === 'find'), false)
+})

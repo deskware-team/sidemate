@@ -192,7 +192,7 @@ export function listSkills(options = {}) {
       const enabled = source === 'bundled' || typeof recorded !== 'boolean' ? true : recorded
       // 记过显示名的（导入时名字被改过的）：界面上显示用户自己起的那个名
       const shown = state.names && typeof state.names === 'object' ? state.names[key] : ''
-      // 导入时记下的来处：{ kind: 'folder' | 'zip', name }，没记过（老的、AI 装的）就没有
+      // 导入时记下的来处：{ kind: 'folder' | 'zip' | 'partner', name }，没记过（老的、AI 装的）就没有
       const from = state.from && typeof state.from === 'object' ? state.from[key] : null
       list.push({
         id: skill.id,
@@ -203,14 +203,21 @@ export function listSkills(options = {}) {
         removable: source === 'mine',
         // 这个技能文件夹的完整路径。告诉 dsh 挂哪个目录时要用。
         dir,
-        ...(from && typeof from.name === 'string' && from.name !== '' ? { from: { kind: from.kind === 'zip' ? 'zip' : 'folder', name: from.name } } : {}),
+        ...(from && typeof from.name === 'string' && from.name !== '' ? { from: { kind: skillFromKind(from.kind), name: from.name } } : {}),
       })
     }
   }
   return list
 }
 
-// 记住技能是从哪导入的：文件夹还是 zip、原来叫什么。
+// 技能是从哪来的：用户自己导入的（folder / zip）、伙伴替用户存的（partner）。
+function skillFromKind(kind) {
+  if (kind === 'zip') return 'zip'
+  if (kind === 'partner') return 'partner'
+  return 'folder'
+}
+
+// 记住技能是从哪导入的：文件夹还是 zip、还是伙伴存的、原来叫什么。
 // 同名的技能从文件夹和 zip 各导一次，界面上名字一样，靠这个分得清
 export function recordSkillFrom(stateFile, source, id, from) {
   if (typeof stateFile !== 'string' || stateFile === '') return
@@ -218,7 +225,7 @@ export function recordSkillFrom(stateFile, source, id, from) {
   if (name === '') return
   const state = loadState(stateFile)
   if (!state.from || typeof state.from !== 'object') state.from = {}
-  state.from[stateKey(source, id)] = { kind: from.kind === 'zip' ? 'zip' : 'folder', name }
+  state.from[stateKey(source, id)] = { kind: skillFromKind(from.kind), name }
   saveState(stateFile, state)
 }
 

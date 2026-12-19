@@ -1,5 +1,5 @@
 // 设置 · 能力 · 权限（12-10，照 Grok Bot 的权限页）：所有伙伴放行过的（始终允许，能收回）、
-// 点过「允许一次」的（能改成始终允许、删记录）。「始终停下并询问」那几类 12-11 起不列了。
+// 点过「本次允许」的（能改成始终允许、删记录）。「始终停下并询问」那几类 12-11 起不列了。
 // 数据从每个伙伴目录里的 grants.json / grants-once.json 现读（app/task/grants.mjs），页面用假 DOM 摆。
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -12,6 +12,7 @@ import { addGrant, noteOnce, readGrants, readOnce } from '../../app/task/grants.
 import { permissionAct, permissionsView } from '../../app/settings/permissions.mjs'
 import { dayText } from '../../app/settings/day.mjs'
 import { renderPerms } from '../../app/settings/perms-view.js'
+import { t } from '../../app/copy/copy.mjs'
 
 function stage() {
   const root = mkdtempSync(join(tmpdir(), 'sidemate-perms-'))
@@ -30,11 +31,12 @@ test('整块的数据：所有伙伴放在一起、新的在前；每行写做�
     noteOnce(s.extra.dir, { act: 'change', folder: 'D:\\归档' }, { now: at })
     const view = permissionsView(s.root, { now: at })
     assert.deepEqual(view.keep.map((row) => [row.bot, row.name, row.title, row.badges[0].text, row.note]), [
-      ['news', '运行「setup.exe」', 'D:\\工具\\setup.exe', '新闻', '用过 0 次'],
-      ['desk', '往「outbox」里改文件', 'D:\\工作\\outbox', '桌伴', '用过 0 次'],
+      ['news', t('perm.grantRun', { name: 'D:\\工具\\setup.exe' }), 'D:\\工具\\setup.exe', '新闻', '用过 0 次'],
+      ['desk', '往「D:\\工作\\outbox」里修改文件', 'D:\\工作\\outbox', '桌伴', '用过 0 次'],
     ])
+    assert.equal(view.keep[0].name, '执行「D:\\工具\\setup.exe」', '运行程序那条说「执行」（12-15）')
     assert.deepEqual(view.once.map((row) => [row.bot, row.name, row.title, row.badges[0].text, row.note]), [
-      [s.extra.id, '往「归档」里改文件', 'D:\\归档', '周报', `允许过 2 次，最近一次 ${dayText(at, { now: at })} 09:05`],
+      [s.extra.id, '往「D:\\归档」里修改文件', 'D:\\归档', '周报', `允许过 2 次，最近一次 ${dayText(at, { now: at })} 09:05`],
     ])
     assert.equal('ask' in view, false, '「始终停下并询问」不列了（12-11）')
   } finally {
@@ -125,12 +127,15 @@ test('页面：空的时候各写一句怎么才会有；有了一行一条，�
   global.document = doc
   try {
     renderPerms({ keep: [], once: [] })
-    assert.deepEqual(texts(doc.querySelector('#perm-keep')), ['在对话里的权限卡上点「以后这类都允许」，就会记在这里'])
-    assert.deepEqual(texts(doc.querySelector('#perm-once')), ['在权限卡上点过「允许一次」的改文件、运行程序会记在这里，可以改成始终允许'])
-    const row = { bot: 'desk', id: 'g-1', name: '往「outbox」里改文件', title: 'D:\\工作\\outbox', badges: [{ text: '桌伴' }], note: '用过 3 次' }
+    // 卡上的钮 12-15 起叫「本次允许」「始终允许」：空的时候那两句跟着改
+    assert.deepEqual(texts(doc.querySelector('#perm-keep')), [t('permPage.keepEmpty')])
+    assert.deepEqual(texts(doc.querySelector('#perm-keep')), ['在对话里的权限卡上点「始终允许」，就会记在这里'])
+    assert.deepEqual(texts(doc.querySelector('#perm-once')), [t('permPage.onceEmpty')])
+    assert.deepEqual(texts(doc.querySelector('#perm-once')), ['在权限卡上点过「本次允许」的修改文件会记在这里，可以设为始终允许'])
+    const row = { bot: 'desk', id: 'g-1', name: '往「outbox」里修改文件', title: 'D:\\工作\\outbox', badges: [{ text: '桌伴' }], note: '用过 3 次' }
     renderPerms({ keep: [row], once: [] })
     const item = doc.querySelector('#perm-keep').children[0]
-    assert.deepEqual(texts(item), ['往「outbox」里改文件', '桌伴', '用过 3 次', '收回'])
+    assert.deepEqual(texts(item), ['往「outbox」里修改文件', '桌伴', '用过 3 次', '收回'])
     assert.equal(item.children[0].children[0].getAttribute('title'), 'D:\\工作\\outbox')
   } finally {
     delete global.document
@@ -142,19 +147,19 @@ test('页面：「收回」先原地问一句（取消 / 收回），点了收�
   global.document = doc
   const acts = []
   try {
-    const keep = { bot: 'desk', id: 'g-1', name: '往「outbox」里改文件', title: 'D:\\outbox', badges: [{ text: '桌伴' }], note: '用过 3 次' }
-    const once = { bot: 'news', id: 'o-1', name: '运行「setup.exe」', title: 'D:\\setup.exe', badges: [{ text: '新闻' }], note: '允许过 1 次，最近一次 12 月 10 日 09:05' }
+    const keep = { bot: 'desk', id: 'g-1', name: '往「outbox」里修改文件', title: 'D:\\outbox', badges: [{ text: '桌伴' }], note: '用过 3 次' }
+    const once = { bot: 'news', id: 'o-1', name: '执行「setup.exe」', title: 'D:\\setup.exe', badges: [{ text: '新闻' }], note: '允许过 1 次，最近一次 12 月 10 日 09:05' }
     const view = { keep: [keep], once: [once] }
     const handlers = { onAct: (kind, row) => acts.push([kind, row.bot, row.id]) }
     renderPerms(view, handlers)
     const list = doc.querySelector('#perm-keep')
     buttons(list)[0].dispatch('click')
     assert.deepEqual(acts, [], '点了「收回」先问，不直接收')
-    assert.deepEqual(texts(list.children[0]), ['收回这条放行？', '桌伴', '往「outbox」里改文件', '取消', '收回'])
+    assert.deepEqual(texts(list.children[0]), ['收回这条放行？', '桌伴', '往「outbox」里修改文件', '取消', '收回'])
     assert.equal(list.children[0].className, 'asking')
     assert.equal(focused?.textContent, '取消', '焦点落在「取消」上')
     buttons(list)[0].dispatch('click')
-    assert.deepEqual(texts(list.children[0]), ['往「outbox」里改文件', '桌伴', '用过 3 次', '收回'], '取消回原样')
+    assert.deepEqual(texts(list.children[0]), ['往「outbox」里修改文件', '桌伴', '用过 3 次', '收回'], '取消回原样')
     assert.equal(focused?.textContent, '收回')
     buttons(list)[0].dispatch('click')
     list.children[0].dispatch('keydown', { key: 'Escape' })
@@ -165,7 +170,7 @@ test('页面：「收回」先原地问一句（取消 / 收回），点了收�
     yes.dispatch('click')
     assert.deepEqual(acts, [['revoke', 'desk', 'g-1']])
     const [keepBtn, forgetBtn] = buttons(doc.querySelector('#perm-once'))
-    assert.deepEqual([keepBtn.textContent, forgetBtn.textContent], ['改成始终允许', '删除记录'])
+    assert.deepEqual([keepBtn.textContent, forgetBtn.textContent], ['设为始终允许', '删除记录'])
     keepBtn.dispatch('click')
     forgetBtn.dispatch('click')
     assert.deepEqual(acts.slice(1), [['keep', 'news', 'o-1'], ['forget', 'news', 'o-1']])

@@ -25,13 +25,15 @@ export const COLORS = Object.freeze({
 // 新建时按这个顺序挑：前后挨着的色相隔得远，连着建的几个不像；墨留给桌伴，不自动挑
 const PICK = ['zhu', 'song', 'dian', 'huang', 'zi', 'qing', 'zhe', 'mei', 'tai', 'wei', 'jiang', 'yan', 'he', 'qie', 'dai']
 
-// 挑用得最少的那个（一样少的照上面的顺序）。used：现在每个 bot 的颜色（大小写不论）
+// 挑没人用的那个（一样没人用的照上面的顺序）；都用过了就挑用得最少的那个（一样少的照上面的顺序）。used：现在每个 bot 的颜色（大小写不论）
 export function pickColor(used = []) {
   const counts = new Map()
   for (const one of used) {
     const key = String(one ?? '').toUpperCase()
     counts.set(key, (counts.get(key) || 0) + 1)
   }
+  // 没人用的先挑（新建时别跟人撞色）
+  for (const key of PICK) if (!(counts.get(COLORS[key]) || 0)) return COLORS[key]
   let best = PICK[0]
   for (const key of PICK) if ((counts.get(COLORS[key]) || 0) < (counts.get(COLORS[best]) || 0)) best = key
   return COLORS[best]

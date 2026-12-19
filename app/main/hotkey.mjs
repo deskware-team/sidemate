@@ -6,13 +6,44 @@
 
 export const DEFAULT_HOTKEY = 'Control+Alt+Space'
 const MODS = new Set(['Control', 'Alt', 'Shift', 'Super'])
+// Windows 自己留着的组合：抢过来系统就不认了（Alt+F4 关窗、Win+L 锁屏那些）
+const SYSTEM = new Set(['Alt+F4', 'Alt+Tab', 'Alt+Shift+Tab', 'Alt+Space', 'Alt+Escape', 'Control+Escape', 'Control+Shift+Escape', 'Control+Alt+Delete'].map(sortKey))
+// 复制、粘贴这类常用键：抢了用户就没法复制粘贴了
+const EDIT = new Set(['C', 'V', 'X', 'Z', 'Y', 'A', 'S', 'F', 'P', 'W', 'N', 'T', 'O', 'R'])
+// 被别的程序占了的时候，按顺序推荐这几个里没被占的
+const SUGGEST = ['Control+Alt+Space', 'Control+Alt+K', 'Control+Shift+Space', 'Control+Alt+J', 'Alt+Shift+K']
 
-// 组合键像不像样：至少一个 Ctrl / Alt，加一个不是修饰键的键（只按 Shift+A 会挡住用户打大写字母）
-export function validHotkey(accel) {
+// 修饰键顺序无关（Alt+Control+Delete 跟 Control+Alt+Delete 一样）
+function sortKey(accel) {
+  return String(accel ?? '').split('+').filter(Boolean).sort().join('+')
+}
+
+// 结构对不对：两到四个键、只有一个动作键、不能有重复
+function shapeOk(accel) {
   const parts = String(accel ?? '').split('+').filter(Boolean)
-  if (parts.length < 2 || parts.length > 4) return false
   const keys = parts.filter((one) => !MODS.has(one))
-  return keys.length === 1 && parts.some((one) => one === 'Control' || one === 'Alt') && new Set(parts).size === parts.length
+  return parts.length >= 2 && parts.length <= 4 && keys.length === 1 && new Set(parts).size === parts.length
+}
+
+// 这组键有没有毛病：'' 能用；'shape' 不像样；'system' 系统自己留着；'edit' 常用编辑键
+export function hotkeyProblem(accel) {
+  const parts = String(accel ?? '').split('+').filter(Boolean)
+  const keys = parts.filter((one) => !MODS.has(one))
+  if (!shapeOk(accel)) return 'shape'
+  // 带 Win 键的组合 Windows 自己留着
+  if (parts.includes('Super')) return 'system'
+  // 至少要带 Ctrl 或 Alt（只按 Shift+A 会挡住用户打大写字母）
+  if (!parts.includes('Control') && !parts.includes('Alt')) return 'shape'
+  if (SYSTEM.has(sortKey(accel))) return 'system'
+  // 复制、粘贴这类：只带 Ctrl 才算，加了别的修饰键的不算
+  const mods = parts.filter((one) => MODS.has(one))
+  if (mods.length === 1 && mods[0] === 'Control' && EDIT.has(keys[0])) return 'edit'
+  return ''
+}
+
+// 组合键像不像样：没毛病才算
+export function validHotkey(accel) {
+  return hotkeyProblem(accel) === ''
 }
 
 // 页面上按下去的那一下（keydown 的 key / code 和四个修饰键）→ Electron 认的写法（Control+Alt+Space）；不像样回空串
@@ -29,7 +60,10 @@ export function hotkeyOf({ key, code, ctrlKey, altKey, shiftKey, metaKey } = {})
   else if (['Backquote', 'Minus', 'Equal', 'BracketLeft', 'BracketRight', 'Backslash', 'Semicolon', 'Quote', 'Comma', 'Period', 'Slash'].includes(c)) main = { Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/' }[c]
   if (!main || ['Control', 'Alt', 'Shift', 'Meta'].includes(String(key ?? ''))) return ''
   const accel = [...mods, main].join('+')
-  return validHotkey(accel) ? accel : ''
+  // 结构像样、还带一个修饰键才算；像不像样（有没有 Ctrl / Alt、是不是系统键）留给 hotkeyProblem 说
+  if (!shapeOk(accel)) return ''
+  if (!mods.some((one) => one === 'Control' || one === 'Alt' || one === 'Super')) return ''
+  return accel
 }
 
 // 给人看的写法：Control+Alt+Space → Ctrl + Alt + Space
@@ -41,6 +75,7 @@ export function hotkeyText(accel) {
 export function createHotkey({ shortcut, read, write, onPress, log = () => {} }) {
   let active = '' // 现在注册着的
   let taken = '' // 想注册、但被别的程序占了的那个
+  let suggest = '' // 推荐给用户的那个没被占的组合
   const wanted = () => {
     const saved = read()
     return saved === undefined ? DEFAULT_HOTKEY : saved
@@ -52,17 +87,32 @@ export function createHotkey({ shortcut, read, write, onPress, log = () => {} })
     if (!accel) return
     let ok = false
     try { ok = shortcut.register(accel, () => onPress()) } catch { ok = false }
-    if (ok) active = accel
-    else taken = accel
+    if (ok) { active = accel; suggest = '' }
+    else { taken = accel; suggest = suggestOf(accel) }
     log('hotkey', { accel, ok })
   }
-  const state = () => ({ accelerator: wanted(), text: hotkeyText(wanted()), on: wanted() !== '', active: active !== '', taken: taken !== '', defaultText: hotkeyText(DEFAULT_HOTKEY) })
+  // 被占了：按顺序挑一个没被占的推荐给用户（试完马上注销，不占着）
+  function suggestOf(accel) {
+    for (const one of SUGGEST) {
+      if (one === accel) continue
+      let ok = false
+      try { ok = shortcut.register(one, () => {}) } catch { ok = false }
+      if (!ok) continue
+      try { shortcut.unregister(one) } catch { /* 注销不了不管 */ }
+      return one
+    }
+    return ''
+  }
+  const state = () => ({ accelerator: wanted(), text: hotkeyText(wanted()), on: wanted() !== '', active: active !== '', taken: taken !== '', suggest: hotkeyText(suggest), defaultText: hotkeyText(DEFAULT_HOTKEY) })
   return {
     start() { register(wanted()); return state() },
     // 改成 accel（'' 是关掉）：记下来、重新注册；被占了照样记着（下次起来再试），回状态让设置页说一声
     set(accel) {
       const next = accel === '' ? '' : String(accel ?? '')
-      if (next && !validHotkey(next)) return { ...state(), bad: true }
+      if (next) {
+        const problem = hotkeyProblem(next)
+        if (problem) return { ...state(), bad: true, problem }
+      }
       write(next)
       register(next)
       return state()

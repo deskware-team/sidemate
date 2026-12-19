@@ -8,7 +8,8 @@
 
 import { ROLL_MS } from './motion.mjs'
 
-export function createHider({ gate, isVisible, hide, animate, delay = ROLL_MS, onHide, timers = { setTimeout, clearTimeout } }) {
+// 默认计时器包一层（不依赖 this：挪到页面里用也不会抛 Illegal invocation，见 ./panel-anim.mjs）
+export function createHider({ gate, isVisible, hide, animate, delay = ROLL_MS, onHide, timers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) } }) {
   let timer = null
   let reason = ''
   let closing = false

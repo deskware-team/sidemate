@@ -1,5 +1,5 @@
 // 悬停冒出来的那一行：
-// - 干活中只说「执行中 · x 秒」；平时几句轮换
+// - 干活中只说状态行那一类，不带计时；平时几句轮换（在问你也照平时那几句）
 // - 字的起点在眼睛右边，还留了空
 // - 字太长收成省略号，不裁
 // 纯函数和样式检查，不拉起 Electron。
@@ -11,6 +11,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { bubbleOf } from '../../app/pet/bubble.mjs'
 import { bubbleBoxWidth, theme } from '../../app/pet/theme.mjs'
+import { t } from '../../app/copy/copy.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const html = readFileSync(join(here, '../../app/pet/pet.html'), 'utf8')
@@ -27,10 +28,11 @@ test('干活中：只说状态行那一类（思考中 / 搜索中 / 读文件�
   assert.equal(bubbleOf({ mode: 'work', elapsed: '42 秒' }).text, '思考中')
   assert.equal(bubbleOf({ mode: 'work', message: '搜索中', elapsed: '1 分 34 秒' }).text, '搜索中')
   assert.doesNotMatch(bubbleOf({ mode: 'work', elapsed: '42 秒' }).text, / · |秒/)
-  // 别的状态：定稿的几句
+  // 别的状态：定稿的几句；在问你（look）不再单说「在等你回一句」（12-15 审），照平时那几句
   assert.equal(bubbleOf({ mode: 'done', artifact: '综述.docx' }).text, '有新消息')
-  assert.equal(bubbleOf({ mode: 'look', message: '要不要再短一点？' }).text, '在等你回一句')
-  assert.equal(bubbleOf({ mode: 'fail', message: '余额不够' }).text, '出错了！')
+  assert.equal(bubbleOf({ mode: 'look', message: '要不要再短一点？' }).text, t('St707'))
+  assert.deepEqual(bubbleOf({ mode: 'look', message: '要不要再短一点？' }).tips, bubbleOf({ mode: 'idle' }).tips)
+  assert.equal(bubbleOf({ mode: 'fail', message: t('stops.balance') }).text, '出错了！')
 })
 
 test('平时那几句：每次张开换一句（不是定时换），按最宽的那句量', () => {

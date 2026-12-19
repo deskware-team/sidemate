@@ -7,7 +7,7 @@ import { makeEscStack } from './overlay.js'
 import { el } from './abilities-view.js'
 import { t } from '../copy/copy.mjs'
 
-// api：{ list, add, remove }，都回 { scopes: [{ path, name }], why? }。关掉时 resolve
+// api：{ list, add, remove, reset }，都回 { scopes: [{ path, name }], why? }。关掉时 resolve
 export function openFindScopeDialog(api) {
   return new Promise((resolve) => {
     const list = el('ul', { class: 'card scope-list' })
@@ -27,12 +27,13 @@ export function openFindScopeDialog(api) {
     const done = () => { overlay.remove(); release(); resolve() }
     release = stack.push({ close: done })
     const add = el('button', { type: 'button', class: 'btn', text: t('findScope.add'), onclick: () => api.add().then(paint) })
+    const reset = el('button', { type: 'button', class: 'btn', text: t('findScope.reset'), onclick: () => api.reset().then(paint) })
     const close = el('button', { type: 'button', class: 'btn', text: t('findScope.done'), onclick: done })
     const dialog = el('div', { class: 'dialog scope-dialog', role: 'dialog', 'aria-label': t('findScope.title') },
       el('h2', { class: 'dialog-title', text: t('findScope.title') }),
       el('p', { class: 'scope-hint', text: t('findScope.hint') }),
       list, note,
-      el('div', { class: 'actions' }, add, close),
+      el('div', { class: 'actions' }, add, reset, close),
     )
     overlay.append(dialog)
     document.body.append(overlay)

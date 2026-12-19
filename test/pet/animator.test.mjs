@@ -127,7 +127,7 @@ test('still 时不走 raf：setPose / setGaze 各 snap 一帧就停', () => {
   // 三帧：still(true) 自己一帧，setPose、setGaze 各一帧
   assert.equal(frames.length, 3, `该正好三帧，是 ${frames.length}`)
   const eye = frames[frames.length - 1].L
-  assert.ok(Math.abs(eye.cx - 49) < 0.01 && Math.abs(eye.rx * 2 - 14) < 0.01, 'snap 不是终点帧')
+  assert.ok(Math.abs(eye.cx - 49) < 0.01 && Math.abs(eye.rx * 2 - 10.6) < 0.01, 'snap 不是终点帧')
 })
 
 test('pause 时什么都不跑，回来从现在接着走', () => {

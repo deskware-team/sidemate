@@ -3,7 +3,7 @@
 
 import { basename, isAbsolute, resolve } from 'node:path'
 import { t } from '../copy/copy.mjs'
-import { parseAt, todayString } from './schedule.mjs'
+import { everyMinutes, isMonthly, monthDayOf, onceAt, parseAt, todayString } from './schedule.mjs'
 
 // 0.5.1：folder 是「这个文件夹来了新文件就做」（只能是这个伙伴能看的文件夹，工具那头核）；给了就不按时间跑
 export const folderOf = (routine) => (typeof routine?.folder === 'string' && isAbsolute(routine.folder) ? resolve(routine.folder) : '')
@@ -16,6 +16,10 @@ export const HEARTBEAT_OK = 'HEARTBEAT_OK'
 export const TASK_MAX = 2000
 // 列表那一行里 task 截到多少个字。
 const LINE_TASK_MAX = 20
+// 文件名里不许有的字符（Windows 那些）
+const ILLEGAL_NAME = /[\\/:*?"<>|]/g
+// 文件名里的定时任务名最长几个字
+const FILE_NAME_MAX = 40
 // 给人看的短名字（12-09 u3 P1-3，add_routine 的 name，可不给）最多几个字
 export const ROUTINE_NAME_MAX = 20
 // 卡片标题悬停看全文：task 最多给这么多字
@@ -67,10 +71,10 @@ export function formatAt(at) {
   return `${String(parsed.hour).padStart(2, '0')}:${String(parsed.minute).padStart(2, '0')}`
 }
 
-// days 取值合不合法：'daily'、'weekdays'、非空的星期数组（0–6 的整数，7 也当周日）。
+// days 取值合不合法：'daily'、'weekdays'、'monthly'（每月几号，另给 monthDay）、非空的星期数组（0–6 的整数，7 也当周日）。
 function validDays(days) {
   if (days === undefined || days === null || days === '') return true
-  if (days === 'daily' || days === 'weekdays') return true
+  if (days === 'daily' || days === 'weekdays' || days === 'monthly') return true
   if (!Array.isArray(days) || days.length === 0) return false
   return days.every((one) => Number.isInteger(one) && one >= 0 && one <= 7)
 }
@@ -83,27 +87,48 @@ export function assertRoutineFields(fields, { partial = false } = {}) {
     if (charLength(task) < 1 || charLength(task) > TASK_MAX) throw new Error(t('routines.badTask'))
   }
   if (src.folder !== undefined && src.folder !== '' && !folderOf(src)) throw new Error(t('routines.folderNotGiven'))
-  // 给了 folder 的（来了新文件就做）不要时间；没给的照旧要 at
+  if (src.once !== undefined && src.once !== null && src.once !== 0 && onceAt(src) === null) throw new Error(t('routines.badOnce'))
+  if (src.every !== undefined && src.every !== null && src.every !== '' && everyMinutes(src) === null) throw new Error(t('routines.badEvery'))
+  if (src.monthDay !== undefined && src.monthDay !== null && src.monthDay !== '' && monthDayOf(src) === null) throw new Error(t('routines.badMonthDay'))
+  // 给了 folder 的（来了新文件就做）、只做一次的（once）、每隔 N 分钟的（every）不要 at / days；别的照旧要 at
   const byFolder = Boolean(folderOf(src))
-  if (!partial && !byFolder && (src.at === undefined || src.at === '')) throw new Error(t('routines.needWhen'))
-  if (!byFolder && src.at !== undefined && !parseAt(src.at)) throw new Error(t('routines.badAt'))
-  if (!byFolder && (!partial || src.days !== undefined)) {
+  const byOnce = onceAt(src) !== null
+  const byEvery = everyMinutes(src) !== null
+  const byOther = byFolder || byOnce || byEvery
+  // 每月几号的得给 monthDay（1 到 31）；先于「没给时间」查，报表时才说得清差的是号
+  if (!partial && !byOther && String(src.days ?? '').trim() === 'monthly' && monthDayOf(src) === null) throw new Error(t('routines.badMonthDay'))
+  if (!partial && !byOther && (src.at === undefined || src.at === '')) throw new Error(t('routines.needWhen'))
+  if (!byOther && src.at !== undefined && !parseAt(src.at)) throw new Error(t('routines.badAt'))
+  if (!byOther && (!partial || src.days !== undefined)) {
     if (!validDays(src.days)) throw new Error(t('routines.badDays'))
   }
 }
 
 // 存在文件里的例行补齐缺省字段：坏了的项按默认来。
+// 几种做法按这个次序认：folder（来了新文件就做）> once（只做一次）> every（每隔 N 分钟）> 按时间的 at + days（monthly 时带 monthDay）
 export function normalizeRoutine(src) {
   const one = src && typeof src === 'object' ? src : {}
   const stamp = new Date().toISOString()
+  const folder = folderOf(one)
+  const once = folder ? null : onceAt(one)
+  const every = folder || once !== null ? null : everyMinutes(one)
+  const timed = !folder && once === null && every === null
+  const monthly = timed && isMonthly(one) && monthDayOf(one) !== null
+  const days = timed ? (monthly ? 'monthly' : isMonthly(one) ? 'daily' : normalizeDays(one.days)) : 'daily'
   return {
     id: typeof one.id === 'string' && one.id.trim() ? one.id.trim() : '',
     botId: typeof one.botId === 'string' ? one.botId.trim() : '',
     name: routineName(one.name),
     task: typeof one.task === 'string' ? one.task.trim() : '',
-    at: folderOf(one) ? '' : formatAt(one.at),
-    days: normalizeDays(one.days),
-    folder: folderOf(one),
+    at: timed ? formatAt(one.at) : '',
+    days,
+    folder,
+    // 只做一次的那一刻（毫秒）；不是这种的不带这个键
+    ...(once !== null ? { once } : {}),
+    // 每隔几分钟；不是这种的不带这个键
+    ...(every !== null ? { every } : {}),
+    // 每月几号；不是这种的不带这个键
+    ...(monthly ? { monthDay: monthDayOf(one) } : {}),
     enabled: one.enabled !== false,
     catchUp: one.catchUp !== false,
     notify: one.notify !== false,
@@ -154,6 +179,12 @@ function cutTask(task, max = LINE_TASK_MAX) {
 export function routineTitle(routine) {
   return routineName(routine?.name) || cutTask(routine?.task)
 }
+// 这一期做出来的文件叫什么：「定时任务名 日期.md」（0.5.2 起；老的那几期还叫「新闻.md」，照样能读）
+// 定时任务名用 routineTitle（短名字，没有就取 task 前 20 个字），去掉 Windows 文件名不许的字符，截到 40 个字
+export function routineFileName(routine, day) {
+  const title = Array.from(routineTitle(routine).replace(ILLEGAL_NAME, '')).slice(0, FILE_NAME_MAX).join('').trim()
+  return `${title} ${String(day ?? '').trim()}.md`.trim()
+}
 // 标题悬停看全文：有短名字就是它，没有就是 task（压成一行，太长的截到 300 个字）
 export function routineFull(routine) {
   return routineName(routine?.name) || cutTask(routine?.task, FULL_TASK_MAX)
@@ -161,6 +192,19 @@ export function routineFull(routine) {
 export function routineWhen(routine) {
   const one = routine ?? {}
   if (folderOf(one)) return t('routines.whenFolder', { name: basename(folderOf(one)) })
+  const once = onceAt(one)
+  if (once !== null) {
+    const d = new Date(once)
+    const two = (n) => String(n).padStart(2, '0')
+    return t('routines.whenOnce', { month: d.getMonth() + 1, day: d.getDate(), time: `${two(d.getHours())}:${two(d.getMinutes())}` })
+  }
+  const every = everyMinutes(one)
+  if (every !== null) {
+    if (every % 1440 === 0) return t('routines.whenEveryDays', { n: every / 1440 })
+    if (every % 60 === 0) return t('routines.whenEveryHours', { n: every / 60 })
+    return t('routines.whenEveryMinutes', { n: every })
+  }
+  if (isMonthly(one) && monthDayOf(one) !== null) return t('routines.whenMonthly', { day: monthDayOf(one), time: one.at ?? '' })
   return `${daysLabel(one.days)} ${one.at ?? ''}`.trim()
 }
 
@@ -172,8 +216,9 @@ export function routineLine(routine) {
 
 // 到点发给 bot 的那句话：主进程拿它开一段单独的会话。
 // day 是今天的日期（YYYY-MM-DD），outputDir 是这次产出放哪（相对 bot 的文件夹）；
-// files 是「来了新文件就做」这一次来的新文件（完整路径），最多列 NEW_FILES_MAX 个
-export function routinePrompt(routine, { day, outputDir, files = [] } = {}) {
+// files 是「来了新文件就做」这一次来的新文件（完整路径），最多列 NEW_FILES_MAX 个；
+// reported 是这个定时任务自己记的文件（比如新闻报过的条目）的完整路径：直接给全，免得模型去列上一层被拒
+export function routinePrompt(routine, { day, outputDir, files = [], reported = '' } = {}) {
   const one = routine ?? {}
   const list = Array.isArray(files) ? files.filter((path) => typeof path === 'string' && path) : []
   const fresh = list.length
@@ -186,6 +231,27 @@ export function routinePrompt(routine, { day, outputDir, files = [] } = {}) {
     ...fresh,
     '',
     t('routines.promptFiles', { dir: String(outputDir ?? '') }),
+    ...(reported ? [t('routines.promptReported', { file: String(reported) })] : []),
+    t('routines.promptDeny'),
     t('routines.promptQuiet'),
   ].join('\n')
+}
+
+// 这一期做完送进对话的那一封信：信头带那条定时任务的名字、正文是这一期的回答、随信来的文件。
+// quiet 的那一期（回答正好是 HEARTBEAT_OK）正文是空的：用户不用看。
+export function routineLetter(event, files = []) {
+  const task = routineTitle(event?.routine)
+  const text = String(event?.run?.text || '')
+  const tell = String(event?.run?.tell || '')
+  const body = text.trim() === HEARTBEAT_OK ? '' : text
+  const head = t('bots.wire.routineHead', { task, day: event?.run?.day })
+  const note = files.length ? `\n${t('bots.wire.routineFiles', { names: files.map((one) => basename(one)).join('、') })}` : ''
+  return {
+    // 给模型的：被拒的那一步（tell）只写给模型看，由它在回信里用自己的话说一次、并去弹卡要权限
+    text: [head + note, body, tell ? t('bots.wire.routineDenied', { tell }) : ''].filter(Boolean).join('\n'),
+    from: t('bots.wire.routineFrom', { name: task }),
+    // 气泡上只有这一期的正文（12-17 用户：原来正文后面再挂一句固定的「有一步要你允许，回对话里说一声」，
+    // 伙伴回信又把同一件事说一遍，用户看到三段话讲一件事）。正文空着（quiet）、只有被拒的：气泡写那一句
+    said: body || tell,
+  }
 }

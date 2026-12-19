@@ -36,7 +36,6 @@ function harness(over = {}) {
   const runner = createRunner({
     root: () => desk,
     model: () => ({ ok: true, apiKey: 'k', env: {}, patchTexts: [], model: { value: 'm', effort: null }, vendor: 'v' }),
-    extensions: ['.docx', '.md', '.txt', '.xlsx'],
     copyMaterials,
     log: () => {},
     onPet: (event) => seen.pet.push(event),
@@ -170,8 +169,9 @@ test('「停下」只停看着的那条：后台那条照跑', async () => {
   assert.equal(a.cancelled, true)
 })
 
-test('报错记在它自己那条上：后台那条出错，眼前这条不挂横幅；切回去才看到；小岛照「没干成」说', async () => {
-  const h = harness()
+test('报错记在它自己那条上：后台那条出错，眼前这条不挂横幅；切回去才看到；小岛那头照样知道', async () => {
+  // 走 DeepSeek 官方线路：横幅后面照接服务商原话（别家线路只有那一句）
+  const h = harness({ model: () => ({ ok: true, apiKey: 'k', env: {}, patchTexts: [], model: { value: 'm', effort: null }, vendor: 'DeepSeek', route: 'deepseek' }) })
   h.runner.feed({ type: 'window', foreground: true })
   h.runner.act({ type: 'send', text: '写周报' })
   await until(() => h.seen.handles.length === 1)
@@ -193,6 +193,7 @@ test('报错记在它自己那条上：后台那条出错，眼前这条不挂�
   assert.equal(view.banner.code, 'Si429')
   assert.equal(view.banner.text, t('stops.busy'))
   assert.equal(view.banner.raw, '429 Too Many Requests')
+  assert.deepEqual(view.banner.buttons.map((one) => one.action), ['continue'])
   // 看着的那条在后台接着跑
   assert.equal(h.seen.handles[1].cancelled, false)
   h.seen.handles[1].finish()
@@ -376,8 +377,8 @@ test('后台做完收拾过、回来接着问：原来给的文件重新拷进�
   assert.equal(second.sessionId, 's-1')
   assert.ok(readdirSync(join(ws, 'received')).includes('销售表.xlsx'), '第二轮开工时工作区里又有这份了')
   assert.equal(second.prompt, '那第二名呢？')
-  // 这份文件当资源链接给模型（不再把名字拼进话里）
-  assert.ok((second.files || []).some((one) => String(one.name).includes('销售表.xlsx')), `模型不知道有这份文件：${JSON.stringify(second.files)}`)
+  // 整段对话给过的材料不跟着这一句走（同一个会话里模型已经拿到过那份，工作区里也重新拷回来了）
+  assert.deepEqual((second.files || []).map((one) => one.name), [], '旧材料不跟着这一句走')
   h.seen.handles[1].finish()
   await until(() => phase(h) === 'done')
 })

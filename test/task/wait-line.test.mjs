@@ -65,24 +65,26 @@ test('倒数：数着走，数到 0 说「重新连接中」，不留「0 秒后
   assert.equal(countdownText(0, now), '重新连接中')
 })
 
-test('忙：停在这儿，已保存执行进度；给「接着干」和「换模型」', () => {
+test('忙：停在这儿说「模型忙」；只给「继续」', () => {
   const state = reduceTask(working(), { type: 'error', taskId: 'w1', reason: 'busy', vendor: '智谱' }).state
   assert.equal(state.phase, 'paused')
   const line = state.flow[state.flow.length - 1]
   assert.equal(line.kind, 'error')
-  assert.equal(line.text, '模型忙，已保存执行进度')
-  assert.deepEqual(line.buttons.map((one) => one.action), ['continue', 'settings'])
+  assert.equal(line.text, t('stops.busy'))
+  assert.equal(line.text, '模型忙')
+  assert.deepEqual(line.buttons.map((one) => one.action), ['continue'])
+  assert.deepEqual(line.buttons.map((one) => one.label), [t('input.continueLabel')])
   // 停在这儿以后输入框占位字不变
-  assert.equal(toTaskView(state).input.hint, '拖动文件到任务窗，或随便说点什么')
+  assert.equal(toTaskView(state).input.hint, t('input.hint'))
 })
 
 test('并发满了、平台过载：都是模型忙（Si429）', () => {
   const busy = reduceTask(working(), { type: 'error', taskId: 'w1', reason: 'busy', vendor: '通行证' }).state
-  assert.equal(busy.flow.at(-1).text, '模型忙，已保存执行进度')
+  assert.equal(busy.flow.at(-1).text, t('stops.busy'))
   for (const code of [1302, 1305]) {
     // 厂商的业务码在报错事件里叫 biz（Si 码另算，都是 Si429）
     const one = reduceTask(working(), { type: 'error', taskId: 'w1', reason: 'busy', vendor: '智谱', biz: code }).state
-    assert.equal(one.flow.at(-1).text, '模型忙，已保存执行进度')
+    assert.equal(one.flow.at(-1).text, t('stops.busy'))
     assert.equal(one.flow.at(-1).code, 'Si429')
   }
 })
@@ -96,35 +98,43 @@ test('挂死不回：停在这儿说模型响应超时（Si303），等待那行
   // 等待那行没了：不留「重新连接中」
   assert.equal(state.flow.some((one) => one.kind === 'wait'), false)
   const line = state.flow[state.flow.length - 1]
-  assert.equal(line.text, '模型响应超时，已保存执行进度')
+  assert.equal(line.text, t('stops.timeout'))
+  assert.equal(line.text, '模型响应超时')
   assert.equal(line.code, 'Si303')
-  assert.deepEqual(line.buttons.map((one) => one.action), ['continue', 'settings'])
+  assert.deepEqual(line.buttons.map((one) => one.action), ['continue'])
 })
 
-test('点了停下：定稿的那句', () => {
+test('点了停下：定稿的那句，只给「重试」', () => {
   const stopped = reduceTask(working(), { type: 'end', taskId: 'w1', status: 'cancelled' }).state
-  assert.equal(stopped.flow.at(-1).text, '你让我停下了，点「继续」接着做')
-  assert.deepEqual(stopped.flow.at(-1).buttons.map((one) => one.action), ['continue', 'retry'])
+  assert.equal(stopped.flow.at(-1).text, t('St607'))
+  assert.equal(stopped.flow.at(-1).text, '已手动中断响应')
+  assert.deepEqual(stopped.flow.at(-1).buttons.map((one) => one.action), ['retry'])
 })
 
-test('坏回复：模型响应无效（Si305），给「重来」和「换个模型」', () => {
+test('坏回复：模型回的内容不完整（Si305），只给「重试」', () => {
   const state = reduceTask(working(), { type: 'error', taskId: 'w1', reason: 'badreply', raw: 'stream ended without finish_reason' }).state
   assert.equal(state.phase, 'error')
   const line = state.flow[state.flow.length - 1]
   assert.equal(line.text, t('stops.invalid'))
-  assert.equal(line.text, '模型回的内容不完整，已保存执行进度')
+  assert.equal(line.text, '模型回的内容不完整')
   assert.equal(line.code, 'Si305')
+  // 没说是哪条线路：服务商原话不摆在横幅上（那一行里整段留着，给会话判断用）
+  assert.equal(toTaskView(state).banner.raw, '')
   assert.equal(line.raw, 'stream ended without finish_reason')
-  assert.deepEqual(line.buttons.map((one) => one.action), ['retry', 'settings'])
+  assert.deepEqual(line.buttons.map((one) => one.action), ['retry'])
+  // DeepSeek 官方线路：原话接在横幅后面
+  const ds = reduceTask(working(), { type: 'error', taskId: 'w1', reason: 'badreply', route: 'deepseek', raw: 'stream ended without finish_reason' }).state
+  assert.equal(toTaskView(ds).banner.raw, 'stream ended without finish_reason')
 })
 
-test('厂商报余额不够（402）：照 Si402 报，给「重来」', () => {
+test('厂商报余额不够（402）：照 Si402 报「余额不足」，只给「重试」', () => {
   const state = reduceTask(working(), {
     type: 'error', taskId: 'w1', reason: 'quota', vendor: 'DeepSeek', raw: '402 Payment Required',
   }).state
   const line = state.flow[state.flow.length - 1]
   assert.equal(line.code, 'Si402')
-  assert.equal(line.text, '模型请求失败，已保存执行进度')
+  assert.equal(line.text, t('stops.balance'))
+  assert.equal(line.text, '余额不足')
   assert.deepEqual(line.buttons.map((one) => one.action), ['retry'])
 })
 

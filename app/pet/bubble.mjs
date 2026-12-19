@@ -18,11 +18,10 @@ export const SAY = {
   work: (word) => workText(word),
   // 两个以上任务同时在跑（切走的在后台接着跑）：同时在做 N 件事
   many: (count) => t('St708', { count }),
-  // 在等重试：头一截照错的种类跟任务窗那行一样（模型忙 / 模型服务出错 / 模型连接中断），
+  // 在等重试：头一截照错的种类跟任务窗那行一样（模型忙 / 模型服务出错 / 模型服务暂不可用），
   // 后面是「N 秒后重试」，倒数到 0 是重新连接中
   wait: (left, kind = '') => `${waitHead(kind)}${left > 0 ? t('St702.after', { left }) : t('St306')}`,
   news: t('St703'),
-  look: t('St704'),
   // 有任务在等确认：等你确认
   confirm: t('perm.wait'),
   done: t('St705'),
@@ -32,7 +31,34 @@ export const SAY = {
   imageTip: t('St707.image'),
 }
 
+// 临时冒的那一句（拖到小岛上的文件给了谁）：说过之后几秒内一直是这句，到点自己收回，别的照旧。
+// 说的人（壳那边）管计时，这儿只管现在该说哪句。
+export const SAY_MS = 4000
+
+export function createSayer({ ms = SAY_MS, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, onSay = () => {}, onEnd = () => {} } = {}) {
+  let said = null
+  let timer = null
+  return {
+    // 说一句（空的就不说）
+    say(text) {
+      if (!text) return false
+      said = { text, until: now() + ms }
+      clearTimer(timer)
+      timer = setTimer(() => { said = null; onEnd() }, ms)
+      onSay()
+      return true
+    },
+    // 现在是不是还在说这句
+    current(at = now()) {
+      return said && at < said.until ? said : null
+    },
+  }
+}
+
 export function bubbleOf(state, now = Date.now()) {
+  // 临时那一句：没到期就一直说它（拖到小岛上的文件给了谁）
+  const said = state?.said
+  if (said?.text && now < (said.until || 0)) return { text: said.text, actions: [] }
   const mode = state?.mode || 'idle'
   // 干活中说状态行那一类；在等重试就说还有几秒；两个以上任务在跑就说几个
   if (mode === 'work') {
@@ -46,7 +72,7 @@ export function bubbleOf(state, now = Date.now()) {
   // confirm（等用户确认权限）和 look（任务在问用户问题）是在等用户做事，
   // 不能被新闻盖掉，所以这两句排在新闻前面
   if (mode === 'confirm') return { text: state?.message || SAY.confirm, actions: [] }
-  if (mode === 'look') return { text: SAY.look, actions: [] }
+  // look（在问你）：12-15 审，不再单说「在等你回一句」，照平时那几句（红点亮着就够了）
   if (state?.news === true) return { text: SAY.news, actions: [] }
   // 回完了：有新消息，不带按钮（点小岛就开到那条对话；12-11 不要「打开文件夹」）
   if (mode === 'done') return { text: SAY.done, actions: [] }

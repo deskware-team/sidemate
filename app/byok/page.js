@@ -2,6 +2,7 @@
 // 「能不能点」这条小规矩在这里照 first.mjs 的 canSubmit 再写一份，主进程那边也会再拦一遍。
 import { paint, t } from '../copy/copy.mjs'
 import { createCodeBoxes, looksLikeCode } from '../settings/code-boxes.js'
+import { renderDoc } from '../settings/doc-view.js'
 import { createDemo } from './demo.js'
 
 // 页面里写死的字换成文案表里的那一份（窗口第一次显示前调一次）
@@ -14,8 +15,6 @@ function canSubmit(key, busy) {
 }
 
 const boot = await window.byok.boot()
-// 设置 · 关于「再看一遍新手引导」开的窗：只放「快速使用」（../byok/shell.mjs 的 replayIntro）
-const REPLAY = new URLSearchParams(location.search).get('view') === 'replay'
 
 function show(id) {
   for (const section of document.querySelectorAll('#wizard > section')) section.hidden = section.id !== id
@@ -101,10 +100,22 @@ async function showGuide(which, backTo) {
   show('guide')
 }
 
+// 第一页底下的《隐私与使用声明》：在首次运行这一页里弹一个只读的框（不另开设置窗）。
+// 全文跟设置里「关于」页看的是同一份（主进程那边读的 PRIVACY.md）
+async function showPrivacy() {
+  const text = await window.byok.openPrivacy().catch(() => '')
+  const box = document.querySelector('#pv-text')
+  if (text) renderDoc(box, 'PRIVACY.md', text)
+  else box.textContent = t('aboutPage.docMissing')
+  document.querySelector('#privacy').hidden = false
+  document.querySelector('#pv-close').focus()
+}
+
 // 第一页：小岛、招呼、三句话（字在 page.html 的 data-t 里），看完点下一步
 function initAbout() {
   document.querySelector('#start').addEventListener('click', () => show('model'))
-  document.querySelector('#about-privacy').addEventListener('click', () => window.byok.openPrivacy())
+  document.querySelector('#about-privacy').addEventListener('click', () => { void showPrivacy() })
+  document.querySelector('#pv-close').addEventListener('click', () => { document.querySelector('#privacy').hidden = true })
   // 伙伴按内容找文件的范围（0.5.1）：只在 Windows 上摆；勾掉一个就从范围里去掉，三个都勾掉就是不找（设置「能力」里随时能改）
   const box = document.querySelector('#find-scope')
   window.byok.findScopes().then((got) => {
@@ -229,6 +240,8 @@ function initPass() {
   // 体验码四个格子：四格都满了「用这个码」才亮，在格子里按回车等于点它
   const boxes = createCodeBoxes({ onEnter: () => document.querySelector('#pass-use').click() })
   document.querySelector('#pass-code').append(boxes.el)
+  // 「还差几位」写在按钮下面：四格没输满时一眼看见自己少输了几位
+  document.querySelector('#code .keyrow').after(boxes.hint)
   const input = boxes.asInput()
   const result = document.querySelector('#pass-result')
   document.querySelector('#code-back').addEventListener('click', () => show(wechatShown ? 'wechat' : 'pass'))
@@ -406,13 +419,6 @@ function initIntro() {
   document.querySelector('#intro-prev').addEventListener('click', () => { demo.stop(); void backToModel() })
   const done = document.querySelector('#done')
   const skip = document.querySelector('#skip')
-  // 设置 · 关于「再看一遍」打开的（../byok/shell.mjs 的 replayIntro）：只看这段动画，看完关窗，不放小岛开场
-  if (REPLAY) {
-    done.textContent = t('tour.done')
-    done.addEventListener('click', () => window.byok.close())
-    skip.addEventListener('click', () => window.byok.close())
-    return
-  }
   const begin = async () => {
     done.disabled = true
     skip.disabled = true
@@ -428,10 +434,4 @@ initModel()
 initPass()
 initCustom()
 initIntro()
-if (REPLAY) {
-  // 再看一遍：没有「已配好」那句、没有「上一步」（不往选模型走）
-  document.querySelector('#ok').hidden = true
-  document.querySelector('#intro-prev').hidden = true
-  show('intro')
-  setStep(0)
-} else if (boot.step === 'intro') { show('intro'); setStep(0) }
+if (boot.step === 'intro') { show('intro'); setStep(0) }

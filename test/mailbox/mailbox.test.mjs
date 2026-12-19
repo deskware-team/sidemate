@@ -557,6 +557,27 @@ test('MCP：协议细节、401、Origin、陌生 botId', async () => {
   }
 })
 
+test('list_bots 每行带上那个伙伴的文件夹（12-16：伙伴之间能互相读）；folderOf 没给、抛错都照常列', async () => {
+  const dir = tempDir()
+  let mailbox
+  let other
+  try {
+    mailbox = createMailbox({ deliver: async () => ({ text: '好' }), dir, folderOf: (id) => `C:\\sm\\bots\\${id}` })
+    mailbox.setBots([{ id: 'desk', name: '桌伴', description: '总助手' }, { id: 'news', name: '新闻', description: '看新闻' }])
+    await mailbox.listen()
+    const got = await callTool(mailbox, 'desk', 'list_bots', {})
+    assert.equal(got.content[0].text, '「新闻」：看新闻 · 文件夹 C:\\sm\\bots\\news')
+    other = createMailbox({ deliver: async () => ({ text: '好' }), dir: tempDir(), folderOf: () => { throw new Error('boom') } })
+    other.setBots([{ id: 'desk', name: '桌伴', description: '总助手' }, { id: 'news', name: '新闻', description: '看新闻' }])
+    await other.listen()
+    assert.equal((await callTool(other, 'desk', 'list_bots', {})).content[0].text, '「新闻」：看新闻')
+  } finally {
+    await mailbox?.close()
+    await other?.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('mail.jsonl 里搜不到口令', async () => {
   const dir = tempDir()
   let mailbox

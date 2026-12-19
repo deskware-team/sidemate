@@ -216,15 +216,20 @@ button.skip:hover { color: var(--ink); background: rgba(34, 32, 28, 0.06); }
 /* 通行证须知：要点（红框）、全文（滚到底才能勾）、勾 */
 #pass-points { background: var(--white); border: 1px solid var(--accent); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
 #pass-points p { margin: 0; font-size: 14px; line-height: 22px; color: var(--ink); }
-#pass-terms-box { position: relative; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); }
+#pass-terms-box { position: relative; flex: 1 1 auto; min-height: 96px; max-height: 220px; display: flex; flex-direction: column; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); }
 /* 这一页内容最多：块间距、要点行高、条款框都收一点，560×600 的窗口里不用滚就放得下 */
-#wizard > #pass { gap: 10px; }
-#pass #pass-points { gap: 4px; }
-#pass #pass-points p { line-height: 19px; }
-#pass-terms { height: 96px; overflow-y: auto; padding: 12px 14px 32px; font-size: 12px; line-height: 18px; color: var(--muted); }
+#wizard > #pass { gap: 8px; height: calc(100vh - 48px); }
+/* 要点（红框那块）只是提要：字收到 12 号，把地方让给下面的条款全文 */
+#pass #pass-points { gap: 3px; }
+#pass #pass-points p { font-size: 12px; line-height: 16px; }
+/* 这一屏高度定死（100vh 减掉上下内边距）：条款全文把剩下的地方都占上（最多 220，跟设置里那个弹窗一样），
+   底下的勾选和「同意，继续」那一行留在窗口里，不会被条款框挤出去 */
+#wizard > #pass > * { flex: none; }
+#wizard > #pass > #pass-terms-box { flex: 1 1 auto; }
+#pass-terms { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 14px 32px; font-size: 12px; line-height: 18px; color: var(--muted); }
 #pass-terms p { margin: 0 0 8px; }
 #pass-terms p:first-child { color: var(--ink); font-weight: 500; }
-#pass-scroll-hint { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 7px 0; text-align: center; font-size: 12px; line-height: 18px; color: var(--ink); background: var(--white); border-radius: 0 0 var(--radius) var(--radius); }
+#pass-scroll-hint { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 7px 0; text-align: center; font-size: 12px; line-height: 18px; color: var(--accent); font-weight: 500; background: var(--white); border-radius: 0 0 var(--radius) var(--radius); }
 .checkrow { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 22px; color: var(--muted); }
 /* 须知页底下那一行：左边勾选，右边「同意，继续」；内容比窗口高时贴在窗口底边（底色盖住滚上来的字） */
 .agreerow {
@@ -290,3 +295,19 @@ button.other-link:hover { color: var(--ink); }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); background: var(--white); padding: 2px; align-self: flex-start; }
 .seg button { border: 0; background: none; font: inherit; font-size: 14px; line-height: 22px; padding: 5px 14px; border-radius: 6px; color: var(--muted); cursor: pointer; }
 .seg button.on { background: var(--ink); color: var(--paper); }
+
+/* 《隐私与使用声明》：在首次运行这一页里弹一个只读的框（盖住整页，关掉就回原来那页） */
+#privacy { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(34, 32, 28, 0.35); }
+#privacy[hidden] { display: none; }
+.pvbox { box-sizing: border-box; width: 100%; max-height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 16px; background: var(--white); border-radius: 12px; }
+.pvhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pvhead b { font-size: 14px; line-height: 22px; font-weight: 500; }
+#pv-text { overflow-y: auto; font-size: 12px; line-height: 18px; color: var(--muted); }
+#pv-text p { margin: 0 0 8px; }
+#pv-text strong { color: var(--ink); font-weight: 500; }
+
+/* 窗角（12-16 用户：要圆角、不要窗外阴影）：系统画的圆角会把阴影带回来，所以窗口透明（shell.mjs），圆角在这里画。
+   底色不能放 body 上（根元素透明时 body 的底色会铺满整个窗口），放在铺满窗口的 ::before 上；clip-path 把里面的东西一起裁成圆角 */
+:root { background: transparent; }
+body { min-height: 100vh; clip-path: inset(0 round 14px); }
+body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: var(--paper); }

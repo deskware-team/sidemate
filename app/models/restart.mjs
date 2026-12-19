@@ -99,6 +99,15 @@ export function removedChoices(before, after) {
   return out.sort()
 }
 
+// 退出桌伴通行证这条路：不问「编辑模型会中断已有会话」。
+// 退出已经做完了，这时候再问「要不要保存」撤不回来（用户点了「取消」也退定了，
+// 报的还是「编辑模型」，跟退出没关系）；退出通行证就是换掉这条线路：
+// 正在跑的活停掉（界面上说「改了模型设置」），常驻进程重起。
+export function planLogout(plan) {
+  const one = plan && typeof plan === 'object' ? plan : {}
+  return { ...one, action: one.action === 'ask' ? 'restart' : one.action, ask: null }
+}
+
 // 这次变化要不要重起 dsh，要不要先问用户一句。
 // busy：现在有任务在跑吗。inUse：正在跑的任务在用哪些模型（'条目/模型'）。
 // 返回：

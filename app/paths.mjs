@@ -88,9 +88,6 @@ export function ensureDataDir(root = appRoot()) {
   return dir
 }
 
-// 任务文件夹的名字：年月日时分 + 两位随机数（14 位数字，如 20261116193042）
-export const TASK_NAME_RE = /^\d{14}$/
-
 function two(value) {
   return String(value).padStart(2, '0')
 }

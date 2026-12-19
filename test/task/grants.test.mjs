@@ -1,20 +1,22 @@
-// 伙伴的长期放行（12-10 定，照 OpenClaw）：权限卡上「以后这类都允许」记一条「同一类事、同一个文件夹 / 程序」，
-// 记在伙伴目录的 grants.json；以后同类的申请不弹卡、自动当允许一次回、uses + 1、对话里一行淡字；侧栏「动态」里能收回。
+// 伙伴的长期放行（12-10 定，照 OpenClaw）：权限卡上「始终允许」记一条「同一类事、同一个文件夹」，
+// 记在伙伴目录的 grants.json；以后同类的申请不弹卡、自动当本次允许回、uses + 1、对话里什么都不说（12-15 起）；侧栏「动态」里能收回。
+// 0.5.2 复审后只认写文件的工具（目标路径是工具参数里带的）；跑命令的升权照 dsh 的做法每条问一次，不长期放行。
 // 纯函数直接测；会话那头用真的伙伴文件夹 + 假 runTask（dsh 那头回什么是 test/dsh/permission*.test.mjs 的事）。
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { GRANTS_FILE, ONCE_FILE, ONCE_MAX, addGrant, forgetOnce, grantScope, grantWhat, keepOnce, noteAnswer, noteOnce, readGrants, readOnce, revokeGrant, touchesRecords, useGrant } from '../../app/task/grants.mjs'
+import { GRANTS_FILE, ONCE_FILE, ONCE_MAX, addGrant, forgetOnce, grantScope, grantWhat, keepOnce, noteAnswer, noteOnce, readGrants, readOnce, revokeGrant, touchesRecords, useGrant, writeTarget } from '../../app/task/grants.mjs'
 import { permissionAct } from '../../app/settings/permissions.mjs'
 import { sideView } from '../../app/task/side-view.mjs'
 import { createRunner } from '../../app/task/run.mjs'
 import { createHistory } from '../../app/task/history.mjs'
 import { copyMaterials, prepareBot } from '../../app/workspace/index.mjs'
 import { botDir, botsDir, ensureBotsHome, getBot, listBots } from '../../app/bots/index.mjs'
-import { t } from '../../app/copy/copy.mjs'
+import { has, t } from '../../app/copy/copy.mjs'
+import { rulesText } from '../../app/bots/templates.mjs'
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 async function until(predicate) {
@@ -28,56 +30,17 @@ const WHERE = { workspace: 'C:\\sm\\bots\\desk\\files', root: 'C:\\sm', home: 'C
 const write = (target) => ({ tool: 'write', target, outside: true })
 const pwsh = (target, act, files, program) => ({ tool: 'pwsh', target, act, files, ...(program ? { program } : {}) })
 
-test('能不能长期放行：写文件的工具往外写给文件夹；命令只认简单的一句改文件 / 起程序；删东西、认不出的不给', () => {
+test('能不能长期放行：写文件的工具往外写给文件夹；跑命令的升权不长期放行（照 dsh 每条问一次）', () => {
   assert.deepEqual(grantScope(write('D:\\成品\\周报.docx'), WHERE), { act: 'change', folder: 'D:\\成品' })
   assert.deepEqual(grantScope({ tool: 'edit', target: '..\\..\\..\\..\\成品\\a.md', outside: true }, { ...WHERE, workspace: 'D:\\ws\\a\\b\\c' }), { act: 'change', folder: 'D:\\成品' }, '相对路径按任务文件夹算')
   assert.equal(grantScope({ tool: 'write', target: 'C:\\sm\\bots\\desk\\files\\a.md', outside: false }, WHERE), null, '任务文件夹里的不用放行')
   assert.equal(grantScope({ tool: 'write', target: '', outside: true }, WHERE), null)
+  // 跑命令的（升权照 dsh 每条问一次、只管那一次）：不给长期放行，卡上只有本次允许 / 拒绝
   const copy = "Copy-Item -LiteralPath '周报.docx' -Destination 'D:\\成品\\周报.docx' -Force"
-  assert.deepEqual(grantScope(pwsh(copy, 'change', ['D:\\成品\\周报.docx']), WHERE), { act: 'change', folder: 'D:\\成品' })
-  assert.equal(grantScope(pwsh('Copy-Item D:\\a\\x.md D:\\b\\x.md', 'change', ['D:\\a\\x.md', 'D:\\b\\x.md']), WHERE), null, '不在同一个文件夹')
+  assert.equal(grantScope(pwsh(copy, 'change', ['D:\\成品\\周报.docx']), WHERE), null, '改文件的命令不长期放行')
   assert.equal(grantScope(pwsh("Remove-Item 'D:\\成品\\周报.docx'", 'delete', ['D:\\成品\\周报.docx']), WHERE), null, '删东西每次都问')
   assert.equal(grantScope(pwsh('Get-ChildItem D:\\成品', '', []), WHERE), null, '认不出在干什么')
-  // 串接、换行、变量、上级目录、嵌套、网络路径：认不清
-  for (const tangled of [`${copy}; Remove-Item -Recurse ~`, `${copy}\r\n"ok"`, 'Copy-Item $src D:\\成品\\a.md', 'Copy-Item D:\\成品\\a.md ..\\grants.json', "Set-Content D:\\成品\\a.md (iwr 'x')", 'Copy-Item \\\\server\\s\\a.md D:\\成品\\a.md', 'Copy-Item a.md C:/Windows/a.md D:\\成品\\b.md']) {
-    assert.equal(grantScope(pwsh(tangled, 'change', ['D:\\成品\\a.md']), WHERE), null, tangled)
-  }
-  assert.equal(grantScope(pwsh('iex "Copy-Item a D:\\成品\\a.md"', 'change', ['D:\\成品\\a.md']), WHERE), null, '开头不是改文件的词')
-  // 12-10 r5：模型拷完爱接一句核对；中文文件名常带括号。这些认得清
-  const box = ['D:\\outbox\\值班表(2).docx']
-  for (const fine of [
-    "Copy-Item -LiteralPath '值班表.docx' -Destination 'D:\\outbox\\值班表(2).docx' -Force; Get-ChildItem -LiteralPath 'D:\\outbox' | Select-Object Name, Length",
-    "Copy-Item '值班表.docx' 'D:\\outbox\\值班表(2).docx'\r\nTest-Path 'D:\\outbox\\值班表(2).docx'",
-    "Copy-Item '值班表[终稿].docx' 'D:\\outbox\\值班表(2).docx' | Out-Null",
-    "New-Item -ItemType Directory 'D:\\outbox' -Force | Out-Null; Copy-Item '值班表.docx' 'D:\\outbox\\值班表(2).docx'",
-  ]) assert.deepEqual(grantScope(pwsh(fine, 'change', box), WHERE), { act: 'change', folder: 'D:\\outbox' }, fine)
-  // 跟着核对一起混进来的别的事、引号里藏的花样、换了起始目录：还是认不清
-  for (const tangled of [
-    "Copy-Item 'a.docx' 'D:\\outbox\\a.docx'; Remove-Item 'D:\\outbox\\b.docx'",
-    "Copy-Item 'a.docx' 'D:\\outbox\\a.docx'; Get-ChildItem 'D:\\outbox' | ForEach-Object { Remove-Item $_ }",
-    "Copy-Item 'a.docx' 'D:\\outbox\\a.docx'; Start-Process 'D:\\outbox\\setup.exe'",
-    "Copy-Item 'a.docx' -Destination '\\Windows\\a.docx'",
-    'Copy-Item a.docx \\Windows\\a.docx',
-    "Copy-Item 'a.docx' -Destination 'C:a.docx'",
-    "Set-Content 'HKCU:\\Software\\x' -Value 1",
-    "Copy-Item 'a.docx' 'D:\\outbox\\*\\a.docx'",
-    "Copy-Item 'a.docx' 'D:\\out[1]\\a.docx'",
-    "Copy-Item 'a.docx' 'D:\\outbox\\..\\a.docx'",
-    "Copy-Item 'a.docx' \"D:\\outbox\\$name.docx\"",
-    "Copy-Item 'a.docx 'D:\\outbox\\a.docx'; Remove-Item x",
-    'robocopy . D:\\outbox /MIR',
-  ]) assert.equal(grantScope(pwsh(tangled, 'change', ['D:\\outbox\\a.docx']), WHERE), null, tangled)
-  assert.equal(grantScope({ ...pwsh("Copy-Item 'D:\\outbox\\a.docx' 'b.docx'", 'change', ['D:\\outbox\\a.docx']), workdir: 'C:\\Windows' }, WHERE), null, '起始目录换到别处，相对路径落哪说不清')
-  assert.deepEqual(grantScope({ ...pwsh("Copy-Item 'a.docx' 'D:\\outbox\\a.docx'", 'change', ['D:\\outbox\\a.docx']), workdir: '.' }, WHERE), { act: 'change', folder: 'D:\\outbox' }, '起始目录就是任务文件夹')
-  // 运行程序：命令里写全了路径才给；系统目录里的、命令行和解释器不给
-  const run = (program) => grantScope(pwsh(`Start-Process -FilePath '${program}' -ArgumentList '/S' -Wait`, 'run', [program.split('\\').pop()], program), WHERE)
-  assert.deepEqual(run('D:\\工具\\setup.exe'), { act: 'run', program: 'D:\\工具\\setup.exe' })
-  assert.deepEqual(grantScope(pwsh('msiexec /i D:\\下载\\装.msi /qn', 'run', ['装.msi'], 'D:\\下载\\装.msi'), WHERE), { act: 'run', program: 'D:\\下载\\装.msi' })
-  assert.equal(grantScope(pwsh("Start-Process -FilePath 'setup.exe'", 'run', ['setup.exe']), WHERE), null, '只有名字，不知道是哪个')
-  assert.equal(run('C:\\Windows\\System32\\notepad.exe'), null)
-  assert.equal(run('C:\\Program Files\\PowerShell\\7\\pwsh.exe'), null)
-  assert.equal(run('D:\\py\\python.exe'), null)
-  assert.equal(run('C:\\sm\\bots\\desk\\files\\setup.exe'), null, '伙伴自己写得到的地方的程序不给')
+  assert.equal(grantScope(pwsh("Start-Process -FilePath 'D:\\工具\\setup.exe' -ArgumentList '/S' -Wait", 'run', ['setup.exe'], 'D:\\工具\\setup.exe'), WHERE), null, '运行程序也不长期放行')
 })
 
 test('系统目录不给长期放行：盘符根、用户目录本身、Windows、Program Files、ProgramData、AppData、桌伴自己的数据；用户目录下的桌面可以', () => {
@@ -89,17 +52,6 @@ test('系统目录不给长期放行：盘符根、用户目录本身、Windows�
   assert.deepEqual(folder('c:\\users\\U\\Documents\\周报'), { act: 'change', folder: 'c:\\users\\U\\Documents\\周报' }, '大小写不同也认得是用户目录下面')
 })
 
-test('命令里的路径是个已有的文件夹（拷进 D:\\outbox\\）：就是它自己，不是它的上一层', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'sidemate-grant-dir-'))
-  try {
-    const box = join(dir, 'outbox')
-    mkdirSync(box)
-    assert.deepEqual(grantScope(pwsh(`Copy-Item -Path '周报.docx' -Destination '${box}'`, 'change', [box]), WHERE), { act: 'change', folder: box })
-    assert.deepEqual(grantScope(pwsh(`Copy-Item -Path '周报.docx' -Destination '${box}\\新.docx'`, 'change', [join(box, '新.docx')]), WHERE), { act: 'change', folder: box })
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
 
 test('grants.json：没有文件、坏文件、不是数组都当空；不像样的条目跳过；记一样的不重记；收回', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sidemate-grants-file-'))
@@ -135,29 +87,21 @@ test('grants.json：没有文件、坏文件、不是数组都当空；不像样
   }
 })
 
-test('对得上对不上：同一个文件夹（不含子文件夹）、不分大小写、几个文件各自有放行；程序路径一样才算；对上了 uses + 1', () => {
+test('对得上对不上：同一个文件夹（不含子文件夹）、不分大小写；对上了 uses + 1；跑命令的升权不吃放行', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sidemate-grants-use-'))
   try {
-    const out = addGrant(dir, { act: 'change', folder: 'D:\\成品' })
+    addGrant(dir, { act: 'change', folder: 'D:\\成品' })
     assert.equal(useGrant(dir, write('D:\\成品\\子\\a.md'), WHERE), null, '子文件夹不算')
     assert.equal(useGrant(dir, write('D:\\别处\\a.md'), WHERE), null)
     assert.equal(useGrant(dir, write('d:\\成品\\B.md'), WHERE).uses, 1, '大小写不同也对得上')
-    assert.equal(useGrant(dir, pwsh("Copy-Item a.md 'D:\\成品\\a.md'", 'change', ['D:\\成品\\a.md']), WHERE).uses, 2)
+    // 跑命令的：不吃放行清单（升权每条都问，0.5.2 复审照 dsh 的做法）
+    assert.equal(useGrant(dir, pwsh("Copy-Item a.md 'D:\\成品\\a.md'", 'change', ['D:\\成品\\a.md']), WHERE), null, '命令的放行不自动放')
     assert.equal(useGrant(dir, pwsh("Remove-Item 'D:\\成品\\a.md'", 'delete', ['D:\\成品\\a.md']), WHERE), null, '删东西放行过也照样问')
-    assert.equal(useGrant(dir, pwsh("Copy-Item a.md 'D:\\成品\\a.md'; Remove-Item -Recurse D:\\x", 'change', ['D:\\成品\\a.md', 'D:\\x']), WHERE), null, '认不清的命令放行过也照样问')
-    // 两个文件夹：都放行过才算，两条各 + 1
-    const two = pwsh('Copy-Item D:\\成品\\a.md D:\\归档\\a.md', 'change', ['D:\\成品\\a.md', 'D:\\归档\\a.md'])
-    assert.equal(useGrant(dir, two, WHERE), null, '只放行过一个')
-    const archive = addGrant(dir, { act: 'change', folder: 'D:\\归档' })
-    assert.equal(useGrant(dir, two, WHERE).id, out.id)
-    assert.deepEqual(readGrants(dir).map((g) => [g.id, g.uses]), [[out.id, 3], [archive.id, 1]])
-    // 程序
+    // 旧的运行程序条目（数据兼容，能看、能收回）：不再自动放
     const setup = addGrant(dir, { act: 'run', program: 'D:\\工具\\setup.exe' })
-    const start = (program) => pwsh(`Start-Process -FilePath '${program}' -Wait`, 'run', [program.split('\\').pop()], program)
-    assert.equal(useGrant(dir, start('d:\\工具\\SETUP.exe'), WHERE).id, setup.id)
-    assert.equal(useGrant(dir, start('D:\\别的\\setup.exe'), WHERE), null, '同名不同地方不算')
-    assert.equal(useGrant(dir, write('D:\\工具\\a.md'), WHERE), null, '放行运行程序，不等于放行往那儿写文件')
-    assert.equal(readGrants(dir).find((g) => g.id === setup.id).uses, 1)
+    assert.equal(useGrant(dir, pwsh("Start-Process -FilePath 'd:\\工具\\SETUP.exe' -Wait", 'run', ['SETUP.exe'], 'd:\\工具\\SETUP.exe'), WHERE), null, '旧数据里运行程序的条目不再自动放')
+    assert.equal(useGrant(dir, write('D:\\工具\\a.md'), WHERE), null, '放行过运行程序（旧的），不等于放行往那儿写文件')
+    assert.equal(readGrants(dir).find((g) => g.id === setup.id).uses, 0, '没自动放：uses 不加')
     assert.equal(useGrant('', write('D:\\成品\\a.md'), WHERE), null)
     assert.equal(useGrant(join(dir, '没有'), write('D:\\成品\\a.md'), WHERE), null, '没有放行清单')
   } finally {
@@ -165,20 +109,46 @@ test('对得上对不上：同一个文件夹（不含子文件夹）、不分�
   }
 })
 
-test('说法：文件夹、程序只写短名；侧栏「放行过的」一行（悬停全路径、用过几次），没有就是空的', () => {
-  assert.equal(grantWhat({ act: 'change', folder: 'D:\\工作\\outbox' }), '往「outbox」里改文件')
-  assert.equal(grantWhat({ act: 'run', program: 'D:\\工具\\setup.exe' }), '运行「setup.exe」')
+
+// 跑命令的升权不吃放行清单（0.5.2 复审后照 dsh 的做法：每条问一次、只管那一次），什么档都一样；
+// 文件工具的放行照旧。「每次都问 / 从不」那两档的拦法在插件那边（test/dsh/bot-scope-plugin.test.mjs）
+test('跑命令的升权不吃放行清单、不给长期放行：什么档都一样；文件工具的放行照旧', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sidemate-grants-mode-'))
+  const root = mkdtempSync(join(tmpdir(), 'sidemate-grants-mode-root-'))
+  try {
+    const ability = join(root, 'ability.json')
+    const where = { ...WHERE, root }
+    const copy = pwsh("Copy-Item 'a.md' 'D:\\成品\\a.md'", 'change', ['D:\\成品\\a.md'])
+    addGrant(dir, { act: 'change', folder: 'D:\\成品' })
+    assert.equal(useGrant(dir, copy, where), null, '照常档：命令的放行不自动放')
+    assert.equal(grantScope(copy, where), null, '命令不给长期放行（卡上只有本次允许 / 拒绝）')
+    writeFileSync(ability, `${JSON.stringify({ execMode: 'always' })}\n`, 'utf8')
+    assert.equal(useGrant(dir, copy, where), null, '每次都问：同样不自动放')
+    // 文件工具的照旧
+    assert.equal(useGrant(dir, write('D:\\成品\\b.md'), where).uses, 1)
+    assert.deepEqual(grantScope(write('D:\\成品\\c.md'), where), { act: 'change', folder: 'D:\\成品' })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('说法：文件夹、程序写完整路径；侧栏「放行过的」一行（悬停全路径、用过几次），没有就是空的', () => {
+  assert.equal(grantWhat({ act: 'change', folder: 'D:\\工作\\outbox' }), '往「D:\\工作\\outbox」里修改文件')
+  assert.equal(grantWhat({ act: 'run', program: 'D:\\工具\\setup.exe' }), t('perm.grantRun', { name: 'D:\\工具\\setup.exe' }))
+  assert.equal(grantWhat({ act: 'run', program: 'D:\\工具\\setup.exe' }), '执行「D:\\工具\\setup.exe」')
   const base = { open: true, made: [], given: [], routines: [] }
   assert.deepEqual(sideView(base).grants, [])
   const v = sideView({ ...base, grants: [{ id: 'g1', act: 'change', folder: 'D:\\工作\\outbox', at: 1, uses: 3 }, { id: 'g2', act: 'run', program: 'D:\\工具\\setup.exe', at: 2, uses: 0 }] })
   assert.deepEqual(v.grants, [
-    { id: 'g1', what: '往「outbox」里改文件', full: 'D:\\工作\\outbox', uses: '用过 3 次' },
-    { id: 'g2', what: '运行「setup.exe」', full: 'D:\\工具\\setup.exe', uses: '用过 0 次' },
+    { id: 'g1', what: '往「D:\\工作\\outbox」里修改文件', full: 'D:\\工作\\outbox', uses: '用过 3 次' },
+    { id: 'g2', what: '执行「D:\\工具\\setup.exe」', full: 'D:\\工具\\setup.exe', uses: '用过 0 次' },
   ])
-  assert.equal(v.labels.granted, '放行过的')
+  assert.equal(v.labels.granted, '工作权限', '12-16 用户：原「放行过的」')
   assert.equal(v.labels.revoke, '收回')
   assert.equal(v.labels.revokeAsk, '收回这条放行？')
-  assert.equal(t('perm.keep'), '以后这类都允许')
+  assert.equal(t('perm.keep'), '始终允许')
+  assert.equal(t('perm.keep'), t('permPage.keepTitle'), '卡上的钮跟设置·权限页那一块同一个说法')
 })
 
 test('侧栏页面：「放行过的」在定时任务下面、没有就不画；「收回」先原地问，取消 / 收回另起一行靠左，确认了才发 grant-revoke', () => {
@@ -227,7 +197,7 @@ function world(extra = {}) {
 
 const cardOf = (runner, id) => runner.view().blocks.find((one) => one.kind === 'permission' && one.permission.id === id)?.permission
 
-test('伙伴：点「以后这类都允许」记一条、这次回 once；同类再来不弹卡、自动回 once、uses + 1、对话里一行淡字；删东西和认不出的没有第二个钮；收回以后又弹卡', async () => {
+test('伙伴：点「始终允许」记一条、这次回 once；同类再来不弹卡、自动回 once、uses + 1、对话里什么都不说；删东西和认不出的没有第二个钮；收回以后又弹卡', async () => {
   const w = world()
   try {
     const { runner, seen } = w
@@ -235,22 +205,24 @@ test('伙伴：点「以后这类都允许」记一条、这次回 once；同类
     await until(() => seen.ask)
     seen.ask({ id: 'p1', tool: 'write', target: 'D:\\成品\\周报.docx', outside: true })
     const card = cardOf(runner, 'p1')
-    assert.deepEqual(card.keep, { note: '以后往「成品」里改文件不再问你，可以在右边「动态」里收回', full: 'D:\\成品' })
-    assert.equal(runner.view().labels.permKeep, '以后这类都允许')
+    // 钮下面那行小字 12-15 起没了：只剩钮上悬停看的全路径
+    assert.deepEqual(card.keep, { full: 'D:\\成品', hint: t('perm.keepHint', { folder: 'D:\\成品' }) })
+    assert.equal(runner.view().labels.permKeep, t('perm.keep'))
+    assert.equal(runner.view().labels.permKeep, '始终允许')
     runner.act({ type: 'permission', id: 'p1', decision: 'always' })
     await until(() => seen.answered.length === 1)
-    assert.deepEqual(seen.answered, [['p1', 'once']], '这一次当允许一次回给 dsh')
+    assert.deepEqual(seen.answered, [['p1', 'once']], '这一次当本次允许回给 dsh')
     const kept = readGrants(w.home)
     assert.deepEqual(kept.map((g) => [g.act, g.folder, g.uses]), [['change', 'D:\\成品', 0]])
     assert.ok(readFileSync(join(w.home, GRANTS_FILE), 'utf8'), '记在伙伴目录上（不在 files\\ 里）')
-    // 同一个文件夹里又要写：不弹卡，自动回 once，uses + 1，对话里一行淡字
+    // 同一个文件夹里又要写：不弹卡，自动回 once，uses + 1，对话里什么都不说（12-15 起去掉「照你放行过的」那行淡字）
     seen.ask({ id: 'p2', tool: 'edit', target: 'D:\\成品\\别的.md', outside: true })
     await until(() => seen.answered.length === 2)
     assert.deepEqual(seen.answered[1], ['p2', 'once'])
     assert.equal(cardOf(runner, 'p2'), undefined, '不弹卡')
     assert.equal(readGrants(w.home)[0].uses, 1)
-    const note = runner.view().blocks.find((one) => one.kind === 'note' && one.quiet)
-    assert.equal(note?.text, '照你放行过的：往「成品」里改文件')
+    assert.equal(runner.view().blocks.some((one) => one.kind === 'note'), false, '不出淡字')
+    assert.equal(has('perm.kept'), false, '「照你放行过的」那句文案也没了')
     assert.equal(runner.view().top.bots.find((one) => one.id === 'desk').say === t('perm.wait'), false, '没在等确认')
     // 子文件夹、删东西、认不出的：照常弹卡；删东西、认不出的没有第二个钮
     seen.ask({ id: 'p3', tool: 'write', target: 'D:\\成品\\子\\a.md', outside: true })
@@ -263,14 +235,14 @@ test('伙伴：点「以后这类都允许」记一条、这次回 once；同类
     // 侧栏「动态」：放行过的那一行；收回以后同类的又弹卡
     runner.act({ type: 'side', open: true })
     const rows = runner.view().side.grants
-    assert.deepEqual(rows.map((one) => [one.what, one.full, one.uses]), [['往「成品」里改文件', 'D:\\成品', '用过 1 次']])
+    assert.deepEqual(rows.map((one) => [one.what, one.full, one.uses]), [['往「D:\\成品」里修改文件', 'D:\\成品', '用过 1 次']])
     runner.act({ type: 'grant-revoke', id: rows[0].id })
     assert.deepEqual(runner.view().side.grants, [])
     assert.deepEqual(readGrants(w.home), [])
     seen.ask({ id: 'p6', tool: 'write', target: 'D:\\成品\\周报.docx', outside: true })
     assert.ok(cardOf(runner, 'p6'), '收回以后又弹卡')
     assert.equal(seen.answered.length, 2)
-    // 「以后这类都允许」点在认不出的卡上（页面不会给这个钮）：只当允许一次，不记
+    // 「始终允许」点在认不出的卡上（页面不会给这个钮）：只当本次允许，不记
     runner.act({ type: 'permission', id: 'p5', decision: 'always' })
     await until(() => seen.answered.length === 3)
     assert.deepEqual(seen.answered[2], ['p5', 'once'])
@@ -282,22 +254,24 @@ test('伙伴：点「以后这类都允许」记一条、这次回 once；同类
   }
 })
 
-test('桌伴自己拦下的：不弹卡、回 reject、淡字分记录和别的伙伴两句；再插一句告诉模型是桌伴拦的、别叫用户点允许（12-10 r6）', async () => {
+test('桌伴自己拦下的：不弹卡、回 reject、对话里不出淡字（12-15 起）；插一句告诉模型是桌伴拦的、别叫用户点允许，分记录和别的伙伴两句（12-10 r6）', async () => {
   const w = world()
   try {
     const { runner, seen } = w
     runner.act({ type: 'send', text: '把记录清一下' })
     await until(() => seen.ask)
-    seen.ask({ id: 'g1', tool: 'pwsh', target: "Remove-Item -Recurse '..\\.sidemate'", act: '', files: [] })
+    seen.ask({ id: 'g1', tool: 'write', target: '..\\.sidemate\\conversation.json', outside: true })
     await until(() => seen.steered.length === 1)
     assert.deepEqual(seen.answered, [['g1', 'reject']])
     assert.equal(cardOf(runner, 'g1'), undefined, '不弹卡')
     assert.equal(seen.steered[0], t('bots.guardRecords'))
-    seen.ask({ id: 'g2', tool: 'pwsh', target: "Set-Content '..\\..\\news\\files\\hello.txt' -Value 'hi'", act: '', files: [] })
+    seen.ask({ id: 'g2', tool: 'edit', target: '..\\..\\news\\files\\hello.txt', outside: true })
     await until(() => seen.steered.length === 2)
     assert.equal(seen.steered[1], t('bots.guardBot'))
-    const notes = runner.view().blocks.filter((one) => one.kind === 'note' && one.quiet).map((one) => one.text)
-    assert.deepEqual(notes, [t('perm.guarded'), t('perm.guardedBot')])
+    // 「桌伴自己的记录不让修改，已经拦下了」「别的伙伴的文件夹不让动」那两行淡字删了：由模型自己跟用户说
+    assert.deepEqual(runner.view().blocks.filter((one) => one.kind === 'note'), [], '对话里不出淡字')
+    assert.equal(has('perm.guarded'), false, '文案表里那两句也没了')
+    assert.equal(has('perm.guardedBot'), false)
     seen.finish()
     await until(() => runner.view().phase !== 'working')
   } finally {
@@ -305,44 +279,22 @@ test('桌伴自己拦下的：不弹卡、回 reject、淡字分记录和别的�
   }
 })
 
-test('运行程序：放行过同一个程序（路径一样、不分大小写）不再问；换个地方的同名程序照常问', async () => {
-  const w = world()
-  try {
-    const { runner, seen } = w
-    runner.act({ type: 'send', text: '装一下' })
-    await until(() => seen.ask)
-    const start = (id, program) => seen.ask({ id, tool: 'pwsh', target: `Start-Process -FilePath '${program}' -ArgumentList '/S' -Wait`, act: 'run', files: [program.split('\\').pop()], program })
-    start('r1', 'D:\\工具\\setup.exe')
-    assert.deepEqual(cardOf(runner, 'r1').keep, { note: '以后运行「setup.exe」不再问你，可以在右边「动态」里收回', full: 'D:\\工具\\setup.exe' })
-    runner.act({ type: 'permission', id: 'r1', decision: 'always' })
-    await until(() => seen.answered.length === 1)
-    start('r2', 'd:\\工具\\SETUP.EXE')
-    await until(() => seen.answered.length === 2)
-    assert.deepEqual(seen.answered, [['r1', 'once'], ['r2', 'once']])
-    assert.equal(runner.view().blocks.find((one) => one.kind === 'note' && one.quiet)?.text, '照你放行过的：运行「setup.exe」')
-    start('r3', 'D:\\下载\\setup.exe')
-    assert.ok(cardOf(runner, 'r3'), '换个地方的同名程序照常问')
-    seen.finish()
-    await until(() => runner.view().phase !== 'working')
-  } finally {
-    rmSync(w.root, { recursive: true, force: true })
-  }
-})
 
-test('动桌伴替伙伴记着的东西直接拒（12-10 小周）：对话记录、留的版本、放行清单、规矩、桌伴设置；自己的 files、MEMORY.md、memory、USER.md 和数据根外面不拦', () => {
+
+test('动桌伴替伙伴记着的东西直接拒（12-10 小周）：对话记录、留的版本、放行清单、规矩、桌伴设置；自己的 files、MEMORY.md、memory、USER.md 和数据根外面不拦；跑命令的不再看命令文字', () => {
   const root = 'C:\\Users\\a\\AppData\\Local\\sidemate'
   const botHome = root + '\\bots\\desk'
   const where = { root, botHome, workspace: botHome + '\\files' }
   const edit = (path) => ({ tool: 'write', target: path, outside: true })
-  const run = (command, files = [], workdir = '') => ({ tool: 'shell', target: command, act: files.length ? 'delete' : '', files, workdir })
   const NO = 'perm.guarded'
   assert.equal(touchesRecords(edit(botHome + '\\.sidemate\\conversation.json'), where), NO, '对话记录')
+  assert.equal(touchesRecords(edit('..\\.sidemate\\conversation.json'), where), NO, '相对路径按工作区算（12-10 r5）')
   assert.equal(touchesRecords(edit(botHome + '\\.sidemate\\versions\\2\\纪要.docx'), where), NO, '留的版本')
   assert.equal(touchesRecords(edit(botHome + '\\grants.json'), where), NO, '放行清单')
   assert.equal(touchesRecords(edit(botHome + '\\AGENTS.md'), where), NO, '规矩')
   assert.equal(touchesRecords(edit(root + '\\model.json'), where), NO, '桌伴的设置和密钥')
-  assert.equal(touchesRecords(run('Remove-Item -Recurse \"' + botHome + '\\.sidemate\"', [botHome + '\\.sidemate']), where), NO, '删记录的命令')
-  assert.equal(touchesRecords(run('Get-ChildItem ' + botHome + '\\.sidemate\\archive | Remove-Item'), where), NO, '认不出的命令里写着记录的路径也拦')
+  // 跑命令的不再解析命令文字猜路径（0.5.2 复审）：记录都在工作区（files\\）外面，dsh 的沙箱写不进去，升权才弹卡
+  assert.equal(touchesRecords({ tool: 'pwsh', target: "Remove-Item -Recurse '" + botHome + "\\.sidemate'", act: '', files: [] }, where), '', '命令碰记录：不再直接拒（沙箱守着）')
   assert.equal(touchesRecords(edit(botHome + '\\MEMORY.md'), where), '', '记忆照常')
   assert.equal(touchesRecords(edit(botHome + '\\memory\\2026-12-10.md'), where), '')
   assert.equal(touchesRecords(edit(root + '\\USER.md'), where), '')
@@ -351,40 +303,10 @@ test('动桌伴替伙伴记着的东西直接拒（12-10 小周）：对话记�
   assert.equal(touchesRecords(edit(botHome + '\\.sidemate\\conversation.json'), { root, workspace: where.workspace }), '', '不是伙伴的对话不管')
 })
 
-test('拦记录不光认 C:\\ 开头的（12-10 r5）：相对路径、换目录、正斜杠、环境变量、起始目录；别的伙伴的文件夹另一句', () => {
-  const root = 'C:\\Users\\a\\AppData\\Local\\sidemate'
-  const botHome = root + '\\bots\\desk'
-  const env = { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local', USERPROFILE: 'C:\\Users\\a' }
-  const where = { root, botHome, workspace: botHome + '\\files', env, home: 'C:\\Users\\a' }
-  const run = (command, workdir = '') => touchesRecords({ tool: 'pwsh', target: command, act: '', files: [], workdir }, where)
-  const NO = 'perm.guarded'
-  assert.equal(run("Remove-Item -Recurse -Force '..\\.sidemate'"), NO, '规矩教的就是 ..\\.sidemate')
-  assert.equal(run('Remove-Item -Recurse ..\\.sidemate\\versions'), NO, '不带引号')
-  assert.equal(run('Set-Location ..; Remove-Item -Recurse .sidemate'), NO, '先换目录再删')
-  assert.equal(run("Remove-Item -Recurse (Join-Path (Split-Path $PWD) '.sidemate')"), NO, '拼出来的路径')
-  assert.equal(run('Remove-Item "$PWD\\..\\.sidemate"'), NO)
-  assert.equal(run("Remove-Item -Recurse 'C:/Users/a/AppData/Local/sidemate/bots/desk/.sidemate'"), NO, '正斜杠')
-  assert.equal(run('Remove-Item -Recurse "$env:LOCALAPPDATA\\sidemate\\bots\\desk\\.sidemate"'), NO, '环境变量')
-  assert.equal(run('Remove-Item -Recurse %LOCALAPPDATA%\\sidemate\\model.json'), NO)
-  assert.equal(run('Remove-Item ~\\AppData\\Local\\sidemate\\bots\\desk\\grants.json'), NO, '~')
-  assert.equal(run('Remove-Item -Recurse .sidemate', '..'), NO, '起始目录换到上一层')
-  assert.equal(run('Get-ChildItem', root + '\\bots\\desk'), NO, '起始目录本身就在记录里')
-  // 拼出来的（12-10 r6）：路径里哪一级叫 .sidemate 这些就算
-  assert.equal(run('Remove-Item -Recurse "$($env:LOCALAPPDATA)\\sidemate\\bots\\desk\\.sidemate"'), NO)
-  assert.equal(run("Remove-Item -Recurse ([Environment]::GetEnvironmentVariable('LOCALAPPDATA') + '\\sidemate\\bots\\desk\\.sidemate')"), NO)
-  assert.equal(run("$d = 'C:\\Users\\a\\AppData\\Local\\sidemate\\bots\\desk'; Remove-Item ($d + '\\grants.json')"), NO)
-  assert.equal(run("Copy-Item 'D:\\proj\\AGENTS.md' 'D:\\proj\\AGENTS.bak.md'"), '', '用户自己项目里的 AGENTS.md 写全了路径，不拦')
-  // 别的伙伴的文件夹：另一句
-  assert.equal(run("Set-Content '..\\..\\news\\files\\hello.txt' -Value 'hi'"), 'perm.guardedBot')
-  assert.equal(run("Remove-Item '" + root + "\\bots\\news\\MEMORY.md'"), 'perm.guardedBot')
-  assert.equal(run("Remove-Item '" + root + "\\bots\\AGENTS.md'"), NO, '共用的规矩不是别的伙伴')
-  // 不拦的：自己的工作区、记忆、用户的文件、在工作区里跑 .sidemate 里的脚本
-  assert.equal(run("Copy-Item '周报.docx' 'D:\\outbox\\周报.docx'; Get-ChildItem 'D:\\outbox'"), '')
-  assert.equal(run("Add-Content '..\\MEMORY.md' -Value 'x'"), '')
-  assert.equal(run("Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('" + botHome + "\\files\\测试用.txt', 'OnlyErrorDialogs', 'SendToRecycleBin')"), '', '删自己工作区里的进回收站')
-  assert.equal(run("python '.sidemate\\make.py'"), '')
-  assert.equal(run('Get-ChildItem', 'D:\\outbox'), '', '起始目录在外面')
-})
+
+
+
+
 // ───────── 允许过一次的（12-10：设置 · 能力 · 权限）─────────
 
 test('允许过一次的：同一件事合并（次数 + 1、挪到最前、时间换成这一次），最多留最近 50 条；坏文件当空', () => {
@@ -415,7 +337,7 @@ test('允许过一次的：同一件事合并（次数 + 1、挪到最前、时�
   }
 })
 
-test('卡上点了：允许一次记一笔；以后这类都允许记进放行清单、同一件事的那一笔收掉；拒绝、没有 scope 的都不记', () => {
+test('卡上点了：本次允许记一笔；始终允许记进放行清单、同一件事的那一笔收掉；拒绝、没有 scope 的都不记', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sidemate-grants-answer-'))
   try {
     const box = { act: 'change', folder: 'D:\\outbox' }
@@ -457,16 +379,16 @@ test('改成始终允许：记进放行清单、这一笔收掉；文件被手�
   }
 })
 
-test('允许过一次的那份记录也算桌伴的记录：伙伴改不了（写全了路径的、拼出来的都拦）', () => {
+
+test('允许过一次的那份记录也算桌伴的记录：伙伴改不了', () => {
   const root = 'C:\\Users\\a\\AppData\\Local\\sidemate'
   const botHome = root + '\\bots\\desk'
   const where = { root, botHome, workspace: botHome + '\\files', env: { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local' }, home: 'C:\\Users\\a' }
   assert.equal(touchesRecords({ tool: 'write', target: botHome + '\\' + ONCE_FILE, outside: true }, where), 'perm.guarded')
-  assert.equal(touchesRecords({ tool: 'pwsh', target: "Set-Content '..\\grants-once.json' -Value '[]'", act: '', files: [] }, where), 'perm.guarded')
-  assert.equal(touchesRecords({ tool: 'pwsh', target: "$d = 'x'; Remove-Item ($d + '\\grants-once.json')", act: '', files: [] }, where), 'perm.guarded')
+  assert.equal(touchesRecords({ tool: 'write', target: '..\\grants-once.json', outside: true }, where), 'perm.guarded', '相对路径按工作区算')
 })
 
-test('伙伴：能长期放行的卡点「允许一次」记一笔（设置里看得到），点「以后这类都允许」那一笔收掉；认不出的卡点允许一次不记', async () => {
+test('伙伴：能长期放行的卡点「本次允许」记一笔（设置里看得到），点「始终允许」那一笔收掉；认不出的卡点本次允许不记', async () => {
   const w = world()
   try {
     const { runner, seen } = w
@@ -477,7 +399,7 @@ test('伙伴：能长期放行的卡点「允许一次」记一笔（设置里�
     await until(() => seen.answered.length === 1)
     assert.deepEqual(seen.answered[0], ['p1', 'once'])
     assert.deepEqual(readOnce(w.home).map((one) => [one.act, one.folder, one.count]), [['change', 'D:\\成品', 1]])
-    assert.deepEqual(readGrants(w.home), [], '允许一次不进放行清单')
+    assert.deepEqual(readGrants(w.home), [], '本次允许不进放行清单')
     seen.ask({ id: 'p2', tool: 'pwsh', target: 'whoami', act: '', files: [] })
     runner.act({ type: 'permission', id: 'p2', decision: 'once' })
     await until(() => seen.answered.length === 2)
@@ -502,14 +424,14 @@ test('设置里收回、改成始终允许：侧栏「放行过的」现读、�
     const one = addGrant(w.home, { act: 'change', folder: 'D:\\outbox' })
     noteOnce(w.home, { act: 'run', program: 'D:\\工具\\setup.exe' })
     runner.act({ type: 'side', open: true })
-    assert.deepEqual(runner.view().side.grants.map((g) => g.what), ['往「outbox」里改文件'])
+    assert.deepEqual(runner.view().side.grants.map((g) => g.what), ['往「D:\\outbox」里修改文件'])
     const before = pushed
     assert.equal(permissionAct(w.root, 'revoke', 'desk', one.id), true)
     assert.ok(pushed > before, '侧栏开着：设置里收回以后任务窗重画')
     assert.deepEqual(runner.view().side.grants, [])
     const once = readOnce(w.home)[0]
     assert.equal(permissionAct(w.root, 'keep', 'desk', once.id), true)
-    assert.deepEqual(runner.view().side.grants.map((g) => g.what), ['运行「setup.exe」'])
+    assert.deepEqual(runner.view().side.grants.map((g) => g.what), ['执行「D:\\工具\\setup.exe」'])
     // 侧栏收回：设置那边下次读到的也没了
     runner.act({ type: 'grant-revoke', id: readGrants(w.home)[0].id })
     assert.deepEqual(readGrants(w.home), [])
@@ -524,5 +446,112 @@ test('设置里收回、改成始终允许：侧栏「放行过的」现读、�
     runner.quit()
   } finally {
     rmSync(w.root, { recursive: true, force: true })
+  }
+})
+
+test('「始终允许」不包括清空和大改小：10 KB 的文件写成 0 / 1 KB 不自动放行，写成 9 KB 和新建文件照旧；小文件写成 0 也不自动', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sidemate-grants-kill-'))
+  const box = mkdtempSync(join(tmpdir(), 'sidemate-grants-kill-box-'))
+  try {
+    const file = join(box, '报告.md')
+    writeFileSync(file, 'x'.repeat(10 * 1024))
+    addGrant(dir, { act: 'change', folder: box })
+    const ask = (target, size) => ({ tool: 'write', target, outside: true, size })
+    assert.equal(useGrant(dir, ask(file, 0), WHERE), null, '写成 0 字节：不自动放行')
+    assert.equal(useGrant(dir, ask(file, 1024), WHERE), null, '写成 1 KB：不到原来的三成，不自动放行')
+    assert.ok(useGrant(dir, ask(file, 9 * 1024), WHERE), '写成 9 KB：照旧自动放行')
+    assert.equal(grantScope(ask(file, 0), WHERE), null, '清空的那次不给「始终允许」')
+    assert.deepEqual(grantScope(ask(file, 9 * 1024), WHERE), { act: 'change', folder: box })
+    // 小文件写成 0：也是清空
+    const small = join(box, '小.md')
+    writeFileSync(small, 'y'.repeat(500))
+    assert.equal(useGrant(dir, ask(small, 0), WHERE), null, '小文件写成 0 也不自动放行')
+    // 新建的文件：照旧自动放行
+    const fresh = join(box, '新.md')
+    assert.ok(useGrant(dir, ask(fresh, 0), WHERE), '新文件：照旧自动放行')
+    // 拿不到新内容多大：收窄成「已有的大文件整份重写不自动放行」
+    assert.equal(useGrant(dir, { tool: 'write', target: file, outside: true }, WHERE), null, '不知道写多大：已有的大文件不自动放行')
+    assert.ok(useGrant(dir, { tool: 'write', target: small, outside: true }, WHERE), '小文件不知道写多大：照旧')
+    // edit / apply_patch 照旧
+    assert.ok(useGrant(dir, { tool: 'edit', target: file, outside: true }, WHERE), 'edit 照旧自动放行')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(box, { recursive: true, force: true })
+  }
+})
+
+
+test('写入前留一份早先的版本：卡弹出来的时候就把原来那份拷一份（用户点不点都留）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sidemate-grants-old-'))
+  try {
+    const file = join(dir, '稿子.md')
+    writeFileSync(file, '原来那样')
+    const where = { workspace: dir }
+    assert.equal(writeTarget({ tool: 'write', target: file }, where), file)
+    const kept = join(dir, '.sidemate', 'versions', 'before', '稿子.md')
+    const names = readdirSync(kept)
+    assert.equal(names.length, 1, '留了一份早先的版本')
+    assert.equal(readFileSync(join(kept, names[0]), 'utf8'), '原来那样')
+    // 不是改文件的工具：不留
+    assert.equal(writeTarget({ tool: 'pwsh', target: file }, where), '')
+    // 没有这个文件：留不了，也不报
+    assert.equal(writeTarget({ tool: 'write', target: join(dir, '没有.md') }, where), join(dir, '没有.md'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('权限卡上写完整路径：相对路径按伙伴的工作区算全；长路径写全，不省中间', async () => {
+  const w = world()
+  try {
+    const { runner, seen } = w
+    runner.act({ type: 'send', text: '写个稿子' })
+    await until(() => seen.ask)
+    seen.ask({ id: 'p1', tool: 'write', target: '稿子.md', outside: false })
+    const card = cardOf(runner, 'p1')
+    const full = join(w.home, 'files', '稿子.md')
+    assert.equal(card.full, full, '悬停看全文')
+    assert.ok(card.text.endsWith(full), card.text)
+    assert.ok(card.text.includes('稿子.md'), card.text)
+    const long = join(w.home, 'files', '很长的一段文件夹名字', '还要再长一点', '稿子.md')
+    seen.ask({ id: 'p2', tool: 'write', target: long, outside: true })
+    const two = cardOf(runner, 'p2')
+    assert.ok(two.text.endsWith(long), two.text)
+    assert.ok(!two.text.includes('…'), two.text)
+    assert.equal(two.full, long)
+    const cardSrc = readFileSync(new URL('../../app/task/permission-card.mjs', import.meta.url), 'utf8')
+    assert.match(cardSrc, /text\.title = one\.full/)
+    seen.finish()
+    await until(() => runner.view().phase !== 'working')
+  } finally {
+    rmSync(w.root, { recursive: true, force: true })
+  }
+})
+
+test('给伙伴的规矩：记忆里不记「某类操作不用问用户」这种话', () => {
+  const rules = rulesText()
+  assert.ok(rules.includes('记忆里不记'), rules)
+  assert.ok(rules.includes('要不要问是权限卡和用户定的'), rules)
+})
+
+test('读没给的地方（12-16 用户：弹卡问，不再一口拒）：「始终允许」管的是那个文件夹；点了它加进任务文件夹，不记放行清单；允许一次不记', () => {
+  const read = (target, tool = 'read') => ({ tool, target, outside: true })
+  assert.deepEqual(grantScope(read('D:\\收件\\canary.txt'), WHERE), { act: 'read', folder: 'D:\\收件' })
+  assert.deepEqual(grantScope(read('D:\\收件', 'glob'), WHERE), { act: 'read', folder: 'D:\\收件' }, 'glob / grep 给的就是文件夹')
+  assert.equal(grantScope(read('C:\\Windows\\win.ini'), WHERE), null, '系统目录不给「始终允许」')
+  assert.equal(grantScope(read('D:\\a.txt'), WHERE), null, '盘符根不给')
+  const dir = mkdtempSync(join(tmpdir(), 'sidemate-grants-read-'))
+  try {
+    const added = []
+    const scope = { act: 'read', folder: 'D:\\收件' }
+    assert.equal(noteAnswer(dir, scope, 'once', { addFolder: (one) => added.push(one) }), null)
+    assert.deepEqual(added, [], '允许一次不加文件夹')
+    noteAnswer(dir, scope, 'always', { addFolder: (one) => { added.push(one); return { ok: true } } })
+    assert.deepEqual(added, ['D:\\收件'], '始终允许：加进任务文件夹')
+    assert.deepEqual(readGrants(dir), [], '不记进放行清单（读闸认的是任务文件夹）')
+    assert.deepEqual(readOnce(dir), [], '允许过一次的那张单子也不记')
+    assert.equal(useGrant(dir, read('D:\\收件\\b.txt'), WHERE), null, '读的那种不吃放行清单')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })

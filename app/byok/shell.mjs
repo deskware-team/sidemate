@@ -6,10 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { INTRO_HINT } from './copy.mjs'
 import { createVault } from './vault.mjs'
 import { appRoot } from '../paths.mjs'
-import { firstStep, guideView, modelConfigured, modelDone, needFirstRun, probeCustom, saveCustom, saveDeepseek, saveZhipu } from './first.mjs'
+import { firstStep, guideView, modelConfigured, modelDone, needFirstRun, probeCustom, saveCustom, saveDeepseek } from './first.mjs'
 import { playIntroOnce } from '../pet/intro.mjs'
-import { openSettings } from '../settings/shell.mjs'
-import { testAndSave } from '../settings/custom.mjs'
 import { GUIDES, isGuideUrl } from '../models/guides.mjs'
 import { modelFiles } from '../models/files.mjs'
 import { openKeyring } from '../models/system-crypto.mjs'
@@ -20,7 +18,10 @@ import { stack } from '../main/stack.mjs'
 import { taskbarIcon } from '../main/app-id.mjs'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { loginSidepass, saveSidepass } from '../models/sidepass-login.mjs'
+import { codeHint } from './code-hint.mjs'
+import { docPath } from '../settings/about.mjs'
 import { deviceIdentity, fetchConfig, fetchQuota, passHeaders, wechatStart } from '../models/sidepass-account.mjs'
+import { internalNow } from '../main/internal.mjs'
 import { wechatWaiter } from '../models/wechat-wait.mjs'
 import { normalizeCode, passDoneText } from '../models/sidepass.mjs'
 import { appPaths, dataPaths } from '../paths.mjs'
@@ -30,9 +31,8 @@ import { app } from 'electron'
 
 // 桌伴通行证须知的版本：改了须知要加版本，用户要重新同意
 const SIDEPASS_TERMS_VERSION = '1.1' // 12-10 删了「也不会收取任何费用」：同意过 1.0 的下次登录时再同意一次
-// 输码没成的几种说法（码不对 / 过期 / 连不上 / 别的）
+// 输码没成的几种说法（码不对的那句由 code-hint.mjs 说，其余各有各的）
 const CODE_ERRORS = {
-  bad: 'firstRun.codeError_bad',
   expired: 'firstRun.codeError_expired',
   limit: 'firstRun.codeError_limit',
   removed: 'firstRun.codeError_removed',
@@ -78,7 +78,7 @@ function agreePass() {
 // 登好了那一句：有效期跟通行证页同一个数（额度接口的权益到期日，见 sidepass.mjs 的 passDoneText）。
 // 查码接口回的 access_until 是码的 expired_time，码第一次用以前那是「最晚哪天开始用」，不能当到期日写（P0-1）
 async function passDone(key, device) {
-  const back = await fetchQuota({ key, device, version: app.getVersion() }).catch(() => null)
+  const back = await fetchQuota({ key, device, version: app.getVersion(), internal: internalNow() }).catch(() => null)
   return passDoneText(back?.ok ? back.quota : null)
 }
 
@@ -102,11 +102,16 @@ function windowOptions() {
     center: true,
     // 不要系统标题栏：页面顶上那一条拖窗口，右上角自己画圆形关闭按钮
     frame: false,
+    // 12-15 用户：窗外不要阴影（无边框窗默认带系统阴影，hasShadow 管不了，只有 thickFrame: false 去得掉）。
+    // 12-16 用户：又要圆角。系统画的圆角会把阴影带回来（实测，DWM 圆角偏好怎么配都带），所以窗口透明、圆角页面自己画（page.css 末尾，跟任务窗一样）
+    transparent: true,
+    hasShadow: false,
+    thickFrame: false,
     show: false,
     resizable: false,
     maximizable: false,
     autoHideMenuBar: true,
-    backgroundColor: '#f5f1e8',
+    backgroundColor: '#00000000',
     title: t('firstRun.titlebar'),
     icon: iconPath,
     webPreferences: {
@@ -118,13 +123,13 @@ function windowOptions() {
   }
 }
 
-function open({ replay = false } = {}) {
+function open() {
   if (firstWin && !firstWin.isDestroyed()) {
     firstWin.show()
     firstWin.focus()
     return
   }
-  if (!replay) noteFirst('opened')
+  noteFirst('opened')
   firstWin = new BrowserWindow(windowOptions())
   stack.addFront(firstWin)
   taskbarIcon(firstWin)
@@ -133,14 +138,9 @@ function open({ replay = false } = {}) {
   // 尺寸定下来以后摆到屏幕正中
   firstWin.center()
   firstWin.once('ready-to-show', () => firstWin.show())
-  firstWin.loadFile(join(dir, 'page.html'), { query: { view: replay ? 'replay' : 'first' } })
-}
-
-// 设置 · 关于「再看一遍新手引导」（12-11）：开这个窗，只放第三屏「快速使用」那段小动画，
-// 不走选模型、不放小岛开场；看完点「知道了」或「跳过」关窗。老用户也走这里，所以先把 IPC 接上
-export function replayIntro() {
-  bind()
-  open({ replay: true })
+  // 窗关掉了：微信扫码不用再在后台等着
+  firstWin.on('closed', () => wechatWaiter.stop('window-closed'))
+  firstWin.loadFile(join(dir, 'page.html'), { query: { view: 'first' } })
 }
 
 function bind() {
@@ -160,8 +160,15 @@ function bind() {
       step: firstStep({ ready, introPlayed: store.introPlayed() }),
     }
   })
-  // 第一页底下的《隐私与使用声明》：开设置窗「关于」页里的那一篇（不是关于页首页）
-  ipcMain.handle('byok:open-privacy', () => openSettings('about', { doc: 'PRIVACY.md' }))
+  // 第一页底下的《隐私与使用声明》：全文回给页面，在首次运行这一页里弹一个只读的框（不另开设置窗）。
+  // 文件跟设置里「关于」页看的是同一份（app/settings/about.mjs 的 docPath）
+  ipcMain.handle('byok:open-privacy', () => {
+    try {
+      return readFileSync(docPath('PRIVACY.md', { packaged: app.isPackaged, appPath: app.getAppPath() }), 'utf8')
+    } catch {
+      return ''
+    }
+  })
   // 第一屏「伙伴可以按内容找你电脑里的文件」那三个勾（0.5.1，app/files/scopes.mjs）：现在勾着哪几个、勾上 / 勾掉一个
   const findDefaults = () => defaultScopes((place) => app.getPath(place))
   ipcMain.handle('byok:find-scopes', () => {
@@ -187,10 +194,6 @@ function bind() {
   ipcMain.handle('byok:save-deepseek', (_event, key) =>
     Promise.resolve(saveDeepseek({ files: modelFiles(), keyring: openKeyring(), key, probe: probeDeepseek })).then(chose('deepseek')),
   )
-  // 智谱：测试并保存一条自定义条目，再把默认换到 glm-4.7-flash
-  ipcMain.handle('byok:save-zhipu', (_event, key) =>
-    Promise.resolve(saveZhipu({ files: modelFiles(), keyring: openKeyring(), key, test: testAndSave, probe: probeEndpoint })).then(chose('custom')),
-  )
   // 桌伴通行证：须知全文，和「同意以后输码」
   ipcMain.handle('byok:pass-terms', () => {
     try {
@@ -201,8 +204,13 @@ function bind() {
   })
   ipcMain.handle('byok:pass-login', async (_event, code) => {
     const device = deviceIdentity(dataPaths().device)
-    const back = await loginSidepass({ files: modelFiles(), keyring: openKeyring(), code, name: t('firstRun.passTitle'), headers: passHeaders({ device, version: app.getVersion() }) })
-    if (!back.ok) return { ok: false, message: t(CODE_ERRORS[back.kind] || CODE_ERRORS.other) }
+    // 首次运行里选了通行证、登好了：就用它（跟选 DeepSeek、智谱一样设成默认）。
+    // 12-15 P0：原来照「默认能用就不抢」，DeepSeek 钥匙解不开时默认还停在 DeepSeek，点小岛又回到这一屏
+    const back = await loginSidepass({ files: modelFiles(), keyring: openKeyring(), code, name: t('firstRun.passTitle'), headers: passHeaders({ device, version: app.getVersion(), internal: internalNow() }), makeDefault: true })
+    // 码输错时说一句可能错在哪（app/byok/code-hint.mjs）；别的错各有自己那一句
+    if (!back.ok) return { ok: false, message: codeHint(code, back) || t(CODE_ERRORS[back.kind] || CODE_ERRORS.other) }
+    // 登好了：微信扫码那一边不用再等了（以前还在后台问满 10 分钟）
+    wechatWaiter.stop('code-login')
     agreePass()
     noteFirst('model', 'sidepass')
     return { ok: true, message: await passDone(normalizeCode(code), device) }
@@ -216,7 +224,7 @@ function bind() {
     // 小程序那边绑好了：拿到这台电脑的凭据，跟体验码一样存成通行证（凭据只在主进程过手），再叫页面往下走
     wechatWaiter.watch(back, {
       onBound: (key) => {
-        const saved = saveSidepass({ files: modelFiles(), keyring: openKeyring(), key, name: t('firstRun.passTitle') })
+        const saved = saveSidepass({ files: modelFiles(), keyring: openKeyring(), key, name: t('firstRun.passTitle'), makeDefault: true })
         if (!saved.ok) return { ok: false }
         agreePass()
         noteFirst('model', 'sidepass')
@@ -238,12 +246,6 @@ function bind() {
   ipcMain.handle('byok:save-custom', (_event, input, tested) =>
     Promise.resolve(saveCustom({ files: modelFiles(), keyring: openKeyring(), input, tested: tested === 'ok' ? 'ok' : tested === 'failed' ? 'failed' : '' })).then(chose('custom')),
   )
-  // 「配好了」：设置里选的默认模型能用才算数。没配好只说「配置未完成」：
-  // 用户选的是自定义，默认还停在 DeepSeek 时，不能回一句「DeepSeek 密钥未填写」
-  ipcMain.handle('byok:check-custom', () => {
-    const resolved = resolveModel({ files: modelFiles(), keyring: openKeyring() })
-    return resolved.ok === true ? { ok: true } : { ok: false, message: t('firstRun.customNotReady') }
-  })
   // 密钥获取教程：文字来自 guides.mjs，链接打开前再过一遍 isGuideUrl
   ipcMain.handle('byok:guide', (_event, which) =>
     guideView(which === 'zhipu' ? GUIDES.zhipu : GUIDES.deepseek),
@@ -251,7 +253,6 @@ function bind() {
   ipcMain.handle('byok:open-url', (_event, url) => {
     if (isGuideUrl(url)) shell.openExternal(url)
   })
-  ipcMain.handle('byok:open-settings', () => openSettings('models'))
   ipcMain.handle('byok:intro', async () => {
     const store = useVault()
     // 只放这一次：放过就记着，不再来一遍

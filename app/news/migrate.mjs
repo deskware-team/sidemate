@@ -1,7 +1,7 @@
 // 0.4 升 0.5 的搬家：把 news.json 里 0.4 的新闻主题各变成新闻 bot 的一条例行，只搬一次。
 // 纯 node 模块，不引 electron，node --test 直接测。例行引擎（app/routines/engine.mjs）从外面给，
 // 搬哪几条记在 data\news-moved.json（主题 id → 例行 id）：记号在就不再搬。
-// news.json 和 news\ 目录一概不动（装回 0.4 要照常用）。
+// 这里不改 news.json 和 news\ 目录（装回 0.4 要照常用）；0.3 的多主题老格式由 loadTopics 先备份再改写（./topics.mjs）。
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'

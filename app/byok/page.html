@@ -223,10 +223,20 @@
       <div class="footrow">
         <button id="intro-prev" class="back" type="button" data-t="firstRun.prev"></button>
         <span class="grow"></span>
-        <button id="skip" class="skip" type="button" data-t="tour.skip"></button>
+        <button id="skip" class="skip" type="button" data-t="firstRun.skip"></button>
         <button id="done" class="primary" type="button" data-t="firstRun.begin" disabled></button>
       </div>
     </section>
   </div>
 </main>
+<!-- 《隐私与使用声明》：在首次运行这一页里弹一个只读的框（不另开设置窗） -->
+<div id="privacy" hidden>
+  <div class="pvbox" role="dialog" aria-modal="true" aria-labelledby="pv-title">
+    <div class="pvhead">
+      <b id="pv-title" data-t="aboutPage.docPrivacy"></b>
+      <button id="pv-close" class="link" type="button" data-t="frame.close"></button>
+    </div>
+    <div id="pv-text" class="md"></div>
+  </div>
+</div>
 <script type="module" src="page.js"></script>

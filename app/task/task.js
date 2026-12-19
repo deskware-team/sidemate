@@ -6,7 +6,7 @@ import { getChartTarget, svgToPng } from './chart-export.js'
 import { countdownText } from './wait.mjs'
 import { keepAtBottom, scrollDecision } from './scroll.mjs'
 import { createDrafts } from './draft.mjs'
-import { animStep } from './anim.mjs'
+import { createPanelAnim } from './panel-anim.mjs'
 import { createTick } from './tick.mjs'
 import { createInputAnim } from './input-anim.mjs'
 import { SHADOW_BOTTOM, SHADOW_TOP } from './window.mjs'
@@ -19,9 +19,12 @@ import { createChipRow } from './chips-view.js'
 import { createPasteInput } from './paste-input.mjs'
 import { splitDropped } from './dropped.mjs'
 import { escapeAction } from './escape.mjs'
+import { createStopGuard, isBlank } from './send-guard.mjs'
+import { createSender } from './send.mjs'
 import { installEl as installCardEl } from './install-card.mjs'
 import { permissionEl } from './permission-card.mjs'
-import { isLong, latestMark, markedReplies } from './flow-marks.mjs'
+import { flowSig, foldPreview, freshBlocks, isLong, latestMark, mailMarks, markedReplies } from './flow-marks.mjs'
+import { installFoldCopy } from './fold-copy.js'
 import { dayEl, starterEl } from './starter-view.js'
 import { webCardEl } from './web-card.js'
 import { askCardEl } from './ask-card.js'
@@ -89,8 +92,6 @@ const historyView = createHistoryView({
     ? bridge.historyOpen(id).catch(() => null)
     : Promise.resolve(null)),
 })
-// 右键新闻订阅里点「更多」：主进程叫开「全部对话」整页，筛到新闻、只看那个主题
-if (bridge && typeof bridge.onHistoryPage === 'function') bridge.onHistoryPage((page) => historyView.openPage(page))
 // 0.5 B 方案：左边一排伙伴的头像，点谁跟谁说（视图里带伙伴列表时）；没有伙伴还是顶栏胶囊点开历史下拉
 const rail = createRail({ host: $('#rail'), panel, act })
 const hasBots = () => Boolean(view && Array.isArray(view.top.bots))
@@ -116,6 +117,8 @@ const tagRow = createTagRow({
 })
 // 输入框里没发的字：一个伙伴一份，切走时记下、切回来放回去，重启以后还在（./draft.mjs）
 const drafts = createDrafts({ input: els.input })
+// 发出去的一句话：主进程收下了才清输入框（发不出去就留着，别把用户的话丢了，见 ./send.mjs）
+const sender = createSender({ input: els.input, drafts, act, view: () => view })
 
 // 输入框里贴东西的分流（图 / 长字 / 短字 / 文件）在 ./paste-input.mjs
 if (bridge) createPasteInput({ input: els.input, bridge })
@@ -123,67 +126,14 @@ if (bridge) createPasteInput({ input: els.input, bridge })
 // 气泡里的小块：发出去的文件在工作区里的那份拷贝。图片带缩略图，其它带图标 + 文件名；
 // 放不下收成「+N」。点一下让主进程在预览窗里打开那份拷贝（画法在 ./chips-view.js）
 const chipRow = createChipRow({ doc: document, bridge, icon: els.docicon })
+installFoldCopy(els.flow, (body) => folded.get(body))
 
 // 垂下来和收回：页面第一帧是收起状态，壳说一声才垂下来。
 // 帘子往下拉开：露出的高度从 1 到整窗，同时从上方 16px 落到位，前 120ms 淡入。
 // 收回：帘子往上收，窗往上走 12px，最后 120ms 淡出。
 // 中途改了方向：倒着走，从当前位置接着走，不重放也不叠两段。
-let anim = null // 现在这段动画
-let animDir = '' // 这段动画的方向：'in' 往下拉开、'out' 往上收
-
-// 停掉现在这段（不改落定的样子）
-function stopAnim() {
-  if (!anim) return
-  const done = anim
-  anim = null
-  animDir = ''
-  try { done.cancel() } catch { /* 停不了就算了 */ }
-}
-
-// 动画放完了：把落定的样子摆好（收起 = closed，展开 = 什么也不加）
-function settle(dir) {
-  stopAnim()
-  panel.classList.remove('enter', 'leave')
-  panel.classList.toggle('closed', dir === 'out')
-}
-
-function playAnim(kind) {
-  const dir = kind === 'in' ? 'in' : 'out'
-  if (stillMedia.matches) {
-    // 关了「显示动画」：直接出现 / 直接消失，不动
-    settle(dir)
-    return
-  }
-  const step = animStep(anim ? { state: anim.playState, dir: animDir } : null, dir)
-  // 已经在走这个方向：不重放
-  if (step === 'keep') return
-  // 反方向：倒着走，从当前位置接着走
-  if (step === 'reverse') {
-    anim.reverse()
-    animDir = dir
-    return
-  }
-  // 新的一段：先摆好起点，再放
-  stopAnim()
-  panel.classList.remove('enter', 'leave', 'closed')
-  void panel.offsetHeight
-  panel.classList.add(dir === 'in' ? 'enter' : 'leave')
-  const name = dir === 'in' ? 'win-drop' : 'win-up'
-  const running = panel.getAnimations
-    ? panel.getAnimations().find((one) => one.animationName === name && one.playState === 'running')
-    : null
-  if (!running) { settle(dir); return }
-  anim = running
-  animDir = dir
-  running.addEventListener('finish', () => { if (anim === running) settle(animDir) })
-}
-
-panel.addEventListener('animationend', (event) => {
-  if (event.target !== panel) return
-  if (event.animationName !== 'win-drop' && event.animationName !== 'win-up') return
-  if (!animDir) return
-  settle(animDir)
-})
+// 动画放不完（窗被别的窗压着、页面被判成看不见）也有兜底：./panel-anim.mjs
+const panelAnim = createPanelAnim({ panel, reduce: () => stillMedia.matches })
 
 // 输入胶囊：不用时收成一行的胶囊，点一下或开始打字展开成三行；失焦且没内容时收回。
 // 展开 / 收起的过渡在 input-anim.mjs：先量高再切类，height 从旧值走到新值，发送钮贴着框角不动
@@ -249,23 +199,28 @@ function waitEl(block) {
 // 气泡里的字：太长（5000 字原来撑出 3620px 高）就折起来只露几行，下面一个「展开」；
 // 对话流每次整个重画，展开着的记在 unfolded 里。
 // 字走 breakableText：一长串中文标点（「。。。」「））））」）原来会把排版卡死好几秒
+// 折着只画开头（foldPreview），点「展开」才画全文；折着复制也是全文（restOf 给 ./fold-copy.js）
 const unfolded = new Set()
+const folded = new WeakMap()
 function bubbleText(tx, block) {
-  // 别的伙伴（定时任务）来的信跟回答一样排版、链接能点；用户说的话原样摆
-  const textOf = () => (block.from ? markdownEl(block.text, bridge) : breakableText(block.text))
+  // 模型写的（别的伙伴来的信 block.from、定时任务那一期 block.routine）跟回答一样排版、链接能点；用户说的话原样摆
+  const textOf = (text) => (block.from || block.routine ? markdownEl(text, bridge) : breakableText(text))
   if (!isLong(block.text)) {
-    tx.append(textOf())
+    tx.append(textOf(block.text))
     return
   }
   const id = `${block.kind}:${block.round}:${block.text.length}:${block.text.slice(0, 24)}`
   const body = document.createElement('div')
   body.className = 'body'
-  body.append(textOf())
+  const head = foldPreview(block.text)
   const btn = document.createElement('button')
   btn.type = 'button'
   btn.className = 'unfold'
   const show = () => {
     const open = unfolded.has(id)
+    body.textContent = ''
+    body.append(textOf(open ? block.text : head))
+    folded.set(body, open ? '' : block.text.slice(head.length))
     body.classList.toggle('fold', !open)
     btn.textContent = open ? view.labels.fold : view.labels.unfold
   }
@@ -281,7 +236,8 @@ function bubbleText(tx, block) {
 // 我说的：右边纸色气泡，带了的文件在气泡里摆成小块（图片带缩略图，点一下能打开）
 function userEl(block) {
   const el = document.createElement('div')
-  el.className = block.from ? 'user mail' : 'user'
+  // 定时任务的来信（block.routine）：靠左、跟回答一样的白气泡，不画「来自「定时任务…」的信」那行（12-18 ）
+  el.className = block.from ? 'user mail' : block.routine ? 'user mail routine' : 'user'
   // 别的 bot 来的信：气泡上面一行灰字「来自「新闻」的信」（不是用户说的）
   if (block.from) {
     const from = document.createElement('div')
@@ -298,11 +254,20 @@ function userEl(block) {
   return el
 }
 
-// 干活中插进去的那句话：右边纸色气泡（跟「我说的」一样，干活中挂上的文件也摆成小块），
-// 下面一行 11px 灰字写走的哪条路
+// 干活中插进去的那句话：右边纸色气泡（跟「我说的」一样，干活中挂上的文件也摆成小块）。
+// 还没回音（插进这一步了、排队等这轮干完）：气泡左边一个小转圈；有回音了就没了。
+// 12-15 审：原来下面一行灰字「已发送，正在等待模型响应」，换成转圈
 function steerEl(block) {
   const el = document.createElement('div')
   el.className = 'steer'
+  const row = document.createElement('div')
+  row.className = 'srow'
+  if (block.status) {
+    const spin = document.createElement('span')
+    spin.className = 'sspin'
+    spin.setAttribute('aria-hidden', 'true')
+    row.append(spin)
+  }
   const bubble = document.createElement('div')
   bubble.className = 'user'
   const tx = document.createElement('div')
@@ -311,17 +276,9 @@ function steerEl(block) {
   const chips = chipRow.render(block)
   if (chips) tx.append(chips)
   bubble.append(tx)
-  el.append(bubble)
-  const note = document.createElement('div')
-  note.className = 'snote'
-  note.textContent = steerNote(block.status)
-  el.append(note)
+  row.append(bubble)
+  el.append(row)
   return el
-}
-
-// 走通了就一行灰字：插进这一步了、排队等这轮干完，说的是同一句
-function steerNote(status) {
-  return view && status ? view.labels.steer : ''
 }
 
 // 干活中：对话流最下面一行浅字，前面一个会动的小脑袋（伙伴的颜色，眼睛来回扫；0.4 那种任务还是小转圈），
@@ -433,31 +390,36 @@ function blockEl(block) {
 // 它说的话（回答、说明、产出卡、干活中那行）前面带一个小岛头像，连续几段共用一个。
 function renderFlow() {
   const el = els.flow
+  // 对话流要看的都没变（只是横幅、输入框那些变了）：不重画，长消息那块不跟着重建
+  const sig = flowSig(view, hasBots())
+  if (sig === lastBlocks && !forceBottom) return updateLatest()
   const distance = el.scrollHeight - el.scrollTop - el.clientHeight
   // 原本贴着底的（stick）接着到底：横幅、小签行先撑开、对话区一下矮了 96px 也不算用户往上翻（12-10 回归）
   const decision = scrollDecision({ distance, force: forceBottom || stick })
   const back = el.scrollTop
-  const sig = JSON.stringify(view.blocks)
   el.textContent = ''
   let group = null
   let marked = false
-  // AI 生成的标识：一轮做完了，只加在这一轮最后一段回答那一组的最后（插话切出来的前几组不加，./flow-marks.mjs）；
-  // 那句话只挂在最近做完的那段下面，前几轮只留「记住了」「问了谁」的小图标
+  const fresh = freshBlocks(view.blocks) // 新起一段的块（桌伴替伙伴开的那一轮：招呼）：见 ./flow-marks.mjs
+  // AI 生成的标识：一轮做完了，只加在这一轮最后一段回答那一组的最后（插话切出来的前几组不加）；那句话只挂在最近做完的那段下面，前几轮只留「记住了」「问了谁」的小图标
   const marks = markedReplies(view.blocks, view.phase)
-  const latest = latestMark(marks)
+  // 定时任务、别的伙伴的来信也是 AI 写的：最新一条是信，那句话挂到信（和它带的成品卡）下面，上一段回答不再挂
+  const mails = mailMarks(view.blocks, view.phase)
+  const latest = latestMark(marks, mails)
   let markedRound = null
   let markedIndex = -1
+  const aiText = () => {
+    const text = document.createElement('span')
+    text.textContent = view.labels.aiLabel
+    return text
+  }
   const close = () => {
     const notes = (view.roundNotes || {})[markedRound]
     const icons = [['remembered', 'icons/remembered.svg']].filter(([key]) => notes && notes[key])
     if (group && marked && (markedIndex === latest || icons.length)) {
       const mark = document.createElement('div')
       mark.className = 'ailabel'
-      if (markedIndex === latest) {
-        const text = document.createElement('span')
-        text.textContent = view.labels.aiLabel
-        mark.append(text)
-      }
+      if (markedIndex === latest) mark.append(aiText())
       // bot 这一轮问了谁、记下了什么：灰字右边两个小图标，停上去看（只有用到了才挂）
       for (const [key, src] of icons) {
         const icon = document.createElement('img')
@@ -478,12 +440,21 @@ function renderFlow() {
     if (block.kind === 'user' || block.kind === 'steer') {
       close()
       if (block.day) el.append(dayEl(block.day)) // 每天第一句上面一条细线写哪天
-      el.append(blockEl(block))
+      const node = blockEl(block)
+      // 最新一条是一封信（或定时任务那一期）、后面什么都没挂：AI 生成的标识挂在它下面
+      if (index === latest && (block.from || block.routine)) {
+        const mark = document.createElement('div')
+        mark.className = 'ailabel'
+        mark.append(aiText())
+        node.append(mark)
+      }
+      el.append(node)
       continue
     }
+    if (fresh.has(index)) close() // 新起一段：上一段收掉，招呼不接在上一条回答后头
     if (!group) {
       group = document.createElement('div')
-      group.className = 'them'
+      group.className = fresh.has(index) ? 'them fresh' : 'them'
       const body = document.createElement('div')
       body.className = 'tbody'
       // 0.4 那种任务：它说的话前面一个小岛头像；伙伴的头像在左边那一排，对话里不再挂
@@ -495,7 +466,7 @@ function renderFlow() {
       group.append(body)
       el.append(group)
     }
-    if (marks.has(index)) { marked = true; markedRound = block.round; markedIndex = index }
+    if (marks.has(index) || mails.has(index)) { marked = true; markedRound = block.round; markedIndex = index }
     group.lastChild.append(blockEl(block))
   }
   close()
@@ -580,6 +551,7 @@ const panelHeight = () => innerHeight - SHADOW_TOP - SHADOW_BOTTOM
 // 只在真有东西要倒数的时候才开，页面藏起来也停）
 const tick = createTick({ flow: els.flow, hidden: () => document.visibilityState === 'hidden' })
 
+const stopGuard = createStopGuard()
 function render(next) {
   const first = !view
   // 同一个视图不重画：重画会把按钮换掉，鼠标点下去就落空
@@ -639,8 +611,10 @@ function render(next) {
   syncSendStop()
   // 要回话的、带了文件的画面自动展开；没内容也不在打字的收回去
   if (view.input.focus && (!wasFocus || first)) setInputOpen(true, true)
-  else if (!els.input.value.trim() && document.activeElement !== els.input) setInputOpen(false)
+  else if (isBlank(els.input.value) && document.activeElement !== els.input) setInputOpen(false)
   renderFlow()
+  // 刚发出去的那句：主进程收下了（对话里多了一句）才清输入框、收起胶囊
+  if (sender.confirm()) { setInputOpen(false); syncSendStop() }
   // 有没有东西要倒数：有就开秒表，没有就停（空闲时页面上一个表都不留）
   tick.sync()
 }
@@ -650,25 +624,27 @@ function render(next) {
 // 发送钮灰着：现在的模型看不了图、这几份还没发出去（回车也发不出去，trySend 认 input.canSend）；
 // 或者没打字、也没挂文件（原来点了没反应，钮也不灰）
 function syncSendStop() {
-  const stopping = Boolean(view) && view.phase === 'working' && !els.input.value.trim()
+  // 刚交出去还没被收下的那句不算用户新打的字（不然「停下」键不露出来）
+  const mine = sender.pending()
+  const stopping = Boolean(view) && view.phase === 'working' && (isBlank(els.input.value) || els.input.value.trim() === mine)
   els.stop.hidden = !stopping
   els.send.hidden = stopping
+  // 停止钮刚露出来那半秒不认点击（双击「发送」的第二下就落在这儿）
+  stopping ? stopGuard.shown() : stopGuard.hidden()
   if (!view) return
-  els.send.disabled = view.input.button === 'send' && (view.input.canSend === false || (!els.input.value.trim() && !view.tags.length))
+  els.send.disabled = view.input.button === 'send' && (view.input.canSend === false || (isBlank(els.input.value) && !view.tags.length))
 }
 
 function trySend() {
   if (!view || !view.input.canSend) return
   // 只挂了文件、没打字：替用户说一句「看看这些文件」发出去
-  const text = els.input.value.trim() ? els.input.value : view.phase === 'working' ? '' : view.tags.length ? view.labels.filesOnly : ''
+  const text = isBlank(els.input.value) ? view.phase === 'working' ? '' : view.tags.length ? view.labels.filesOnly : '' : els.input.value
   if (!text) return
   // 干活中发出去的是插进去的那一句，不干活时是新的一轮
   forceBottom = true // 发完滚到底，别跳顶
-  act({ type: view.phase === 'working' ? 'steer' : 'send', text })
-  els.input.value = ''
-  drafts.save()
+  // 交出去了：输入框先不清，等主进程收下了这句再清（收不下就留着，./send.mjs）
+  if (!sender.send(text, view.phase === 'working' ? 'steer' : 'send')) return
   syncSendStop()
-  setInputOpen(false) // 发完收回胶囊
 }
 
 function hideDrop() {
@@ -708,7 +684,7 @@ function bind() {
   // 失焦且没内容才收回；切到别的程序（整个窗口失焦）不算「点了外面」
   els.input.addEventListener('blur', () => {
     if (!document.hasFocus()) return
-    if (inputOpen && !els.input.value.trim()) setInputOpen(false)
+    if (inputOpen && isBlank(els.input.value)) setInputOpen(false)
   })
   addEventListener('pointerdown', (event) => {
     // 点胶囊自己不算「点外面」：下拉的开关交给胶囊的点击处理
@@ -726,7 +702,7 @@ function bind() {
       history: historyView.isOpen() || historyView.isPageOpen(),
       tag: !els.tagmenu.hidden,
       inputOpen,
-      inputEmpty: !els.input.value.trim(),
+      inputEmpty: isBlank(els.input.value),
     })
     if (what === 'history') { historyView.onEscape(); return }
     if (what === 'tag') { els.tagmenu.hidden = true; return }
@@ -747,6 +723,7 @@ function bind() {
   })
   els.stop.addEventListener('click', () => {
     if (!view) return
+    if (!stopGuard.canStop()) return // 停止钮刚露出来那半秒不认（双击发送的第二下会落到这儿）
     act({ type: 'stop' })
   })
   // 到底了就贴底；只有真往上滚了（用户翻看）才松开。对话区自己变矮时，程序滚到底的那次 scroll 晚一帧到，
@@ -830,6 +807,6 @@ if (bridge) {
   // 有壳才有收起状态：壳说一声才垂下来
   panel.classList.add('closed')
   bridge.onView((next) => render(next))
-  bridge.onAnim((kind) => playAnim(kind))
+  bridge.onAnim((kind) => panelAnim.play(kind))
   bridge.ready().then((first) => { if (first) render(first) }).catch(() => {})
 }

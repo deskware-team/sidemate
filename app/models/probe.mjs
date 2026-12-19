@@ -20,7 +20,12 @@ const FAIL = {
   https: { code: 'Si105' },
   redirect: { code: 'Si106' },
   other: { code: 'Si901', stop: 'stops.probeFailed' },
+  // 回了 200 但正文不是聊天回复（截断、空的、网页、形状对不上协议）：码借干活时「回来的东西坏了」那个
+  reply: { code: 'Si305', stop: 'stops.probeReply' },
 }
+
+// 回包不是聊天回复时 raw 里留多少字（整张网页不往详情里塞）
+const REPLY_RAW_MAX = 500
 
 // 模型列表没拉到：不算测不通，但要告诉用户手动加模型
 const NO_MODEL_CODE = 'Si108'
@@ -47,13 +52,44 @@ function codeOf(status, kind) {
 function fail(kind, raw = '', status = 0) {
   const one = FAIL[kind] || FAIL.other
   const code = codeOf(status, kind)
+  const text = String(raw ?? '').replace(/\s+/g, ' ').trim()
+  // 回包不是聊天回复：那一行不接原文（网页里的中文不是服务商的话），原文截一截留在 raw
+  const reply = kind === 'reply'
   return {
     ok: false,
     kind,
     code,
-    raw: String(raw ?? '').replace(/\s+/g, ' ').trim(),
-    message: errorLine(stopKeyOf(code, one.stop), code, humanRaw(raw)),
+    raw: reply ? Array.from(text).slice(0, REPLY_RAW_MAX).join('') : text,
+    message: errorLine(stopKeyOf(code, one.stop), code, reply ? '' : humanRaw(raw)),
   }
+}
+
+// 读正文也受同一个超时管：真 fetch 会把信号带到正文，假的 / 不守规矩的不一定，这里自己再盯一道
+function readBody(response, signal) {
+  const body = Promise.resolve().then(() => response.text())
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason ?? new Error('timeout'))
+    if (signal.aborted) return stop()
+    signal.addEventListener('abort', stop, { once: true })
+    const done = (fn) => (value) => { signal.removeEventListener('abort', stop); fn(value) }
+    body.then(done(resolve), done(reject))
+  })
+}
+
+// 2xx 的正文是不是一次聊天回复：null 是，'error' 是 JSON 但带着错误对象，'shape' 是别的（截断、空、网页、协议对不上）
+export function replyProblem(bodyText, isAnthropic) {
+  let payload
+  try {
+    payload = JSON.parse(bodyText)
+  } catch {
+    return 'shape'
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return 'shape'
+  if (payload.error || payload.type === 'error') return 'error'
+  if (isAnthropic) return Array.isArray(payload.content) || payload.type === 'message' ? null : 'shape'
+  const first = Array.isArray(payload.choices) ? payload.choices[0] : null
+  if (!first || typeof first !== 'object') return 'shape'
+  return first.message || first.delta || typeof first.text === 'string' ? null : 'shape'
 }
 
 // 发请求前就看得出的毛病：只有一句人话，没有码（不是服务商回的，也不算连不上）
@@ -175,14 +211,15 @@ export async function probeEndpoint({ protocol, baseUrl, key, model, fetchImpl =
   let listed = false
   let models = []
   try {
+    const signal = AbortSignal.timeout(timeoutMs)
     const response = await fetchImpl(listUrl, {
       method: 'GET',
       // 不跟着跳转走：跟着走就可能把钥匙发到别的地方去。跳了也不算数，只记下来
       redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
       headers,
     })
-    if (response.status === 401 || response.status === 403) return fail('key', scrub(await response.text().catch(() => '')), response.status)
+    if (response.status === 401 || response.status === 403) return fail('key', scrub(await readBody(response, signal).catch(() => '')), response.status)
     if (response.status >= 300 && response.status < 400) {
       // 跳到 https 去了要说明白；别的跳转当地址不对
       const kind = redirectKind(listUrl, headerOf(response, 'location'))
@@ -190,7 +227,7 @@ export async function probeEndpoint({ protocol, baseUrl, key, model, fetchImpl =
       return fail('redirect')
     }
     if (response.ok) {
-      const bodyText = await response.text()
+      const bodyText = await readBody(response, signal)
       const parsed = parseModels(bodyText)
       if (parsed && parsed.length > 0) {
         listed = true
@@ -215,11 +252,13 @@ export async function probeEndpoint({ protocol, baseUrl, key, model, fetchImpl =
     }
   }
   try {
+    // 头和正文共用这一个超时：回了 200 头、正文迟迟不来，到点也算没测通
+    const signal = AbortSignal.timeout(timeoutMs)
     const response = await fetchImpl(chatUrl, {
       method: 'POST',
       // 同样不跟着跳转走，理由一样
       redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
       headers: { ...headers, 'content-type': 'application/json' },
       body: JSON.stringify({
         model: useModel,
@@ -233,8 +272,16 @@ export async function probeEndpoint({ protocol, baseUrl, key, model, fetchImpl =
       if (kind === 'https') return fail('https')
       return fail('redirect')
     }
-    if (response.ok) return { ok: true, listed, models, message: t('common.probeOk') }
-    const bodyText = await response.text().catch(() => '')
+    if (response.ok) {
+      // 只收到 200 头不算通：正文要在超时内读完，而且得是所选协议的一次聊天回复。
+      // 读正文超时、半路断了走下面的 catch，跟连不上一样说
+      const bodyText = await readBody(response, signal)
+      const problem = replyProblem(bodyText, isAnthropic)
+      if (!problem) return { ok: true, listed, models, message: t('common.probeOk') }
+      // 正文是带错误对象的 JSON：照「测试失败」+ 服务商原话；别的说回包不是聊天回复
+      return fail(problem === 'error' ? 'other' : 'reply', scrub(bodyText), response.status)
+    }
+    const bodyText = await readBody(response, signal).catch(() => '')
     return fail(classify(response.status), scrub(bodyText), response.status)
   } catch {
     return fail('network')

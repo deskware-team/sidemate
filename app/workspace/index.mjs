@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { appRoot, appPaths, taskFolderName, taskLayout } from '../paths.mjs'
 import { BOT_OWN, ROUTINE_OUT, WORK_DIR, botIdOf, botWorkDir } from '../bots/index.mjs'
@@ -10,16 +10,15 @@ import { BOT_OWN, ROUTINE_OUT, WORK_DIR, botIdOf, botWorkDir } from '../bots/ind
 // 顺序：prepareTask → 驱动层起进程 → 收场（成品留在任务文件夹根目录）。用户收完再 clearWorkspace。
 // 清目录逐个删。dsh 改过权限以后，一次删一整棵会报成功，其实还在。
 
-// 图片（贴的截图、拖进来的图）也算材料：拷进工作区给能看图的模型用
-export const MATERIAL_EXTENSIONS = Object.freeze(['.docx', '.xlsx', '.pptx', '.pdf', '.csv', '.md', '.txt', '.png', '.jpg', '.jpeg', '.webp'])
-// 上限：一个文件 32 MiB，一次任务合计 128 MiB；超过的不拷。
-export const MAX_FILE_BYTES = 32 * 1024 * 1024
-export const MAX_TOTAL_BYTES = 128 * 1024 * 1024
-
-const EXTENSIONS = new Set(MATERIAL_EXTENSIONS)
+// 常见的材料类型（预览窗左栏认哪些算材料）。拷进工作区不看这个（12-15 起什么类型、多大都照拷，交给模型自己的工具读）
+// 老格式（.doc .wps .xls .ppt）模型自己用 office_convert 转成新格式再读
+export const MATERIAL_EXTENSIONS = Object.freeze(['.docx', '.xlsx', '.pptx', '.pdf', '.csv', '.md', '.txt', '.doc', '.wps', '.xls', '.ppt', '.png', '.jpg', '.jpeg', '.webp'])
 
 // 用户拖进来 / 贴进来的文件副本放这个文件夹里（任务文件夹的 received\）
 export const RECEIVED_NAME = 'received'
+// 没收下的那几份记在任务文件夹的 .sidemate 里：重启以后还认得，
+// 以前轮次跳过的（太大、坏图、类型不认）不再自动重试，也不跟着下一句不相干的话走
+const SKIPPED_NAME = 'skipped.json'
 // Word / WPS 开着文档时的临时文件：~$ 开头、.~ 开头。收产出时也不认它们
 const LOCKED_CODES = new Set(['EBUSY', 'EPERM', 'EACCES'])
 
@@ -63,13 +62,6 @@ function isRealDir(path) {
   }
 }
 
-function limitsOf(input) {
-  return {
-    maxFileBytes: input.maxFileBytes ?? MAX_FILE_BYTES,
-    maxTotalBytes: input.maxTotalBytes ?? MAX_TOTAL_BYTES,
-  }
-}
-
 function taskDir(root, now, random) {
   const parent = appPaths(root).tasks
   mkdirSync(parent, { recursive: true })
@@ -93,7 +85,45 @@ function sourceList(kind, paths) {
   return paths
 }
 
-function judge(path, limits) {
+// 原件现在什么样（大小 + 修改时间）：靠它认出「这份还是原来那份」
+function stampOf(path) {
+  try {
+    const st = lstatSync(path)
+    return `${st.size}:${st.mtimeMs}`
+  } catch {
+    return ''
+  }
+}
+
+// 记着的那些没收下的（重启以后也认得）
+export function loadSkipped(workspace) {
+  const target = String(workspace ?? '')
+  if (!target) return []
+  try {
+    const list = JSON.parse(readFileSync(join(taskLayout(resolve(target)).process, SKIPPED_NAME), 'utf8'))
+    return (Array.isArray(list) ? list : []).filter((one) => one && typeof one.path === 'string' && one.path)
+  } catch {
+    return []
+  }
+}
+
+// 记下这一批没收下的（跟以前记的合在一起：同一份只留一条）。
+// 被别的程序占着的不记：那次不算，用户再拖照样试。
+export function rememberSkipped(workspace, list) {
+  const target = resolve(workspace ?? '')
+  if (!target) return
+  const items = (Array.isArray(list) ? list : []).filter((one) => one && typeof one.path === 'string' && one.path && one.reason !== 'unreadable' && one.reason !== 'subfolder')
+  if (!items.length) return
+  try {
+    const dir = taskLayout(target).process
+    mkdirSync(dir, { recursive: true })
+    const map = new Map(loadSkipped(target).map((one) => [resolve(one.path), one]))
+    for (const one of items) map.set(resolve(one.path), { path: one.path, reason: one.reason, stamp: stampOf(one.path) })
+    writeFileSync(join(dir, SKIPPED_NAME), `${JSON.stringify([...map.values()])}\n`, 'utf8')
+  } catch { /* 记不上就算了，不挡干活 */ }
+}
+
+function judge(path) {
   let st
   try {
     st = lstatSync(path)
@@ -107,9 +137,34 @@ function judge(path, limits) {
   if (name.toLowerCase() === '.env') return { take: 'skip', reason: 'env-file' }
   // Word / WPS 开着文档时的临时文件（~$开头、.~开头）：不拷
   if (name.startsWith('~') || name.startsWith('.~')) return { take: 'skip', reason: 'temp-file' }
-  if (!EXTENSIONS.has(extname(name).toLowerCase())) return { take: 'skip', reason: 'wrong-type' }
-  if (st.size > limits.maxFileBytes) return { take: 'skip', reason: 'too-big' }
-  return { take: 'copy', size: st.size }
+  // 12-15 审：不做输入限制（照 dsh / OpenClaw），什么类型、多大、坏图大图都照拷，读不读得了交给模型自己的工具
+  // stamp：拷进去那会儿原件的样子（大小 + 修改时间），以后靠它认出「这份改过了」
+  return { take: 'copy', size: st.size, stamp: `${st.size}:${st.mtimeMs}` }
+}
+
+// 拖进来的文件夹里的子文件夹：整棵照拷（12-15 起不再只收第一层）。链接、临时文件、.env 不拷；拷不了的（被占着）记成 unreadable
+function copyTree(dir, dest, copied, skipped) {
+  mkdirSync(dest, { recursive: true })
+  let names = []
+  try { names = readdirSync(dir).sort((a, b) => a.localeCompare(b, 'zh')) } catch { skipped.push({ path: dir, reason: 'unreadable' }); return }
+  for (const name of names) {
+    const from = join(dir, name)
+    const decision = judge(from)
+    if (decision.take === 'skip') {
+      if (decision.reason === 'not-a-file' && decision.dir) copyTree(from, join(dest, name), copied, skipped)
+      else if (decision.reason !== 'temp-file') skipped.push({ path: from, reason: decision.reason })
+      continue
+    }
+    const to = join(dest, name)
+    try {
+      copyFileSync(from, to)
+    } catch (error) {
+      if (!LOCKED_CODES.has(String(error?.code || ''))) throw error
+      skipped.push({ path: from, reason: 'unreadable' })
+      continue
+    }
+    copied.push({ from, to, stamp: decision.stamp })
+  }
 }
 
 function uniqueName(dir, name) {
@@ -123,45 +178,27 @@ function uniqueName(dir, name) {
   throw new Error('too many files with the same name')
 }
 
-// 子文件夹里有几份文件（数到上限就停：掉线的网络盘、很深的目录别数太久）
-const COUNT_MAX = 1000
-function countFiles(dir) {
-  let count = 0
-  const stack = [dir]
-  while (stack.length && count < COUNT_MAX) {
-    const here = stack.pop()
-    let names = []
-    try { names = readdirSync(here, { withFileTypes: true }) } catch { continue }
-    for (const one of names) {
-      if (one.isSymbolicLink()) continue
-      if (one.isDirectory()) stack.push(join(here, one.name))
-      else if (one.isFile()) count += 1
-    }
-  }
-  return Math.min(count, COUNT_MAX)
-}
-
-function copyIn(entries, workspace, limits, reportDirs) {
+// targets：重新拷的那几份（原件改过了）指定放哪儿 —— 覆盖原来那份，名字不变（不变成「周报-2」）
+function copyIn(entries, workspace, targets = null) {
   const copied = []
   const skipped = []
-  let used = 0
   for (const path of entries) {
-    const decision = judge(path, limits)
+    const decision = judge(path)
     if (decision.take === 'skip') {
-      // 拖进来的文件夹只收第一层：子文件夹不拷，但记下里面有几份（原来连记都不记，模型说「共 15 份」）
-      if (!reportDirs && decision.reason === 'not-a-file') {
-        if (decision.dir) skipped.push({ path, reason: 'subfolder', count: countFiles(path) })
+      // 文件夹（拖进来的文件夹里的子文件夹、跟文件一起拖进来的文件夹）：整棵照拷，名字照旧（重名加 -2）。
+      // 记成一条（原件那个文件夹 → 拷进来的那个文件夹，dir: true）：小签、「拷过了没有」、去掉小签删副本都照这一条认，
+      // 交给模型的也是这个文件夹（它用自己的工具往里看）
+      if (decision.reason === 'not-a-file' && decision.dir) {
+        const to = (targets && targets.get(path)) || join(workspace, uniqueName(workspace, basename(path)))
+        const inner = []
+        copyTree(path, to, inner, skipped)
+        copied.push({ from: path, to, stamp: stampOf(path), dir: true, count: inner.length })
         continue
       }
-      skipped.push({ path, reason: decision.reason })
+      if (decision.reason !== 'temp-file') skipped.push({ path, reason: decision.reason })
       continue
     }
-    // 这一份不大，是前面几份加起来到顶了：跟单份太大说的不一样
-    if (used + decision.size > limits.maxTotalBytes) {
-      skipped.push({ path, reason: 'too-big', total: true })
-      continue
-    }
-    const to = join(workspace, uniqueName(workspace, basename(path)))
+    const to = (targets && targets.get(path)) || join(workspace, uniqueName(workspace, basename(path)))
     try {
       copyFileSync(path, to)
     } catch (error) {
@@ -170,22 +207,23 @@ function copyIn(entries, workspace, limits, reportDirs) {
       skipped.push({ path, reason: 'unreadable' })
       continue
     }
-    used += decision.size
-    copied.push({ from: path, to })
+    copied.push({ from: path, to, stamp: decision.stamp })
   }
   return { copied, skipped }
 }
 
 // 中途加材料（接着说时贴的图、贴的长文字）：拷进已经在用的工作区，
-// 跟开工那一遍同一套规矩：wrong-type、too-big、link 都跟 prepareTask 一样处理。
-export function copyMaterials({ workspace, paths } = {}) {
+// 跟开工那一遍同一套规矩（什么都照拷，链接、临时文件、.env 不拷）。
+export function copyMaterials({ workspace, paths, targets } = {}) {
   const target = resolve(workspace ?? '')
   if (!target) throw new Error('no workspace yet')
   const list = (Array.isArray(paths) ? paths : []).filter((path) => typeof path === 'string' && path).map((path) => resolve(path))
   // 用户给的文件副本都放 received\：跟成品（根目录）分开，算产出时也不把它们当产出
   const received = taskLayout(target).received
   mkdirSync(received, { recursive: true })
-  return copyIn(list, received, limitsOf({}), false)
+  const brought = copyIn(list, received, targets instanceof Map ? targets : null)
+  rememberSkipped(target, brought.skipped)
+  return brought
 }
 
 // 桌伴自己查出来的：不能在原件所在的文件夹里干活。正常走不到这里，真走到了算没归上类的（Si901）
@@ -204,11 +242,11 @@ export function prepareTask(input = {}) {
   if (!isDeskWorkspace(workspace, root)) throw originalsFolderError()
   if (sourceDir && resolve(sourceDir) === resolve(workspace)) throw originalsFolderError()
   mkdirSync(workspace, { recursive: true })
-  const reportDirs = kind === 'files'
   // 用户拖进来的文件：副本拷进任务文件夹里的 received\
   const received = taskLayout(workspace).received
   mkdirSync(received, { recursive: true })
-  const brought = copyIn(sourceList(kind, paths), received, limitsOf(input), reportDirs)
+  const brought = copyIn(sourceList(kind, paths), received)
+  rememberSkipped(workspace, brought.skipped)
   return {
     kind,
     workspace,
@@ -219,20 +257,23 @@ export function prepareTask(input = {}) {
 }
 
 // 一个 bot 的一轮（0.5 起）：工作区就是这个 bot 的文件夹，不另建；拖进来的照旧拷进它的 received\，留在资料里。
-// 跟 prepareTask 同一套规矩（wrong-type、too-big、link、子文件夹只数不拷）
+// 跟 prepareTask 同一套规矩（什么都照拷、子文件夹整棵拷；链接、临时文件、.env 不拷）
 export function prepareBot(input = {}) {
   const root = resolve(input.root ?? appRoot())
   // 在 bot 的 files\ 里干（界面上叫「资料」）：成品、拖进来的材料都在这里；bot 自己的规矩、记忆在上一层，不跟成品混
   const workspace = botWorkDir(root, input.botId)
   const paths = (input.paths ?? []).map((path) => resolve(path))
-  const kind = classify(paths)
-  const sourceDir = kind === 'folder' ? paths[0] : undefined
-  if (sourceDir && resolve(sourceDir) === resolve(workspace)) throw originalsFolderError()
+  // 拖进来的文件夹一律整棵拷成 received\<文件夹名>\，只拖一个也不拆开（12-15 x7b）：
+  // bot 的 received 是这段对话一直共用的，拆开了伙伴不知道是哪个文件夹的，份数也数错
+  // 拖的正是这个 bot 的资料或它上面几层：拷进自己里面没完没了，照旧当「在原件的文件夹里干活」
+  const own = resolve(workspace)
+  if (paths.some((path) => isRealDir(path) && !relative(path, own).startsWith('..') && !isAbsolute(relative(path, own)))) throw originalsFolderError()
   mkdirSync(workspace, { recursive: true })
   const received = taskLayout(workspace).received
   mkdirSync(received, { recursive: true })
-  const brought = copyIn(sourceList(kind, paths), received, limitsOf(input), kind === 'files')
-  return { kind, workspace, sourceDir, ...brought, snapshot: snapshotWorkspace(workspace) }
+  const brought = copyIn(paths, received)
+  rememberSkipped(workspace, brought.skipped)
+  return { kind: 'files', workspace, sourceDir: undefined, ...brought, snapshot: snapshotWorkspace(workspace) }
 }
 
 // 走一遍目录里的文件：点开头的、锁文件、快捷方式都不算。

@@ -36,7 +36,6 @@ function harness() {
   const runner = createRunner({
     root: () => join(root, '桌伴'),
     model: () => ({ ok: true, apiKey: 'k', env: {}, patchTexts: [], model: { value: 'm', effort: null }, vendor: 'v', free: false }),
-    extensions: ['.docx', '.md', '.txt', '.pdf'],
     log: () => {},
     onPet: () => {},
     onRecent: () => {},
@@ -125,13 +124,18 @@ test('停下时已经写出来的半成品：出一张「没做完」的卡；�
   assert.deepEqual(cards.map((one) => [one.path, one.kind, one.label]), [[half, 'partial', t('output.partial')]])
   assert.equal(t('output.partial'), '没做完')
   assert.notEqual(before, half)
-  // 继续：做完了，模型没调 present，dsh 报这一轮动过这份
+  // 停下那一行只给「重试」（12-15 审），点「继续」照样能接着做（横幅那头的「继续」走的是同一个动作）
+  const stopNote = h.runner.view().blocks.find((one) => one.kind === 'note' && one.text === t('St607'))
+  assert.deepEqual(stopNote.buttons.map((one) => one.label), [t('output.retry')])
+  // 继续：做完了，模型没调 present，dsh 报这一轮动过这份。点「继续」对话里不出「继续」气泡（hidden），卡挂在模型回的那句后面
   h.runner.act({ type: 'continue' })
   await until(() => h.seen.runs.length === 2)
   writeFileSync(half, '做完的表')
+  h.seen.handles[1].emit({ type: 'reply', taskId: h.seen.runs[1].taskId, at: 2, text: '表做完了' })
   h.seen.handles[1].emit({ type: 'artifact', path: half, name: '2026年1-11月新能源车企销量对比.xlsx' })
   h.seen.handles[1].finish()
   await until(() => h.runner.view().phase === 'done')
+  assert.equal(h.runner.view().blocks.some((one) => one.kind === 'user' && one.text === t('input.continueLabel')), false, '不出「继续」气泡')
   cards = h.runner.view().blocks.filter((one) => one.kind === 'card').map((one) => one.card)
   assert.deepEqual(cards.map((one) => [one.round, one.kind]), [[1, 'partial'], [2, 'made']])
   assert.equal(cards[1].label, t('output.made'))
@@ -262,6 +266,8 @@ test('停下时的半成品也留一版：接着做完覆盖了，「没做完�
   h.runner.act({ type: 'continue' })
   await until(() => h.seen.runs.length === 2)
   writeFileSync(half, '整份')
+  // 点「继续」不出「继续」气泡：这一轮的卡挂在模型回的那句后面
+  h.seen.handles[1].emit({ type: 'reply', taskId: h.seen.runs[1].taskId, at: 2, text: '做完了' })
   h.seen.handles[1].emit({ type: 'artifact', path: half, name: '销量对比.xlsx' })
   h.seen.handles[1].finish()
   await until(() => h.runner.view().phase === 'done')

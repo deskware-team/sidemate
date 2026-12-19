@@ -55,7 +55,10 @@ export function resolveModel({ choice, files, keyring } = {}) {
   const catalog = loadCatalog(files?.catalog)
   const fallback = catalog.default && typeof catalog.default === 'object' ? catalog.default : {}
 
-  const entryId = choice?.entry ?? fallback.entry
+  // 清单里明写了「没有默认」（没有一条能接住的线路，见 catalog.mjs 的 fallbackDefault）的，
+  // 跟「默认是 DeepSeek、但没填密钥」一样处理：任务窗说「密钥未填写」；
+  // 用过桌伴通行证的在 app/task/pass-out.mjs 换成「通行证退出了」。
+  const entryId = choice?.entry || fallback.entry || 'deepseek'
   const entry = findEntry(catalog, entryId)
   if (!entry) return missing()
 
@@ -72,6 +75,9 @@ export function resolveModel({ choice, files, keyring } = {}) {
   if (entry.kind === 'deepseek') {
     if (keyBroken(keyring, 'deepseek')) return refuse('key', 'Si101', 'keyBroken')
     if (!readDeepseekKey(keyring)) return refuse('key', 'Si101', 'noKey', { vendor: entry.name || 'DeepSeek' })
+    // 清单明写了「没有默认」（退出通行证时一条能接住的都没有），DeepSeek 这把钥匙最后一次测试又没通：
+    // 不拿它替用户发请求（x6c P2：退出通行证后照样拿没测通的假密钥发了，回 401），跟没填密钥一样说（用过通行证的说通行证退出了）
+    if (!choice?.entry && fallback.entry === '' && entry.lastTest === 'failed') return refuse('key', 'Si101', 'noKey', { vendor: entry.name || 'DeepSeek' })
   }
 
   if (entry.kind === 'custom') {

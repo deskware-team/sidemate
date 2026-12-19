@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import {
   choiceValue,
+  COMPACT_CAP_TOKENS,
+  COMPACT_RETAIN_TOKENS,
   hasChoice,
   noDeepseekYaml,
   pickEffort,
@@ -114,10 +116,85 @@ test('自定义条目的路线字段', () => {
   assert.ok(yaml.includes('input: ["text", "image"]'), '看图的模型写 text 和 image')
 })
 
+// 从生成的路线配置里捡出某条线路的压缩门槛（compaction-basic 那段里的 modelPolicies）
+function policyOf(yaml, provider) {
+  const block = String(yaml).split('- id: compaction-basic')[1] || ''
+  const out = []
+  let cur = null
+  for (const line of block.split('\n')) {
+    const p = line.match(/^\s+- provider: "(.+)"$/)
+    if (p) {
+      cur = { provider: p[1] }
+      out.push(cur)
+      continue
+    }
+    for (const [key, re] of [['model', /^\s+model: "(.+)"$/], ['thresholdRatio', /^\s+thresholdRatio: (.+)$/], ['retainTokens', /^\s+retainTokens: (.+)$/], ['headroomTokens', /^\s+headroomTokens: (.+)$/]]) {
+      const hit = line.match(re)
+      if (hit && cur) {
+        cur[key] = key === 'model' ? hit[1] : Number(hit[1])
+        break
+      }
+    }
+  }
+  return out.find((one) => one.provider === provider) || null
+}
+
 test('DeepSeek 条目不进 pi-ai 路线', () => {
   const yaml = routesYaml(sampleCatalog())
-  assert.ok(!yaml.includes('deepseek-official'), 'DeepSeek 走内置路线，不写进 pi-ai')
+  assert.ok(!yaml.includes('      deepseek-official:'), 'DeepSeek 走内置路线，不写进 pi-ai')
   assert.ok(!yaml.includes('api.deepseek.com'), 'DeepSeek 的地址不能出现')
+})
+
+test('压缩门槛按真用量写比例：dsh 拿服务端报的真用量跟门槛比', () => {
+  const yaml = routesYaml(sampleCatalog())
+  // DeepSeek 官方线路不走 pi-ai，但压缩门槛照样要写：provider 用它在 dsh 里的路线名，窗口用 dsh 内置目录里那个（1048576）
+  assert.ok(yaml.includes('      - provider: "deepseek-official"'))
+  assert.ok(yaml.includes('        model: "deepseek-flash"'))
+  // dsh 的 measurement.totalTokens 以服务端报的真用量为锚，门槛就按真用量写比例：20 万 ÷ 1048576
+  assert.ok(yaml.includes('        thresholdRatio: 0.19073486328125'), '20 万 ÷ 1048576')
+  assert.ok(yaml.includes('        retainTokens: 20000'), '尾巴按 dsh 的估法单位写死 2 万')
+  // 通行证那条也是 1M 窗口（清单里写着的）：20 万 ÷ 1M = 0.2
+  const pass = {
+    version: 1,
+    entries: [{
+      id: 'sidepass', kind: 'custom', pass: true, name: '桌伴通行证', protocol: 'anthropic', baseUrl: 'https://api.deskware.cn',
+      models: [{ id: 'deepseek-flash', contextWindow: 1_000_000, maxTokens: 64_000 }],
+    }],
+  }
+  const passYaml = routesYaml(pass)
+  assert.ok(passYaml.includes('      - provider: "sidepass"'))
+  assert.ok(passYaml.includes('        thresholdRatio: 0.2'))
+  // 窗口特别大的：门槛还是真用量 20 万，比例小一些
+  const wide = routesYaml({
+    version: 1,
+    entries: [{ id: 'c-wide', kind: 'custom', name: '宽窗', protocol: 'openai', baseUrl: 'https://wide.example/v1', models: [{ id: 'm1', contextWindow: 2_000_000 }] }],
+  })
+  assert.ok(wide.includes('thresholdRatio: 0.1'))
+  assert.ok(wide.includes('retainTokens: 20000'), '保留数小于门槛，dsh 才肯加载')
+})
+
+test('桌伴通行证那条线路：门槛是真用量 20 万，压完的尾巴远低于门槛', () => {
+  const pass = {
+    version: 1,
+    entries: [{
+      id: 'sidepass', kind: 'custom', pass: true, name: '桌伴通行证', protocol: 'anthropic', baseUrl: 'https://api.deskware.cn',
+      models: [{ id: 'deepseek-flash', contextWindow: 1_000_000, maxTokens: 64_000 }],
+    }],
+  }
+  const policy = policyOf(routesYaml(pass), 'sidepass')
+  assert.ok(policy, '通行证那条要有门槛策略')
+  assert.equal(policy.model, 'deepseek-flash')
+  // 门槛比的是真用量（服务端报的那个词元数），所以比例直接是 20 万 ÷ 窗口，不折算
+  assert.equal(policy.thresholdRatio, 0.2)
+  const threshold = policy.thresholdRatio * 1_000_000
+  assert.equal(Math.round(threshold), COMPACT_CAP_TOKENS)
+  // 上一轮真用量 9.5 万不压、21 万压（0.5.2 复测里 8 万就压是改过头了）
+  assert.ok(95_682 < threshold, '9.5 万还没到门槛')
+  assert.ok(210_000 >= threshold, '21 万到门槛了')
+  // 尾巴按 dsh 的估法单位（4 个字符 1 个词元）写死：中文约合真 5 万，压完加上系统提示远低于门槛
+  assert.equal(policy.retainTokens, COMPACT_RETAIN_TOKENS)
+  assert.ok(policy.retainTokens < threshold, '保留数必须小于门槛，dsh 才肯加载')
+  assert.ok(policy.retainTokens * 2.5 + 22_000 < threshold, '压完（系统提示 + 摘要 + 尾巴）还在门槛下面，下一轮不会连着压')
 })
 
 test('名字里的冒号和 # 被引起来', () => {
@@ -148,7 +225,9 @@ test('没写容量的模型按 1M/128K 写明', () => {
   const yaml = routesYaml(plain)
   assert.ok(yaml.includes('contextWindow: 1000000'), '没写窗口的按 1M 写')
   assert.ok(yaml.includes('maxTokens: 128000'), '没写上限的按 128K 写')
-  assert.ok(!yaml.includes('- id: compaction-basic'), '1M 的窗口用不着另配余量')
+  // 1M 的窗口用不着另配余量，但门槛要压到固定数：按窗口换算成比例写
+  assert.ok(yaml.includes('- id: compaction-basic'), '1M 的窗口要压门槛')
+  assert.ok(yaml.includes('thresholdRatio: 0.2'), '20 万 ÷ 1M = 0.2（门槛比的是真用量，不折算）')
 })
 
 test('窗口小的线路单独给压缩留余量', () => {
@@ -168,9 +247,16 @@ test('窗口小的线路单独给压缩留余量', () => {
   assert.ok(yaml.includes('      - provider: "c-small"'))
   assert.ok(yaml.includes('        model: "m1"'))
   assert.ok(yaml.includes('        headroomTokens: 7168'), '余量按剩下的一成算')
-  // 窗口大的不用另配：dsh 默认的 65536 够用
+  // 窗口小的也写门槛：dsh 默认按窗口的 0.8 比真用量，不写门槛的话真用量要到窗口才压（早就是超了）
+  assert.ok(yaml.includes('        thresholdRatio: 0.79998779296875'), '窗口的八成（真用量）')
+  // 尾巴按 dsh 的估法单位写死 2 万，但必须小于门槛（小窗口的门槛只有两万出头）：按门槛的四分之一取小
+  assert.ok(yaml.includes('        retainTokens: 5376'), '尾巴取门槛的四分之一')
+  assert.ok(5376 < 32768 * 0.79998779296875, '保留数小于门槛，dsh 才肯加载')
+  // 窗口大的（0.8 倍窗口超过 20 万）：不配余量，但要压门槛
   const big = routesYaml(sampleCatalog())
-  assert.ok(!big.includes('- id: compaction-basic'), '窗口够大的不用另配')
+  assert.ok(big.includes('- id: compaction-basic'), '0.8 倍窗口超过固定数的要压门槛')
+  assert.ok(big.includes('        thresholdRatio: 0.762939453125'), '20 万 ÷ 262144 的比例')
+  assert.ok(!big.includes('headroomTokens'), '剩下的窗口够大，不配余量')
 })
 
 test('没有任何路线时写空 providers', () => {

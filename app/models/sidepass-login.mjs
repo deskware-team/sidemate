@@ -4,6 +4,7 @@
 
 import { fallbackDefault, loadCatalog, normalizeEntry, saveCatalog, setDefault } from './catalog.mjs'
 import { SIDEPASS_BASE_URL, SIDEPASS_ENTRY_ID, SIDEPASS_MODEL_ID, isSidepass, normalizeCode, sidepassEntry } from './sidepass.mjs'
+import { keyUsable } from './keys.mjs'
 
 const TIMEOUT_MS = 15_000
 
@@ -53,10 +54,19 @@ export function withSidepass(catalog, { name, keyring, makeDefault = 'if-none' }
   if (!(catalog.entries || []).some(isSidepass)) {
     next = { ...catalog, entries: [...catalog.entries.filter((one) => one?.id !== SIDEPASS_ENTRY_ID), normalizeEntry(sidepassEntry(name))] }
   }
-  const usableDefault = defaultUsable(next, keyring)
-  if (makeDefault === true || (makeDefault === 'if-none' && !usableDefault)) {
+  // 通行证接回默认：退出时默认是它（清单上记着 sidepassWasDefault），或者现在的默认用不了
+  // （没钥匙，或者最后一次测试没通）。不然用户退出以后换了自己的模型，登回来还停在那儿，
+  // 悄悄花用户自己的钱。
+  const takeBack = next.sidepassWasDefault === true || !defaultUsable(next, keyring)
+  if (makeDefault === true || (makeDefault === 'if-none' && takeBack)) {
     const picked = setDefault(next, { entry: SIDEPASS_ENTRY_ID, model: SIDEPASS_MODEL_ID, effort: null })
-    if (picked.ok) next = picked.catalog
+    if (picked.ok) {
+      next = picked.catalog
+      // 标记用过了就清掉：下次再退出、默认不是通行证的话不再抢
+      const { sidepassWasDefault, ...rest } = next
+      void sidepassWasDefault
+      next = rest
+    }
   }
   return next
 }
@@ -66,8 +76,10 @@ export function withSidepass(catalog, { name, keyring, makeDefault = 'if-none' }
 export function withoutSidepass(catalog, { keyring = null } = {}) {
   const next = { ...catalog, entries: (catalog.entries || []).filter((one) => !isSidepass(one)) }
   if (catalog.default?.entry === SIDEPASS_ENTRY_ID) {
-    const usable = (id) => { try { return keyring?.has?.(id) === true } catch { return false } }
-    next.default = fallbackDefault(next, usable)
+    // 记一个标记：默认是通行证退出去的，下次登回来通行证接回默认（见 withSidepass）
+    next.sidepassWasDefault = true
+    // 换到还能用的那条：有钥匙、读得出来、最后一次测试没通的（fallbackDefault 自己排掉 lastTest: 'failed'）
+    next.default = fallbackDefault(next, (id) => keyUsable(keyring, id))
   }
   return next
 }
@@ -82,13 +94,17 @@ export function saveSidepass({ files, keyring, key, name, makeDefault = 'if-none
   return { ok: true }
 }
 
-// 现在的默认模型能不能用：DeepSeek、自定义都要有钥匙（这里只管「还没有能用的」那种情况）
+// 现在的默认模型能不能用：DeepSeek、自定义都要有钥匙、而且读得出来；最后一次测试没通的也不算能用
+// （错密钥不能接住默认，见 catalog.mjs 的 fallbackDefault 同一个口径）。
+// 12-15 P0：原来只看 has，DeepSeek 的钥匙解不开（「密钥无效」）也算能用，登了通行证默认还停在 DeepSeek，
+// 点小岛又回到首次运行要登录，绕不出来
 function defaultUsable(catalog, keyring) {
   const id = catalog?.default?.entry
   if (!id) return false
   const entry = (catalog.entries || []).find((one) => one?.id === id)
   if (!entry) return false
-  try { return keyring?.has?.(id) === true } catch { return false }
+  if (entry.lastTest === 'failed') return false
+  return keyUsable(keyring, id)
 }
 
 // 退出：钥匙删掉、条目删掉；默认是它的话，默认交还给清单（下次读清单时按规则挑）

@@ -20,11 +20,6 @@ const here = dirname(fileURLToPath(import.meta.url))
 // 存不上：这一类只有这一句、这一个码（Si907）
 const SAVE_FAILED_LINE = errorLineText(t('stops.saveFailed'), 'Si907')
 
-// 技能开关和工具开关存在程序数据目录下的 ability.json，外部工具服务存在 mcp.json
-export const ABILITY_FILE_NAME = 'ability.json'
-// 外部工具服务（条目和测过的结果）所在的那个文件
-export const MCP_FILE_NAME = 'mcp.json'
-
 // 没有外部工具服务时列表里那一句话
 export const MCP_EMPTY_TEXT = t('abilities.mcpEmpty')
 
@@ -161,12 +156,15 @@ function mtimeOf(path) {
 }
 
 // 第二行字：写导入日期（导入时记了来处的，后面接上来自哪个文件夹或压缩包：同名的两个才分得清）
+// 伙伴替用户存的（partner）：写「伙伴存于 某天」
 export function skillNote(skill) {
   const one = skill && typeof skill === 'object' ? skill : {}
-  const at = importedAtText(mtimeOf(join(String(one.dir ?? ''), 'SKILL.md')))
+  const at = mtimeOf(join(String(one.dir ?? ''), 'SKILL.md'))
   const from = one.from && typeof one.from.name === 'string' && one.from.name !== '' ? one.from : null
-  if (!from) return at
-  return `${at}，${t(from.kind === 'zip' ? 'abilities.fromZip' : 'abilities.fromFolder', { name: from.name })}`
+  if (from && from.kind === 'partner') return t('abilities.partnerSaved', { date: skillDay(at) })
+  const day = importedAtText(at)
+  if (!from) return day
+  return `${day}，${t(from.kind === 'zip' ? 'abilities.fromZip' : 'abilities.fromFolder', { name: from.name })}`
 }
 
 // 技能列表每行（只有用户自己装的）：名字、第二行字、右边「删除」和开关
@@ -269,12 +267,20 @@ export function toolRows(tools, options = {}) {
     },
     // 检索电脑里的文件（0.5.1，app/files/find.mjs）：没有开关、没有第二行，右边「修改范围」点开小窗。
     // options.findScopes 是 [{ path, name }]（app/files/scopes.mjs 的 scopeRows）；不是 Windows 不摆这一行
-    ...(Array.isArray(options.findScopes) && (options.platform ?? process.platform) === 'win32' ? [findRow(builtin)] : []),
+    ...(Array.isArray(options.findScopes) && (options.platform ?? process.platform) === 'win32' ? [findRow(builtin, options.findScopes)] : []),
   ]
 }
 
-function findRow(badges) {
-  return { id: 'find', name: t('abilities.find'), badges, toggle: false, buttons: [{ id: 'find-edit', label: t('abilities.findEdit') }] }
+// 那一行的第二行：现在在哪几个地方找（最多三个都写出来，超过三个写前两个加总数；一个都没有就说找不了）
+function findRow(badges, scopes) {
+  const list = (Array.isArray(scopes) ? scopes : []).filter(Boolean)
+  const names = list.map((one) => String(one.name ?? '')).filter(Boolean)
+  const note = !names.length
+    ? t('abilities.findNoScope')
+    : names.length <= 3
+      ? t('abilities.findWhere', { list: names.join('、') })
+      : t('abilities.findWhereMore', { first: names.slice(0, 2).join('、'), count: names.length })
+  return { id: 'find', name: t('abilities.find'), badges, toggle: false, note, buttons: [{ id: 'find-edit', label: t('abilities.findEdit') }] }
 }
 const TOOLS_STATUS = { deepseek: 'abilities.searchByDeepseek', sidepass: 'abilities.searchByPass' }
 

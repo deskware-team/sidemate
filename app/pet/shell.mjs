@@ -9,7 +9,7 @@ import { appendFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { bubbleOf, elapsedText } from './bubble.mjs'
+import { bubbleOf, createSayer, elapsedText } from './bubble.mjs'
 import { cubicBezier } from './ease.mjs'
 import { createPetMenu, petMenuItems, trayMenuTemplate } from './menu.mjs'
 import { createMenuView } from './menu/shell.mjs'
@@ -34,7 +34,8 @@ import { BASE, visibleStripHeight } from './layout.mjs'
 import { currentDisplay, onDisplay } from '../main/display.mjs'
 import { menuOpen } from '../main/menu-state.mjs'
 import { stack } from '../main/stack.mjs'
-import { dataPaths, ensureDataDir } from '../paths.mjs'
+import { appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
+import { getBot, readCurrent } from '../bots/index.mjs'
 import { t } from '../copy/copy.mjs'
 import { iconPath } from '../assets/icon.mjs'
 import { startTestHook } from './test-hook.mjs'
@@ -75,6 +76,11 @@ let tempTop = false
 let stopScaleWatch = () => {}
 // 测试钩子钉住的指针位置：拖动靠真鼠标动，自动化测试不动真鼠标
 let fakeCursor = null
+// 小岛临时冒的那一句（拖到小岛上的文件给了谁）：说过之后几秒内一直是这句，到点收回，别的照旧
+const sayer = createSayer({
+  onSay: () => { push(); expand() },
+  onEnd: () => { push(); collapse() },
+})
 
 // 程序编号：开发版另用一个，免得开发时的 Electron 图标记到正式版头上（app/main/app-id.mjs）
 setAppId()
@@ -98,7 +104,8 @@ function send(channel, payload) {
 }
 
 function notify(body) {
-  try { if (Notification.isSupported()) new Notification({ title: t('sidemate'), body, icon: iconPath }).show() } catch { /* 没有通知服务 */ } }
+  // 点通知：打开任务窗、小岛收回待命（12-17 晚；以前点了没反应）
+  try { if (Notification.isSupported()) { const note = new Notification({ title: t('sidemate'), body, icon: iconPath }); note.on('click', () => { try { openTask() } catch { /* 开不了就算了 */ } }); note.show() } } catch { /* 没有通知服务 */ } }
 
 // 小岛待的那块屏：只能吸顶，能贴到哪块屏的顶边就贴哪块
 function homeDisplay() {
@@ -115,10 +122,16 @@ function artifactName() {
   return state.artifact ? basename(state.artifact) : ''
 }
 
+// 现在这个伙伴（任务窗上次打开的那个）：拖到小岛上的文件交给了他
+function partnerName() {
+  const root = appRoot()
+  return getBot(root, readCurrent(root, dataPaths(root).bots))?.name || ''
+}
+
 function push() {
   const artifact = artifactName()
   send('pet:state', { mode: state.mode, message: state.message, artifact, phase: state.phase || '' })
-  send('pet:bubble', bubbleOf({ ...state, artifact, news: newsDot, elapsed: elapsedText(workSince ? Date.now() - workSince : 0) }))
+  send('pet:bubble', bubbleOf({ ...state, artifact, news: newsDot, elapsed: elapsedText(workSince ? Date.now() - workSince : 0), said: sayer.current() }))
 }
 
 // 有新新闻的红点：有没看的、且用户手头没在干活才亮；正在干活的先等，
@@ -148,7 +161,7 @@ function syncClock() {
     if (!workSince) workSince = Date.now()
     if (workTimer) return
     workTimer = setInterval(() => {
-      send('pet:bubble', bubbleOf({ ...state, artifact: artifactName(), elapsed: elapsedText(Date.now() - workSince) }))
+      send('pet:bubble', bubbleOf({ ...state, artifact: artifactName(), elapsed: elapsedText(Date.now() - workSince), said: sayer.current() }))
     }, 1000)
     return
   }
@@ -527,7 +540,7 @@ function bind() {
       scene,
       news: newsDot,
       busy: Boolean(busyWatch?.busy),
-      bubble: bubbleOf({ ...state, artifact, news: newsDot }),
+      bubble: bubbleOf({ ...state, artifact, news: newsDot, said: sayer.current() }),
       ink: ink.current(), // 小岛的颜色（./ink.mjs）
     }
   })
@@ -643,7 +656,10 @@ function bind() {
     const at = payload?.at || { x: 0, y: 0 }
     log('drop', { paths, images: images.length, at, bounds })
     applyScene('strip')
-    petDrop({ openTask, clearAsk: resetHeld, paths, images })
+    const took = petDrop({ openTask, clearAsk: resetHeld, paths, images })
+    // 收下了就说清给了谁：冒一句「交给了{名字}」，几秒后收回
+    const name = partnerName()
+    if (took && name) sayer.say(t('island.gaveTo', { name }))
   })
   // 点小岛：任务窗开着就收起来，收起不到半秒的别再弹出来
   ipcMain.on('pet:click', () => {
@@ -654,7 +670,7 @@ function bind() {
     const what = petClick({
       toggle: () => toggleTask(held),
       clearAsk: resetHeld,
-      // 红点亮着：点一下去开新闻 bot（跟右键菜单那一项同一条路），不走开关任务窗
+      // 红点亮着：点一下去开新闻 bot，不走开关任务窗
       news: newsDot,
       openNews: () => newsOpen(),
       // 小岛被点那一下：缩到 0.96 再弹回
@@ -794,7 +810,8 @@ export function startPet(options) {
     // 测试时把指针位置钉住：拖动靠真鼠标动，自动化测试不动真鼠标
     'fake-cursor': (payload) => { fakeCursor = payload?.x != null ? { x: Math.round(payload.x), y: Math.round(payload.y) } : null; log('test-hook', { action: 'fake-cursor', fakeCursor }) },
   })
-  app.on('before-quit', () => {
+  // 退出前收摊（定时器、托盘）：放在 'will-quit'——问话框开着的时候别收，点了「先不退」小岛还在
+  app.on('will-quit', () => {
     clearInterval(dragTimer)
     resize.stop()
     clearInterval(workTimer)
@@ -825,7 +842,7 @@ export function startPet(options) {
   // refreshTop：任务窗收起来了，小岛再说一遍层级
   // newsAlert(pending)：新闻 bot 有后台做完了还没回来看的东西（主进程照任务窗对话表算好传进来），这边管红点什么时候亮
   // closeMenu：任务窗弹出来了，右键菜单开着就收（不还前台，任务窗要焦点）
-  return { ingest: apply, playIntro, getState: () => state, anchor, clearHeld: resetHeld, refreshTop, newsAlert: setNewsAlert, closeMenu: () => shutMenu('task'), trayBounds: () => tray?.getBounds?.() ?? null, tucked: () => scene === 'line', log }
+  return { ingest: apply, playIntro, getState: () => state, anchor, clearHeld: resetHeld, refreshTop, newsAlert: setNewsAlert, closeMenu: () => shutMenu('task'), log }
 }
 
 // 有没看的来了 / 都看完了：亮不亮红点在这里定（正在干活的等活干完）

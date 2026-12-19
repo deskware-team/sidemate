@@ -2,6 +2,7 @@
 // 页面列表从宿主那边来（app/browser/hosts.mjs 的 onPages，报 [{ id, url, title, active }]），
 // 一轮里列表变过（开了新页、或者当前页的网址变了）就是这一轮用过浏览器。
 // 模型叫 show_page 的那一页优先（自动的那张就不挂了）。只给主进程用，不引 electron。
+// 浏览器刚起、还没打开任何页时是 about:blank：那种页不算用过浏览器，也不挂卡。
 
 // 卡上写的东西都裁长度：网页标题是网页自己定的，不当 HTML
 const TITLE_MAX = 120
@@ -17,6 +18,12 @@ function one(raw) {
     title: String(raw?.title ?? ''),
     active: raw?.active === true,
   }
+}
+
+// 能挂卡的一页：网址不为空、也不是 about:blank（浏览器刚起还没打开任何页时就是它）
+function usable(url) {
+  const one = String(url ?? '').trim()
+  return one !== '' && !/^about:/i.test(one)
 }
 
 // 两个网址算同一个：只比协议、域名、路径
@@ -54,7 +61,7 @@ export function createWebPages() {
 
   // 页面列表来了：只在干活的时候记这一轮变没变
   function note(pages, round, working) {
-    const list = (Array.isArray(pages) ? pages : []).map(one).filter((page) => page.url)
+    const list = (Array.isArray(pages) ? pages : []).map(one).filter((page) => usable(page.url))
     if (working) {
       if (now.round !== round) now = { round, pages: last, changed: false }
       if (!sameList(now.pages, list)) now.changed = true
@@ -66,7 +73,7 @@ export function createWebPages() {
   // 这一轮的网页卡：模型叫 show_page 的那一页优先；没有、但这一轮用过浏览器，就挂最后停在的那一页。
   // asked 是模型给的那一页 { url, note }；没有就是 null
   function card(round, asked) {
-    if (asked) {
+    if (asked && usable(asked.url)) {
       const hit = now.pages.find((page) => sameUrl(page.url, asked.url))
       return {
         url: String(asked.url || '').slice(0, URL_MAX),

@@ -42,3 +42,9 @@ h1 { margin: 0; font-size: 16px; font-weight: 500; line-height: 22px; }
 #actions .secondary { border: 1px solid var(--line); background: #ffffff; color: var(--ink); }
 #actions .danger { border: 0; background: var(--accent); color: var(--paper); font-weight: 500; }
 #actions button:focus-visible { outline: 2px solid var(--faint); outline-offset: 2px; }
+
+/* 窗角（12-16 用户：要圆角、不要窗外阴影）：系统画的圆角会把阴影带回来，所以窗口透明（shell.mjs），圆角在这里画。
+   底色不能放 body 上（根元素透明时 body 的底色会铺满整个窗口），放在铺满窗口的 ::before 上；clip-path 把里面的东西一起裁成圆角 */
+:root { background: transparent; }
+body { min-height: 100vh; clip-path: inset(0 round 14px); }
+body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: var(--paper); }

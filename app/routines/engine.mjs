@@ -15,7 +15,7 @@
 //   bot 的文件夹没了（用户删了）：到点跳过，不跑也不记失败。
 
 import { appendRun, readRunRows, readRoutines, writeRoutines, RUNS_KEEP_DAYS, RUNS_MAX_LINES } from './store.mjs'
-import { CATCHUP_SKIP_MS, dueOccurrence, FUTURE_TOLERANCE_MS, nextAllowedRun, todayString } from './schedule.mjs'
+import { CATCHUP_SKIP_MS, dueOccurrence, FUTURE_TOLERANCE_MS, nextAllowedRun, onceAt, todayString } from './schedule.mjs'
 import { assertRoutineFields, formatAt, isQuietText, makeRoutineId, normalizeDays, normalizeRoutine, routineName } from './routine.mjs'
 import { t } from '../copy/copy.mjs'
 import { createRoutineTools } from './tools.mjs'
@@ -27,6 +27,67 @@ const TIMER_MAX_MS = 30 * 60 * 1000
 const RETRY_WAIT_MS = 60 * 1000
 // 一个 bot 最多几件例行
 export const MAX_ROUTINES_PER_BOT = 20
+
+// 被拒的那一步要碰的文件夹：目标路径的上一层（目标不给路径就空）
+function folderOfTarget(target) {
+  const one = String(target ?? '').trim()
+  const cut = Math.max(one.lastIndexOf('\\'), one.lastIndexOf('/'))
+  if (cut <= 0) return ''
+  const folder = one.slice(0, cut)
+  const name = folder.slice(Math.max(folder.lastIndexOf('\\'), folder.lastIndexOf('/')) + 1)
+  return name
+}
+
+// 跑命令的工具名
+const COMMAND_TOOLS = /^(pwsh|bash|shell|exec|command|cmd|powershell|terminal)$/
+
+// 命令里的删文件写法：伙伴不一定用 Remove-Item/del/rm（常用 .NET、Python 的写法），
+// 只看开头认不出来，所以整句里找；这些是词（del 不认 DeleteFile 里的 del）
+const DELETE_PATTERNS = [
+  /\b(remove-item|ri|del|erase|rm|rmdir|rd)\b/i,
+  /\bfile\s*\]\s*::\s*delete\b/i,
+  /\bdeletefile\b/i,
+  /\bdeletedirectory\b/i,
+  /\bos\s*\.\s*(remove|unlink|rmdir)\b/i,
+  /\bshutil\s*\.\s*rmtree\b/i,
+  /\bsend2trash\b/i,
+  /\bpath\s*\([^)]*\)\s*\.\s*unlink\b/i,
+  /\bfs\s*\.\s*(unlinksync|rmsync|rm)\b/i,
+]
+
+// 这条命令里有没有删文件的写法
+function deletesFiles(command) {
+  const one = String(command ?? '')
+  return DELETE_PATTERNS.some((re) => re.test(one))
+}
+
+// 被拒的几步里挑一句说得上话的：跑命令、删文件的那一步优先（要说清是哪一步要用户点允许）
+function pickDenied(denied) {
+  const list = Array.isArray(denied) ? denied : []
+  const specific = list.find((one) => {
+    const tool = String(one?.tool ?? '').trim().toLowerCase()
+    return COMMAND_TOOLS.test(tool) || /^(delete|delete_file|remove|rm|unlink|del)$/.test(tool)
+  })
+  return specific ?? list[0]
+}
+
+// 被拒的那一步要做什么：说人话，不把命令原文塞进来信（命令原文留在记录和日志里）
+function deniedTell(one) {
+  const tool = String(one?.tool ?? '').trim().toLowerCase()
+  const target = String(one?.target ?? '')
+  const isCommand = COMMAND_TOOLS.test(tool)
+  // 删文件：工具名是删文件，或者跑的命令里有删文件的写法
+  const deleting = /^(delete|delete_file|remove|rm|unlink|del)$/.test(tool)
+    || (isCommand && deletesFiles(target))
+  if (deleting) {
+    // 文件夹只从删文件工具自己的路径参数里取；命令文字不猜（记录前截过、猜出来的是半截路径，
+    // 真用户的路径里还带着用户名）
+    const folder = isCommand ? '' : folderOfTarget(target)
+    return folder ? t('routines.permDeniedTell.deleteIn', { folder }) : t('routines.permDeniedTell.delete')
+  }
+  if (isCommand) return t('routines.permDeniedTell.command')
+  return t('routines.permDeniedTell.plain')
+}
 
 // nameOf(botId)：伙伴叫什么（list_routines 说别的伙伴名下还有几条时用；不给就只说条数）
 // canWatch(botId, folder)：这个文件夹是不是这个伙伴能看的（「来了新文件就做」只认这几个，0.5.1）
@@ -51,6 +112,8 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
   let timer = null
   let started = false
   let runSeq = 0
+  // 同一个定时任务、同一天、同一秒里跑了几次（目录名要错开）
+  const dirSeq = new Map()
 
   function state() {
     return readRoutines(dir, { now: () => now() })
@@ -140,6 +203,9 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
       at: formatAt(fields.at),
       days: normalizeDays(fields.days),
       folder: fields.folder,
+      once: fields.once,
+      every: fields.every,
+      monthDay: fields.monthDay,
       enabled: fields.enabled !== false,
       catchUp: fields.catchUp !== false,
       notify: fields.notify !== false,
@@ -161,21 +227,53 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
     const index = current.routines.findIndex((one) => one && one.id === id)
     if (index < 0) return null
     const next = { ...current.routines[index] }
-    const before = { at: next.at, days: next.days, enabled: next.enabled }
+    const before = { at: next.at, days: next.days, enabled: next.enabled, once: next.once, every: next.every, monthDay: next.monthDay }
     if (patch.task !== undefined) next.task = String(patch.task).trim()
     if (patch.name !== undefined) next.name = routineName(patch.name)
-    if (patch.at !== undefined) next.at = formatAt(patch.at)
-    if (patch.days !== undefined) next.days = normalizeDays(patch.days)
+    // 换做法：给了哪一种就按哪一种来，别的做法用过的字段清掉（不然旧字段还在，排时间会认错模式）
+    const toTimed = () => {
+      delete next.once
+      delete next.every
+      if (next.days === 'monthly') { next.days = 'daily'; delete next.monthDay }
+    }
+    if (patch.at !== undefined) { next.at = formatAt(patch.at); toTimed() }
+    if (patch.once !== undefined) {
+      next.once = patch.once
+      next.at = ''
+      delete next.every
+      if (next.days === 'monthly') { next.days = 'daily'; delete next.monthDay }
+    }
+    if (patch.every !== undefined) {
+      next.every = patch.every
+      next.at = ''
+      delete next.once
+      if (next.days === 'monthly') { next.days = 'daily'; delete next.monthDay }
+    }
+    if (patch.monthDay !== undefined) {
+      next.monthDay = patch.monthDay
+      next.days = 'monthly'
+      delete next.once
+      delete next.every
+    }
+    if (patch.days !== undefined) {
+      next.days = normalizeDays(patch.days)
+      if (next.days === 'monthly') { delete next.once; delete next.every } else delete next.monthDay
+    }
     if (patch.folder !== undefined) next.folder = patch.folder
     if (patch.enabled !== undefined) next.enabled = patch.enabled !== false
     if (patch.catchUp !== undefined) next.catchUp = patch.catchUp !== false
     if (patch.notify !== undefined) next.notify = patch.notify !== false
+    // 改完合起来再核一遍：比如改成每月几号却没给号，不能存成一条永远不跑的
+    assertRoutineFields(next)
     next.updatedAt = new Date(now()).toISOString()
     current.routines[index] = normalizeRoutine(next)
-    // 改了时间、星期或者开关：不算错过，从改完这一刻起算（不然马上补跑一遍）
+    // 改了时间、星期、间隔或者开关：不算错过，从改完这一刻起算（不然马上补跑一遍）
     const changed = next.at !== before.at
       || JSON.stringify(next.days) !== JSON.stringify(before.days)
       || next.enabled !== before.enabled
+      || next.once !== before.once
+      || next.every !== before.every
+      || next.monthDay !== before.monthDay
     if (changed) {
       const stamp = now()
       current.lastRuns[id] = stamp
@@ -224,9 +322,17 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
     return `rn_${now().toString(36)}_${runSeq.toString(36)}${Math.random().toString(36).slice(2, 6)}`
   }
 
-  // 这次产出放哪（相对 bot 干活的 files\）：files\scheduled\<id>\<日期>\（app/bots/index.mjs 的 ROUTINE_OUT）
-  function outputDirOf(routine, day) {
-    return `${ROUTINE_OUT}/${routine.id}/${day}/`
+  // 这次产出放哪（相对 bot 干活的 files\）：files\scheduled\<id>\<日期>\<时分秒>\（app/bots/index.mjs 的 ROUTINE_OUT）
+  // 一次运行一个文件夹：同一天跑三次（连「试一次」）各写各的，文件名一样也不会互相盖
+  function outputDirOf(routine, day, stamp) {
+    const at = new Date(Number(stamp) || 0)
+    const clock = [at.getHours(), at.getMinutes(), at.getSeconds()].map((one) => String(one).padStart(2, '0')).join('')
+    // 同一秒里又跑了一次：加 -2、-3，别撞在一起
+    const key = `${routine.id}/${day}/${clock}`
+    const used = dirSeq.get(key) || 0
+    dirSeq.set(key, used + 1)
+    const tag = used ? `${clock}-${used + 1}` : clock
+    return `${ROUTINE_OUT}/${routine.id}/${day}/${tag}/`
   }
 
   // 记一行「错过了」。
@@ -276,7 +382,9 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
       // 补跑的那次标它该跑的那一天，不是今天
       const day = manual ? todayString(new Date(now())) : todayString(new Date(dueAt))
       const startedAt = now()
-      inflight.set(routine.id, { runId, dueAt, manual, pending: null })
+      inflight.set(routine.id, { runId, dueAt, manual, pending: null, stopped: false, cancel: null })
+      // 这一期开始了：侧栏那张卡上要出「正在做 / 停下」，先说一声（跑完才有事件，界面会慢半拍）
+      emit({ type: 'running', routine })
       try {
         recordRow({
           runId,
@@ -295,38 +403,53 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
       }
       let result = {}
       let pending = null
+      let stopped = false
       try {
-        result = (await callRun(routine, { runId, day, outputDir: outputDirOf(routine, day), files })) ?? {}
+        result = (await callRun(routine, { runId, day, outputDir: outputDirOf(routine, day, startedAt), files })) ?? {}
       } catch (error) {
         result = { error: error?.message || String(error) }
       } finally {
         const info = inflight.get(routine.id)
         pending = info?.pending ?? null
+        stopped = info?.stopped === true
         inflight.delete(routine.id)
       }
-      const row = finalRow(routine, { runId, day, startedAt, note }, result)
+      const row = finalRow(routine, { runId, day, startedAt, note, stopped }, result)
       recordRow(row)
       emit({ type: row.status, routine, run: row })
       // 推到「现在」：把中间错过的那些次一并盖掉（每条只补最近一次，老的不补）
       if (!manual) markLast(routine.id, Math.max(now(), dueAt))
+      // 只做一次的：到点那一期做完就从列表里拿掉（照 OpenClaw cron 的一次性任务；做过的那一期记录和来信照常在）。
+      //「试一次」那次不算
+      if (!manual && onceAt(routine) !== null) dropOnce(routine.id)
       // 「马上跑」那次占着的时候到点了：等它跑完再跑那次
       if (pending) {
         memLast.set(routine.id, pending.dueAt)
         void enqueue(routine.botId, () => startRun(routine, pending.dueAt, pending.note)).catch(() => {})
       }
+      // 把这一期做出来的文件带回去（盯文件夹那头要拿它：伙伴自己写的文件不算用户新放的，0.5.2）
+      return row
     } catch (error) {
       // 跑的过程中出的错：接住，通过 onEvent 报出去，别让主进程未捕获异常
       emit({ type: 'error', routine, error: String(error?.message ?? error) })
     }
   }
 
-  // 回答怎么记：说「没什么好报的」是 quiet；出错 failed；做不下去 blocked；其余 done。
+  // 回答怎么记（照 OpenClaw cron 的运行状态 ok / error / skipped）：这一期的状态只看这一期本身的结果，
+  // 程序不猜「做没做成」（猜来猜去，夜里同一期来回翻）。被用户停下 = stopped；报错 = failed；
+  // 回 HEARTBEAT_OK / 没什么好报 = quiet；其余 = done。
+  // 被拒的步骤（后台跑的会话没有人能点「允许」）：不管这一期是什么状态都记下来，
+  // 这一行挂 note「这一步要你点允许」，来信末尾补一句（说清要用户点允许的是哪一步）。
   function finalRow(routine, base, result) {
     const text = typeof result?.text === 'string' ? result.text : ''
-    const status = isQuietText(text)
-      ? 'quiet'
+    // 这一期被拒的步骤（后台跑的会话没有人能点「允许」）：记下来
+    const denied = Array.isArray(result?.denied) ? result.denied.filter((one) => one && typeof one === 'object') : []
+    // 这一期被用户停下了：记成「已停止」，不算失败、不重试、不发信
+    const stopped = base.stopped === true
+    const files = Array.isArray(result?.files) ? result.files.filter((one) => typeof one === 'string') : []
+    const status = stopped ? 'stopped'
       : result?.error ? 'failed'
-        : result?.blocked ? 'blocked'
+        : isQuietText(text) ? 'quiet'
           : 'done'
     return {
       runId: base.runId,
@@ -336,9 +459,15 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
       startedAt: base.startedAt,
       endedAt: now(),
       status,
-      text: status === 'failed' ? String(result?.error ?? '') : text,
-      files: Array.isArray(result?.files) ? result.files.filter((one) => typeof one === 'string') : [],
-      note: String(base.note ?? ''),
+      text: stopped ? '' : (status === 'failed' ? String(result?.error ?? '') : text),
+      files,
+      note: stopped ? '' : (denied.length ? t('routines.permDeniedNote') : String(base.note ?? '')),
+      // 被拒的是哪一步：记进这一期（不管状态）
+      denied: denied.map((one) => ({ tool: String(one.tool ?? ''), target: String(one.target ?? ''), what: String(one.what ?? '') })),
+      // 照「始终允许」写到外面的文件（完整路径）：盯文件夹那头拿它认出伙伴自己写回去的（12-15 x8b）
+      wrote: (Array.isArray(result?.wrote) ? result.wrote : []).filter((one) => typeof one === 'string' && one),
+      // 来信末尾补的那一句：有被拒的就补；说清要做什么，不把命令原文塞进来
+      tell: stopped || !denied.length ? '' : deniedTell(pickDenied(denied)),
     }
   }
 
@@ -351,6 +480,27 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
   }
   // 这一条正在跑吗（盯文件夹那头看：在跑就先攒着，跑完再交）
   const running = (id) => inflight.has(String(id ?? ''))
+
+  // 外面（跑这一段会话的那头）把「怎么停这一期」交进来：用户点「停下」时调它
+  function setCancel(id, fn) {
+    const info = inflight.get(String(id ?? ''))
+    if (!info) return false
+    info.cancel = typeof fn === 'function' ? fn : null
+    // 已经点了「停下」（这一期刚起、句柄还没交进来）：马上叫它停
+    if (info.stopped) {
+      try { info.cancel?.() } catch { /* 停不下来也记成停了 */ }
+    }
+    return true
+  }
+
+  // 停正在跑的这一期：记成「已停止」，不算失败、不重试，下一次到点照常
+  function stopRun(id) {
+    const info = inflight.get(String(id ?? ''))
+    if (!info) return null
+    info.stopped = true
+    try { info.cancel?.() } catch { /* 停不下来也记成停了 */ }
+    return { routineId: String(id ?? ''), runId: info.runId }
+  }
 
   // ───────── 到点 ─────────
 
@@ -367,12 +517,29 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
     return best
   }
 
-  // 记一行错过。
+  // 记一行错过。只做一次的错过了也就没有下一次了：一并拿掉
   function recordMissed(routine, dueAt, note) {
     const row = missedRow(routine, todayString(new Date(dueAt)), note)
     recordRow(row)
     markLast(routine.id, dueAt)
     emit({ type: 'missed', routine, run: row })
+    if (onceAt(routine) !== null) dropOnce(routine.id)
+  }
+
+  // 只做一次的做过了（或错过了）：从列表里拿掉，下次到点不再看它；这一期的记录（runs）留着
+  function dropOnce(id) {
+    try {
+      const current = state()
+      const index = current.routines.findIndex((one) => one && one.id === id)
+      if (index < 0) return
+      current.routines.splice(index, 1)
+      delete current.lastRuns[String(id)]
+      memLast.delete(String(id))
+      save(current)
+      emit({ type: 'removed', routineId: String(id) })
+    } catch (error) {
+      emit({ type: 'error', routineId: String(id), error: String(error?.message ?? error) })
+    }
   }
 
   // 对账：该跑没跑的，补跑或记错过。start() 和每个到点都先走这里。
@@ -513,16 +680,21 @@ export function createRoutines({ dir, run, now = () => Date.now(), onEvent = () 
     start()
   }
 
-  // 停：不再到点调 run。已经在跑的那一次让它跑完。
-  function stop() {
-    started = false
-    if (timer !== null) {
-      clearTimeout(timer)
-      timer = null
+  // stop()：不再到点调 run。已经在跑的那一次让它跑完。
+  // stop(id)：停正在跑的那一期（记成「已停止」，不算失败、不重试，下一次到点照常）。
+  function stop(id) {
+    if (id === undefined || id === null) {
+      started = false
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+      return null
     }
+    return stopRun(id)
   }
 
-  const api = { list, get, add, update, remove, runsOf, lastRun, runNow, running, nextDue, start, wake, stop }
-  const tools = createRoutineTools(api, { nameOf, canWatch })
+  const api = { list, get, add, update, remove, runsOf, lastRun, runNow, running, setCancel, nextDue, start, wake, stop }
+  const tools = createRoutineTools(api, { nameOf, canWatch, now })
   return { ...api, routineTools: tools.routineTools, callRoutineTool: tools.callRoutineTool }
 }

@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { createRoutines } from '../../app/routines/engine.mjs'
 import { ROUTINE_OUT } from '../../app/bots/index.mjs'
+import { t } from '../../app/copy/copy.mjs'
 
 function at(year, month, day, hour, minute) {
   return new Date(year, month - 1, day, hour, minute, 0, 0).getTime()
@@ -62,6 +63,25 @@ test('每周一 09:00：周日 23:00 建好，下次到点是周一 09:00，今�
   }
 })
 
+test('每天 08:00：14:00 建好，当天那个时刻已经过去，不补跑；第二天 08:00 才跑', async () => {
+  const box = make({ start: at(2026, 12, 7, 14, 0), timerMax: 200 })
+  try {
+    box.engine.add('desk', { task: '看 AI 行业新闻', at: '08:00', days: 'daily' })
+    box.engine.start()
+    await sleep(60)
+    assert.equal(box.ran.length, 0, '今天那个时刻已经过了，不算欠一次')
+    assert.equal(box.engine.nextDue().at, at(2026, 12, 8, 8, 0))
+    // 快进到第二天 08:00：到点跑一次
+    box.time.set(at(2026, 12, 8, 8, 0) + 5)
+    await sleep(400)
+    assert.equal(box.ran.length, 1)
+    assert.equal(box.ran[0].info.day, '2026-12-08')
+    assert.equal(box.engine.nextDue().at, at(2026, 12, 9, 8, 0))
+  } finally {
+    box.clean()
+  }
+})
+
 test('到点：定时器到时调一次 run，runs.jsonl 里一行 done', async () => {
   const due = at(2026, 12, 7, 9, 0)
   const box = make({ start: due - 30 })
@@ -74,8 +94,8 @@ test('到点：定时器到时调一次 run，runs.jsonl 里一行 done', async 
     assert.equal(box.ran.length, 1)
     assert.equal(box.ran[0].routine.id, routine.id)
     assert.equal(box.ran[0].info.day, '2026-12-07')
-    // 放进 bot「资料」里的 定时任务\<id>\<日期>\（不跟它自己的规矩、记忆放一起）
-    assert.equal(box.ran[0].info.outputDir, `${ROUTINE_OUT}/${routine.id}/2026-12-07/`)
+    // 放进 bot「资料」里的 定时任务\<id>\<日期>\<时分秒>\（不跟它自己的规矩、记忆放一起）
+    assert.equal(box.ran[0].info.outputDir, `${ROUTINE_OUT}/${routine.id}/2026-12-07/090000/`)
     assert.ok(box.ran[0].info.runId)
     const rows = box.engine.runsOf(routine.id)
     assert.equal(rows.length, 1, 'running 和最终那行归成一条')
@@ -84,9 +104,40 @@ test('到点：定时器到时调一次 run，runs.jsonl 里一行 done', async 
     assert.equal(rows[0].botId, 'desk')
     // 下次推到下周一
     assert.equal(box.engine.nextDue().at, at(2026, 12, 14, 9, 0))
-    assert.equal(box.events.length, 1)
-    assert.equal(box.events[0].type, 'done')
-    assert.equal(box.events[0].run.status, 'done')
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'done'])
+    assert.equal(box.events[1].run.status, 'done')
+  } finally {
+    box.clean()
+  }
+})
+
+test('同一天跑三次（含「试一次」）：三次各写各的目录，文件名一样也不互相盖', async () => {
+  const due = at(2026, 12, 7, 9, 0)
+  const box = make({ start: due - 30 })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '09:00', days: 'daily' })
+    box.engine.start()
+    // 到点那一次
+    box.time.set(due + 5000)
+    await sleep(150)
+    assert.equal(box.ran.length, 1)
+    // 「马上跑一次」两次
+    box.time.set(due + 60_000)
+    await box.engine.runNow(routine.id)
+    box.time.set(due + 120_000)
+    await box.engine.runNow(routine.id)
+    assert.equal(box.ran.length, 3)
+    const dirs = box.ran.map((one) => one.info.outputDir)
+    assert.deepEqual(dirs, [
+      `${ROUTINE_OUT}/${routine.id}/2026-12-07/090005/`,
+      `${ROUTINE_OUT}/${routine.id}/2026-12-07/090100/`,
+      `${ROUTINE_OUT}/${routine.id}/2026-12-07/090200/`,
+    ])
+    assert.equal(new Set(dirs).size, 3, '三个目录不一样')
+    // 同一秒里又跑了一次：加 -2，别撞在一起
+    box.time.set(due + 120_000)
+    await box.engine.runNow(routine.id)
+    assert.equal(box.ran[3].info.outputDir, `${ROUTINE_OUT}/${routine.id}/2026-12-07/090200-2/`)
   } finally {
     box.clean()
   }
@@ -100,7 +151,7 @@ test('回答正好是 HEARTBEAT_OK（带空白）记 quiet，事件是 quiet 不
     const rows = box.engine.runsOf(routine.id)
     assert.equal(rows.length, 1)
     assert.equal(rows[0].status, 'quiet')
-    assert.deepEqual(box.events.map((one) => one.type), ['quiet'])
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'quiet'])
   } finally {
     box.clean()
   }
@@ -125,21 +176,260 @@ test('run 抛错记 failed，error 写进 text', async () => {
     const row = box.engine.runsOf(routine.id)[0]
     assert.equal(row.status, 'failed')
     assert.equal(row.text, '会话起不来')
-    assert.deepEqual(box.events.map((one) => one.type), ['failed'])
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'failed'])
   } finally {
     box.clean()
   }
 })
 
-test('run 回 blocked 记 blocked', async () => {
+test('run 回 blocked：不再有这个状态，按这一期本身的结果记 done', async () => {
   const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ blocked: true, text: '网页要登录' }) })
   try {
     const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
     await box.engine.runNow(routine.id)
     const row = box.engine.runsOf(routine.id)[0]
-    assert.equal(row.status, 'blocked')
+    assert.equal(row.status, 'done')
     assert.equal(row.text, '网页要登录')
-    assert.deepEqual(box.events.map((one) => one.type), ['blocked'])
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'done'])
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：有正文 → 记 done，这一行挂「要你点允许」，来信末尾补那一句', async () => {
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '别的都做完了', denied: [{ tool: 'write', target: 'C:\\ws\\a.txt', what: 'write C:\\ws\\a.txt' }] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[0]
+    assert.equal(row.status, 'done', '状态只看这一期本身的结果')
+    assert.equal(row.note, t('routines.permDeniedNote'), '有被拒的步骤就挂「要你点允许」')
+    assert.equal(row.denied.length, 1)
+    assert.equal(row.denied[0].tool, 'write')
+    assert.equal(row.tell, t('routines.permDeniedTell.plain'))
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'done'])
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 wrote（照「始终允许」写到外面的）：记进这一期、runNow 回的那一行里有，盯文件夹那头拿它认自己写回去的（12-15 x8b）', async () => {
+  const back = 'D:\\收件\\摘要.md'
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '摘要写回收件了', wrote: [back, '', 7] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '收件来了新文件就写摘要放回收件', at: '08:00', days: 'daily' })
+    const got = await box.engine.runNow(routine.id)
+    assert.deepEqual(got?.wrote, [back], '只留像样的路径')
+    assert.deepEqual(box.engine.runsOf(routine.id)[0].wrote, [back])
+    assert.equal(box.engine.runsOf(routine.id)[0].note, '', '照放行写的不算被拒')
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：又报错 → 记 failed，来信末尾照样补那一句', async () => {
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ error: '会话起不来', denied: [{ tool: 'write', target: 'C:\\ws\\a.txt', what: 'write C:\\ws\\a.txt' }] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[0]
+    assert.equal(row.status, 'failed')
+    assert.equal(row.text, '会话起不来')
+    assert.equal(row.note, t('routines.permDeniedNote'), '有被拒的步骤就挂「要你点允许」')
+    assert.equal(row.tell, t('routines.permDeniedTell.plain'))
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'failed'])
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：做出了成品（files）就记 done，被拒的那一步照样记着', async () => {
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '', files: ['D:\\out\\纪要.md'], denied: [{ tool: 'write', target: 'C:\\ws\\a.txt', what: 'write C:\\ws\\a.txt' }] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[0]
+    assert.equal(row.status, 'done')
+    assert.deepEqual(row.files, ['D:\\out\\纪要.md'])
+    assert.equal(row.note, t('routines.permDeniedNote'))
+    assert.equal(row.tell, t('routines.permDeniedTell.plain'))
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：没有正文也是 done（不猜做没做成），来信那一句里没有命令原文', async () => {
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '', denied: [{ tool: 'write', target: 'C:\\ws\\a.txt', what: 'write C:\\ws\\a.txt' }] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[0]
+    assert.equal(row.status, 'done')
+    assert.equal(row.note, t('routines.permDeniedNote'))
+    assert.equal(row.denied.length, 1)
+    assert.equal(row.tell, t('routines.permDeniedTell.plain'))
+    assert.ok(!row.tell.includes('a.txt'), '不塞命令原文')
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'done'])
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：跑命令被拒，那一句只说跑一条命令，不塞命令原文', async () => {
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '', denied: [{ tool: 'pwsh', target: 'Get-ChildItem D:\\ws', what: 'pwsh Get-ChildItem D:\\ws' }] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[0]
+    assert.equal(row.status, 'done')
+    assert.equal(row.tell, t('routines.permDeniedTell.command'))
+    assert.ok(!row.tell.includes('Get-ChildItem'), '不塞命令原文')
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：删文件被拒，那一句带上要碰的文件夹名', async () => {
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '', denied: [{ tool: 'delete', target: 'C:\\ws\\a.txt', what: 'delete C:\\ws\\a.txt' }] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[0]
+    assert.equal(row.status, 'done')
+    assert.equal(row.tell, t('routines.permDeniedTell.deleteIn', { folder: 'ws' }))
+    assert.ok(!row.tell.includes('a.txt'), '不塞命令原文')
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：跑的命令是删文件，那一句说删文件，不从命令文字里猜文件夹，不塞命令原文', async () => {
+  // 命令记录前截过，猜出来的是半截路径；真用户的路径里还带着用户名
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '', denied: [{ tool: 'pwsh', target: 'Remove-Item C:\\Users\\someone\\Desktop\\a.txt', what: 'pwsh Remove-Item C:\\Users\\someone\\Desktop\\a.txt' }] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[0]
+    assert.equal(row.status, 'done')
+    assert.equal(row.tell, t('routines.permDeniedTell.delete'))
+    assert.ok(!row.tell.includes('Remove-Item'), '不塞命令原文')
+    assert.ok(!row.tell.includes('someone'), '不露用户名')
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：删文件被拒、只写了一段说明 → 记 done，来信说删文件那一句', async () => {
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '文件我没删成', denied: [{ tool: 'delete', target: 'C:\\ws\\a.txt', what: 'delete C:\\ws\\a.txt' }] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[0]
+    assert.equal(row.status, 'done', '状态只看这一期本身的结果')
+    assert.equal(row.note, t('routines.permDeniedNote'))
+    assert.equal(row.tell, t('routines.permDeniedTell.deleteIn', { folder: 'ws' }), '来信说的是删文件那一步')
+    assert.ok(!row.tell.includes('a.txt'), '不塞命令原文')
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'done'])
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：删文件被拒、但交了成品 → 记 done，被拒的那一步照样补那一句', async () => {
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '其余都做完了', files: ['D:\\out\\纪要.md'], denied: [{ tool: 'delete', target: 'C:\\ws\\a.txt', what: 'delete C:\\ws\\a.txt' }] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[0]
+    assert.equal(row.status, 'done')
+    assert.equal(row.note, t('routines.permDeniedNote'))
+    assert.equal(row.tell, t('routines.permDeniedTell.deleteIn', { folder: 'ws' }))
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：被拒的只是读、有正常正文 → 记 done，这一行照样挂「要你点允许」', async () => {
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '今天的三条：甲乙丙', denied: [{ tool: 'read', target: 'C:\\ws\\a.txt', what: 'read C:\\ws\\a.txt' }] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[0]
+    assert.equal(row.status, 'done')
+    assert.equal(row.note, t('routines.permDeniedNote'))
+    assert.equal(row.tell, t('routines.permDeniedTell.plain'))
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'done'])
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：这条例行以前交过成品、这一期只交了一段话 → 还是记 done', async () => {
+  let round = 0
+  const box = make({
+    start: at(2026, 12, 7, 8, 0),
+    handler: () => (round++ === 0
+      ? { text: '', files: ['D:\\out\\纪要.md'] }
+      : { text: '没读成，只能这样写', denied: [{ tool: 'read', target: 'C:\\ws\\a.txt', what: 'read C:\\ws\\a.txt' }] }),
+  })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    assert.equal(box.engine.runsOf(routine.id)[0].status, 'done')
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[1]
+    assert.equal(row.status, 'done', '不拿以前的期次猜这一期做没做成')
+    assert.equal(row.note, t('routines.permDeniedNote'))
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：跑命令被拒、只有一段话 → 记 done，来信说跑一条命令', async () => {
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '我没能处理那些文件', denied: [{ tool: 'pwsh', target: 'Get-ChildItem D:\\ws', what: 'pwsh Get-ChildItem D:\\ws' }] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[0]
+    assert.equal(row.status, 'done')
+    assert.equal(row.note, t('routines.permDeniedNote'))
+    assert.equal(row.tell, t('routines.permDeniedTell.command'))
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'done'])
+  } finally {
+    box.clean()
+  }
+})
+
+test('run 回 denied：命令里的删文件写法（.NET、Python 的）都算删文件，那一句说删文件', async () => {
+  const commands = [
+    "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('C:\\ws\\a.txt')",
+    '[System.IO.File]::Delete("C:\\ws\\a.txt")',
+    'python -c "import os; os.remove(r\'C:\\ws\\a.txt\')"',
+    'python -c "import shutil; shutil.rmtree(r\'C:\\ws\\dir\')"',
+    'Remove-Item C:\\ws\\a.txt',
+  ]
+  for (const command of commands) {
+    const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '', denied: [{ tool: 'pwsh', target: command, what: `pwsh ${command}` }] }) })
+    try {
+      const routine = box.engine.add('desk', { task: '清理旧文件', at: '08:00', days: 'daily' })
+      await box.engine.runNow(routine.id)
+      const row = box.engine.runsOf(routine.id)[0]
+      assert.equal(row.status, 'done')
+      assert.ok(row.tell.includes('删文件'), `这条命令说的是删文件：${command}`)
+      assert.ok(!row.tell.includes('DeleteFile') && !row.tell.includes('os.remove'), '不塞命令原文')
+    } finally {
+      box.clean()
+    }
+  }
+})
+
+test('run 回 denied：跑命令被拒（只是看），那一句还是说跑一条命令', async () => {
+  const box = make({ start: at(2026, 12, 7, 8, 0), handler: () => ({ text: '', denied: [{ tool: 'pwsh', target: 'Get-ChildItem D:\\ws', what: 'pwsh Get-ChildItem D:\\ws' }] }) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    const row = box.engine.runsOf(routine.id)[0]
+    assert.equal(row.tell, t('routines.permDeniedTell.command'))
   } finally {
     box.clean()
   }
@@ -206,8 +496,8 @@ test('关机三天再开：catchUp 为假记一行 missed、发 missed 事件，
     const missed = rows.find((one) => one.status === 'missed')
     assert.equal(missed.day, '2026-12-07')
     assert.equal(missed.note, '到点的时候桌伴没开着')
-    assert.deepEqual(box.events.map((one) => one.type), ['done', 'missed'])
-    assert.equal(box.events[1].routine.id, routine.id)
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'done', 'missed'])
+    assert.equal(box.events[2].routine.id, routine.id)
   } finally {
     box.clean()
   }
@@ -693,7 +983,93 @@ test('回答带反引号、句号也算「没什么好报的」', async () => {
     const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
     await box.engine.runNow(routine.id)
     assert.equal(box.engine.runsOf(routine.id)[0].status, 'quiet')
-    assert.deepEqual(box.events.map((one) => one.type), ['quiet'])
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'quiet'])
+  } finally {
+    box.clean()
+  }
+})
+
+test('停正在跑的一期：叫停、记成「已停止」、不算失败也不重试，下一次到点照常跑', async () => {
+  const due = at(2026, 12, 7, 9, 0)
+  let release = null
+  const box = make({
+    start: due - 30,
+    timerMax: 200,
+    handler: () => new Promise((resolve) => { release = () => resolve({ text: '做完了' }) }),
+  })
+  try {
+    const routine = box.engine.add('desk', { task: '起草本周周报', at: '09:00', days: [1] })
+    box.engine.start()
+    box.time.set(due + 5)
+    await sleep(150)
+    assert.equal(box.ran.length, 1, '这一期跑起来了')
+    assert.equal(box.engine.running(routine.id), true, '在跑')
+    // 外面把「怎么停这一期」交进来：用户点「停下」时调它
+    let cancelled = 0
+    assert.equal(box.engine.setCancel(routine.id, () => { cancelled += 1; release() }), true)
+    const stopped = box.engine.stop(routine.id)
+    assert.ok(stopped, '停得下来')
+    assert.equal(cancelled, 1, '叫了取消')
+    await sleep(80)
+    const rows = box.engine.runsOf(routine.id)
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].status, 'stopped', '记成已停止')
+    assert.equal(rows[0].text, '', '不算失败，不留报错')
+    // 不发信：事件不是 done/failed（那边只给这两种发信）
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'stopped'])
+    // 不重试：这一期只跑过一次
+    assert.equal(box.ran.length, 1)
+    // 下一次到点照常
+    assert.equal(box.engine.nextDue().at, at(2026, 12, 14, 9, 0))
+    box.time.set(at(2026, 12, 14, 9, 0) + 5)
+    await sleep(400)
+    assert.equal(box.ran.length, 2, '下一期照常跑')
+  } finally {
+    box.clean()
+  }
+})
+
+test('停没在跑的那一条：什么都不做（没有这一期，也不出事件）', async () => {
+  const box = make({ start: at(2026, 12, 7, 7, 0) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    assert.equal(box.engine.stop(routine.id), null, '没在跑：停不了')
+    assert.equal(box.engine.stop('r_没有这一条'), null)
+    assert.deepEqual(box.events, [])
+    assert.equal(box.engine.runsOf(routine.id).length, 0)
+    // 已经跑完的那一条也停不了
+    await box.engine.runNow(routine.id)
+    assert.equal(box.engine.stop(routine.id), null, '跑完了就停不了')
+    assert.equal(box.engine.runsOf(routine.id)[0].status, 'done', '跑完的那次还是做好了')
+  } finally {
+    box.clean()
+  }
+})
+
+test('停的时候取消的办法还没交进来：交进来就马上叫它停', async () => {
+  const box = make({ start: at(2026, 12, 7, 7, 0), handler: () => new Promise(() => {}) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    const running = box.engine.runNow(routine.id)
+    await sleep(30)
+    assert.equal(box.engine.running(routine.id), true)
+    assert.ok(box.engine.stop(routine.id), '先点了停下')
+    let cancelled = 0
+    box.engine.setCancel(routine.id, () => { cancelled += 1 })
+    assert.equal(cancelled, 1, '句柄后到：马上补停')
+    void running
+  } finally {
+    box.clean()
+  }
+})
+
+test('这一期开始跑就说一声（running），跑完才是 done：侧栏好出「正在做 / 停下」', async () => {
+  const box = make({ start: at(2026, 12, 7, 8, 0) })
+  try {
+    const routine = box.engine.add('desk', { task: '看一眼通知', at: '08:00', days: 'daily' })
+    await box.engine.runNow(routine.id)
+    assert.deepEqual(box.events.map((one) => one.type), ['running', 'done'])
+    assert.equal(box.events[0].routine.id, routine.id, 'running 事件带着是哪一条')
   } finally {
     box.clean()
   }

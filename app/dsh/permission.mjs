@@ -6,7 +6,11 @@
 //
 // 回给 dsh 的只有「允许一次」「拒绝」两种。卡上的「以后这类都允许」（12-10 起）是任务窗那头记一条放行
 // （app/task/grants.mjs），这一次照样当允许一次回；不再把会话切成完全访问（原来那样等于永久放开整台电脑）。
+//
+// 后台跑的会话（定时任务那一期，runTask 的 background）：没有人能点「允许」，
+// 申请来了当场回拒绝，不进待办、不弹卡；被拒的是哪一步记下来，交给上层记在这一期的结果里。
 
+import { randomBytes } from 'node:crypto'
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
 
 // 权限申请里要给人看的那个文件：工具参数里的路径（没有就空着）
@@ -29,6 +33,13 @@ export function permissionTarget(input) {
   return command.trim()
 }
 
+// 写文件的新内容有多大（字节）：write 工具的 content 就是整份新内容；别的工具给不了，给 -1
+export function contentSize(input) {
+  if (!input || typeof input !== 'object') return -1
+  if (typeof input.content !== 'string') return -1
+  return Buffer.byteLength(input.content, 'utf8')
+}
+
 // 命令里写着的 Windows 绝对路径：引号里的可以带空格；没引号的到空白、分号这些为止
 const QUOTED_PATH = /(['"])([A-Za-z]:\\[^'"\r\n]*)\1/g
 const BARE_PATH = /(?<![\w'"\\])[A-Za-z]:\\[^\s'"`;|<>,()]*/g
@@ -37,14 +48,14 @@ const BARE_PATH = /(?<![\w'"\\])[A-Za-z]:\\[^\s'"`;|<>,()]*/g
 const DELETE_WORD = /(?<![\w-])(Remove-Item|rm|rmdir|del|erase|DeleteFile|DeleteDirectory)(?![\w-])/i
 const RECYCLE = /SendToRecycleBin/i
 // 只看不改的那几段（列目录、看在不在、算哈希、挑几列、吞掉输出）：模型拷完文件爱顺手接一句核对，
-// 说「改动哪些文件」时不算这几段读的路径，长期放行也不因为多了它就认不清（app/task/grants.mjs）
+// 说「改动哪些文件」时不把这几段读的路径算进去（卡上那句人话用）
 export const LOOK_HEAD = /^(Get-ChildItem|Get-Item|Get-ItemProperty|Test-Path|Get-FileHash|Resolve-Path|Select-Object|Sort-Object|Measure-Object|Format-Table|Format-List|Out-Null|Out-String|Write-Output|Write-Host|dir|ls|gci|gi|echo)(?![\w-])/i
 const CHANGE_WORD = /(?<![\w-])(Set-Content|Add-Content|Out-File|Clear-Content|Copy-Item|Move-Item|New-Item|Rename-Item|Expand-Archive|copy|move|xcopy|robocopy|mkdir)(?![\w-])/i
 const RUN_WORD = /(?<![\w-])(Start-Process|msiexec)(?![\w-])/i
 // 要运行的安装程序：命令里（网址、路径、变量里）出现的第一个 .exe / .msi 文件名
 const PROGRAM = /[^\s\\/'"`;|<>:*?=]+\.(exe|msi)\b/i
 
-// 命令里写着的路径（带引号的和不带的），任务窗那头判断动没动桌伴自己的记录也用它（app/task/grants.mjs）
+// 命令里写着的路径（带引号的和不带的）：卡上那句人话列「哪几个文件」用它
 export function commandPaths(text) {
   const out = []
   for (const hit of text.matchAll(QUOTED_PATH)) out.push(hit[2])
@@ -69,7 +80,7 @@ export function commandParts(text) {
 // 这条命令要做什么，用人话说得出来的几种：删除（进回收站的写「删到回收站」）/ 改动任务文件夹外的文件、运行安装程序。
 // 删除不管在不在任务文件夹里都写出来：进回收站要出沙箱，在任务文件夹里删也会来问。
 // 认不出来就空着（卡上只说「要执行命令」，整段命令照样能展开看）。
-// 运行的程序命令里写全了路径的，另带 program（完整路径）：任务窗那头拿它对长期放行（app/task/grants.mjs）
+// 运行的程序命令里写全了路径的，另带 program（完整路径）：留着兼容旧数据，卡上不再用它给长期放行
 export function commandGist(command, workspace) {
   const text = typeof command === 'string' ? command : ''
   const all = commandPaths(text)
@@ -87,11 +98,17 @@ export function commandGist(command, workspace) {
 
 // 理由最长留这么多字
 const REASON_MAX = 120
+// 那句理由里有没有汉字（description 是英文的就不上卡：用户看不上英文句子，
+// 卡上命令闸那行中文的「要碰哪」已经把事说清了）
+const CJK = /[\u3400-\u9fff\uf900-\ufaff]/
 
-// 模型给用户看的那句理由（dsh-tool-pwsh 的 justification）：没有就空着，太长截掉
+// 模型给用户看的那句理由（dsh-tool-pwsh 的 justification）：没有就退到它写的 description——只认带汉字的；
+// 都没有就空着，太长截掉
 export function permissionReason(input) {
   if (!input || typeof input !== 'object') return ''
-  const text = typeof input.justification === 'string' ? input.justification.trim() : ''
+  const given = typeof input.justification === 'string' ? input.justification.trim() : ''
+  const told = typeof input.description === 'string' && CJK.test(input.description) ? input.description.trim() : ''
+  const text = given !== '' ? given : told
   if (text === '') return ''
   return text.length > REASON_MAX ? `${text.slice(0, REASON_MAX)}…` : text
 }
@@ -106,12 +123,31 @@ export function outsideWorkspace(target, workspace) {
   return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
 }
 
+// 被拒的那一步：目标路径给路径，命令给头一行（太长截掉）
+export function deniedTarget(target) {
+  const one = String(target ?? '').trim().split('\n')[0].trim()
+  return one.length > 120 ? `${one.slice(0, 120)}…` : one
+}
+
+// 被拒的那一步：一句话摘要（工具名 + 目标），写进日志、来信和记录；最长 40 字
+export function deniedSummary(tool = '', target = '') {
+  const one = [String(tool ?? '').trim(), deniedTarget(target)].filter(Boolean).join(' ')
+  return one.length > 40 ? `${one.slice(0, 39)}…` : one
+}
+
 // 一张权限桌：记着等用户点的申请，回话时按用户的选择回给 dsh。
 // news 为 true 的会话（新闻那一轮）：桌伴直接回拒绝，不弹权限卡。
-export function createPermissionDesk({ send, writeLog, workspace, onAsk, news = false } = {}) {
+// deny 为 true 的会话（后台跑的：定时任务那一期）：没有人能点「允许」，当场回拒绝，
+// 不进待办、不弹卡；被拒的是哪一步交给 onDeny，上层记在这一期的结果里。
+// allow：后台跑的会话先对一下放行清单（用户点过「始终允许」的同一类事），对得上就当允许一次回、不算被拒（12-15 x7d）
+export function createPermissionDesk({ send, writeLog, workspace, onAsk, news = false, deny = false, allow = null, onDeny = () => {} } = {}) {
   // 键是桌伴自己给的编号，值是 dsh 那边的请求号和会话号
   const pending = new Map()
+  // 后台跑的会话：被拒的是哪几步，按发生的顺序记着（上层拿它记这一期的结果）
+  const denied = []
   let seq = 0
+  // 这张桌每一轮重建、号从 1 数起：号里再带一段这张桌自己的记号，不然下一轮第一张卡跟上一轮的同号（12-15 x7c）
+  const tag = randomBytes(3).toString('hex')
 
   // 这一轮收手了：还没回的申请按取消回掉（别让 dsh 在那儿干等着）
   const cancel = () => {
@@ -137,9 +173,25 @@ export function createPermissionDesk({ send, writeLog, workspace, onAsk, news = 
   }
 
   // dsh 问一声要权限：记下来，交给任务窗（onAsk）
-  const ask = ({ requestId, sessionId, toolCallId = '', tool = '', target = '', justification = '', workdir = '' } = {}) => {
+  const ask = ({ requestId, sessionId, toolCallId = '', tool = '', target = '', justification = '', workdir = '', size = -1 } = {}) => {
     // 编号带上会话号：几个会话同时问的时候，任务窗也知道是哪一条对话的
-    const id = `perm-${sessionId || 'local'}-${(seq += 1)}`
+    const id = `perm-${sessionId || 'local'}-${tag}-${(seq += 1)}`
+    // 后台跑的会话：没有人能点「允许」。放行过的同一类事照放（跟前台一样），别的这一步直接拒（不进待办、不弹卡）
+    if (deny) {
+      let ok = false
+      try { ok = allow?.({ tool, target, outside: outsideWorkspace(target, workspace), size }) === true } catch { ok = false }
+      if (ok) {
+        if (requestId !== undefined) send({ jsonrpc: '2.0', id: requestId, result: { outcome: { outcome: 'selected', optionId: 'allow-once' } } })
+        writeLog?.('permission granted')
+        return id
+      }
+      if (requestId !== undefined) send({ jsonrpc: '2.0', id: requestId, result: { outcome: { outcome: 'selected', optionId: 'reject-once' } } })
+      const one = { tool: String(tool ?? ''), target: deniedTarget(target), what: deniedSummary(tool, target) }
+      denied.push(one)
+      onDeny(one)
+      writeLog?.(`permission denied ${one.what}`)
+      return id
+    }
     if (requestId !== undefined) pending.set(id, { requestId, sessionId })
     // 新闻那一轮：桌伴直接回拒绝，不问用户
     if (news) {
@@ -157,12 +209,13 @@ export function createPermissionDesk({ send, writeLog, workspace, onAsk, news = 
       justification,
       workdir, // 模型给这次命令指定的起始目录（pwsh 的 workdir）：任务窗那头按它解析相对路径
       outside: outsideWorkspace(target, workspace),
+      size, // 写文件的新内容有多大（字节，-1 是不知道）
       ...commandGist(target, workspace),
     })
     return id
   }
 
-  return { ask, answer, cancel, pending }
+  return { ask, answer, cancel, pending, denied }
 }
 
 // 补丁文字：新闻那一轮仍旧一律拒绝（越权直接拒，不问用户，不弹权限卡）。

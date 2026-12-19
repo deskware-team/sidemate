@@ -17,7 +17,7 @@ const waitKey = (options) => {
 // 倒数那一截：还有几秒自动重试；到 0 是「重新连接中」
 const afterOf = (left) => (left > 0 ? t('St301.after', { left }) : t('St306'))
 
-// 等待行的头一截（「模型忙，」「模型服务出错，」「模型连接中断，」）：跟任务窗那行同一条，小岛悬停那行接在倒数前面
+// 等待行的头一截（「模型忙，」「模型服务出错，」「模型服务暂不可用，」）：跟任务窗那行同一条，小岛悬停那行接在倒数前面
 export function waitHead(kind) {
   return around(waitKey({ kind }), 'after')[0]
 }

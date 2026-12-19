@@ -90,13 +90,15 @@ test('页面：空对话正中一个大头像、下面它的名字（12-08 定�
   assert.match(css, /\.starter\.bot \{/)
 })
 
-test('它的浏览器：平时不露；起着才露，干活时点亮；没有 bot 的不露', () => {
+test('它的浏览器（12-16 用户：图标常驻）：有浏览器功能就露（没起着也露）；起着并且在干活才点亮；没有 bot 的不露', () => {
   const empty = createTask()
-  assert.equal(toTaskView(empty, { bots: bots('desk') }).top.browser, null, '没起：不露')
+  assert.equal(toTaskView(empty, { bots: bots('desk') }).top.browser, null, '没有浏览器功能：不露')
   assert.equal(toTaskView(empty, { bots: bots('desk'), browser: { on: false } }).top.browser, null)
-  assert.deepEqual(toTaskView(empty, { bots: bots('desk'), browser: { on: true } }).top.browser, { busy: false, tip: t('top.browser') })
+  assert.deepEqual(toTaskView(empty, { bots: bots('desk'), browser: { on: true, running: false } }).top.browser, { busy: false, tip: t('top.browser') }, '没起着也露')
+  assert.deepEqual(toTaskView(empty, { bots: bots('desk'), browser: { on: true, running: true } }).top.browser, { busy: false, tip: t('top.browser') })
   const working = reduceTask(empty, { type: 'send', text: '去网上查', runId: 'r1' }).state
-  assert.deepEqual(toTaskView(working, { bots: bots('desk'), browser: { on: true } }).top.browser, { busy: true, tip: t('top.browserBusy') })
+  assert.deepEqual(toTaskView(working, { bots: bots('desk'), browser: { on: true, running: true } }).top.browser, { busy: true, tip: t('top.browserBusy') })
+  assert.deepEqual(toTaskView(working, { bots: bots('desk'), browser: { on: true, running: false } }).top.browser, { busy: false, tip: t('top.browser') }, '在干活但浏览器没起：不点亮')
   assert.equal(toTaskView(empty, { browser: { on: true } }).top.browser, null, '0.4 那种任务没有')
   assert.match(html, /<button id="browserbtn" type="button" hidden>/)
   assert.match(page, /els\.browserbtn\.hidden = !view\.top\.browser/)
@@ -123,8 +125,8 @@ test('「＋」（12-10 现成伙伴去掉了）：点开就是标题和起名�
   assert.match(rail, /menu\.append\(title, form\)/)
   assert.doesNotMatch(rail, /form\.hidden/)
   assert.match(rail, /function openMenu\(\) \{[^}]*menu\.hidden = false;[^}]*input\.focus\(\)/)
-  // 回车建（名字和选中的颜色一起给），空名字不建；取消收起
-  assert.match(rail, /if \(!name\) \{ input\.focus\(\); return \}/)
+  // 回车建（名字和选中的颜色一起给），空名字、超长、重名都不建（红字说清）；取消收起
+  assert.match(rail, /if \(issue\) \{ sayProblem\(issue\); input\.focus\(\); return \}/)
   assert.match(rail, /act\(\{ type: 'new-bot', name, color \}\)/)
   assert.match(rail, /cancel\.addEventListener\('click', closeMenu\)/)
   assert.doesNotMatch(rail, /preset|setPresets|addOwn|rpresets|rown|rplus|rline/)
@@ -142,8 +144,8 @@ test('「＋」弹层能选颜色（12-10）：名字框下面一排色点，默
   const railCss = readFileSync(new URL('../../app/task/rail.css', import.meta.url), 'utf8')
   assert.equal(t('top.newBotName'), '给你的伙伴起个名字')
   assert.equal(t('top.newBotColor'), '伙伴的颜色')
-  // 顺序：名字框、色点、取消 / 建好；色点跟齿轮里一样是 16 个（app/bots/colors.mjs），每个念自己的颜色名
-  assert.match(rail, /form\.append\(input, swatches, actions\)/)
+  // 顺序：名字框、名字有问题的红字、色点、颜色撞了的红字、取消 / 建好；色点跟齿轮里一样是 16 个（app/bots/colors.mjs），每个念自己的颜色名
+  assert.match(rail, /form\.append\(input, note, swatches, colorNote, actions\)/)
   assert.match(rail, /actions\.append\(cancel, ok\)/)
   assert.match(rail, /Object\.entries\(COLORS\)\.map\(\(\[key, hex\]\) =>/)
   assert.match(rail, /dot\.title = t\(`top\.colors\.\$\{key\}`\)/)

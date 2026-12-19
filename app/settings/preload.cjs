@@ -19,15 +19,19 @@ contextBridge.exposeInMainWorld('settings', {
   feedbackSubmit: (form) => ipcRenderer.invoke('settings:feedback-submit', form),
   feedbackList: () => ipcRenderer.invoke('settings:feedback-list'),
   diagExport: () => ipcRenderer.invoke('settings:diag-export'),
-  // 关于页「再看一遍新手引导」：小岛从第 1 步重新带一遍（主进程 app/guide/shell.mjs 接）
-  tourReplay: () => ipcRenderer.send('guide:replay'),
   // 关于页「再认识一次桌伴」：桌伴重新带你走一遍第一次见面（主进程 app/task/shell.mjs 接）
   meetAgain: () => ipcRenderer.send('settings:meet-again'),
+  // 关于页「已删伙伴的文件」：把存档文件夹打开给用户看（主进程 app/settings/shell.mjs 接）
+  botsFiles: () => ipcRenderer.invoke('settings:bots-files'),
   about: () => ipcRenderer.invoke('settings:about'),
   update: () => ipcRenderer.invoke('settings:update'),
   updateCheck: () => ipcRenderer.invoke('settings:update-check'),
   updateAuto: (on) => ipcRenderer.invoke('settings:update-auto', on),
   updateGet: () => ipcRenderer.invoke('settings:update-get'),
+  // 新版本下好了：「安装更新」（主进程走正常退出，真退出时起安装包）
+  updateInstall: () => ipcRenderer.invoke('settings:update-install'),
+  // 安装包下载的进度、下好了：主进程推过来（跟 settings:update 回的同一份）
+  onUpdateState: (fn) => ipcRenderer.on('settings:update-state', (_event, view) => fn(view)),
   doc: (name) => ipcRenderer.invoke('settings:doc', name),
   openSource: () => ipcRenderer.invoke('settings:open-source'),
   openSite: () => ipcRenderer.invoke('settings:open-site'),
@@ -51,6 +55,7 @@ contextBridge.exposeInMainWorld('settings', {
   findScopes: () => ipcRenderer.invoke('settings:find-scopes'),
   findScopeAdd: () => ipcRenderer.invoke('settings:find-scope-add'),
   findScopeRemove: (path) => ipcRenderer.invoke('settings:find-scope-remove', path),
+  findScopeReset: () => ipcRenderer.invoke('settings:find-scope-reset'),
   abilitiesSkillToggle: (source, id, on) => ipcRenderer.invoke('settings:abilities-skill-toggle', source, id, on),
   abilitiesImport: () => ipcRenderer.invoke('settings:abilities-import'),
   abilitiesOpenFolder: () => ipcRenderer.invoke('settings:abilities-open-folder'),
@@ -66,6 +71,9 @@ contextBridge.exposeInMainWorld('settings', {
   // 能力 · 权限：kind 是 revoke（收回）/ keep（改成始终允许）/ forget（删除记录），bot 是伙伴编号
   perms: () => ipcRenderer.invoke('settings:perms'),
   permsAct: (kind, bot, id) => ipcRenderer.invoke('settings:perms-act', kind, bot, id),
+  // 能力 · 权限页顶那三档「伙伴在我电脑上跑命令」：读一回、点了一档存下去
+  execMode: () => ipcRenderer.invoke('settings:exec-mode'),
+  execModeSet: (mode) => ipcRenderer.invoke('settings:exec-mode-set', mode),
   zoom: () => ipcRenderer.invoke('settings:zoom'),
   zoomSet: (kind, value) => ipcRenderer.invoke('settings:zoom-set', kind, value),
   hotkey: () => ipcRenderer.invoke('settings:hotkey'),

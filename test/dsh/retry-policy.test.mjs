@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { noDeepseekYaml, providerOf, routesYaml, singleRequestYaml } from '../../app/dsh/models.mjs'
+import { noDeepseekYaml, providerOf, retryPolicyYaml, routesYaml, singleRequestYaml } from '../../app/dsh/models.mjs'
 import { sidepassEntry } from '../../app/models/sidepass.mjs'
 
 const CATALOG = {
@@ -50,6 +50,17 @@ test('DeepSeek 那份补丁只有手写目录，没有重试策略', () => {
   assert.ok(yaml.includes('- id: llm-deepseek'))
   assert.ok(yaml.includes('    models:'))
   assert.equal(yaml.includes('retryPolicy'), false)
+})
+
+test('这一轮要的重试策略：给 DeepSeek 那条线路写一份补丁（等不起默认那 5 次重试的场合用）', () => {
+  const yaml = retryPolicyYaml({ initialDelayMs: 10, maxDelayMs: 20, maxRetries: 1 })
+  assert.ok(yaml.includes('- id: llm-deepseek'))
+  assert.match(yaml, /maxRetries: 1/)
+  assert.match(yaml, /initialDelayMs: 10/)
+  assert.match(yaml, /maxDelayMs: 20/)
+  // 没给就不写：桌伴自己的线路照 dsh 的默认
+  assert.equal(retryPolicyYaml(null), '')
+  assert.equal(retryPolicyYaml({}), '')
 })
 
 test('同时只能 1 个请求的模型：子智能体关掉', () => {
