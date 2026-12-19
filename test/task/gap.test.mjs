@@ -7,6 +7,10 @@
 // 这一下落在小岛上，任务窗收得回去；整屏截一张小岛 + 展开的任务窗存 SIDEMATE_SHOTS。
 // 做法照 test/pet/menu.test.mjs；没设 SIDEMATE_PET 就跳过，平时 node --test 不拉起 Electron。
 // 缝是 0 之前跑，量出来是 8、断言会失败，才算这条用例真在看这道缝。
+//
+// 前面还有一条纯计算的：五档缩放（1.0/1.25/1.5/1.75/2.0）各算一遍任务窗该摆哪儿。
+// 位置算在物理像素上（Windows 摆窗按物理像素凑，缩放不是整数时一个 DIP 不是一个物理像素），
+// 面板顶边要落在小条底边那个物理像素上，换回 DIP 也在 0±1 里。那条不起窗，平时 node --test 就跑。
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -17,9 +21,49 @@ import path from 'node:path'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { placeTaskWindow, taskWindowY } from '../../app/task/window.mjs'
+import { clampHeight, maxHeightFor } from '../../app/task/height.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '../..')
+
+// 小岛：112 宽，收着的小条那截墨 30 高（DIP）
+const ISLAND = { x: 600, y: 42, width: 112, height: 30 }
+const AREA = { x: 0, y: 0, width: 2560, height: 1397 }
+const SCALES = [1, 1.25, 1.5, 1.75, 2]
+
+for (const displayScale of SCALES) {
+  test(`缩放 ${displayScale}：面板顶边落在小条底边那儿（缝 0±1 DIP）`, () => {
+    const placed = placeTaskWindow({
+      island: ISLAND, workArea: AREA, panel: 520,
+      maxPanel: maxHeightFor(AREA.height), clamp: clampHeight,
+      displayScale,
+    })
+    // 小条底边在屏上的物理像素：小岛窗顶（Windows 按物理像素摆）加上小条那截墨的高
+    const stripBottomPx = Math.round(ISLAND.y * displayScale) + Math.round(ISLAND.height * displayScale)
+    // 任务窗的顶边（物理像素）
+    const taskTopPx = Math.round(placed.bounds.y * displayScale)
+    const gapPx = taskTopPx - stripBottomPx
+    assert.ok(Math.abs(gapPx) <= 1, `缩放 ${displayScale}：面板顶边差 ${gapPx} 个物理像素`)
+    // 换回 DIP（下面那条真窗口的用例量的就是 DIP）
+    const gapDip = gapPx / displayScale
+    assert.ok(Math.abs(gapDip) <= 1, `缩放 ${displayScale}：缝 ${gapDip} DIP，不是 0±1`)
+    // DIP 那头也不许差：Electron 报回来的窗位是整数 DIP，差一格就看得见（面板压住小条 / 留一道缝）
+    const reported = Math.round(taskTopPx / displayScale)
+    assert.equal(reported, ISLAND.y + ISLAND.height, `缩放 ${displayScale}：面板顶边在 ${reported} DIP，小条底边在 ${ISLAND.y + ISLAND.height} DIP`)
+  })
+}
+
+test('任务窗的 y 在物理像素上算：缩放不是整数时也不差那一格', () => {
+  for (const displayScale of SCALES) {
+    // 小条底边的物理像素（整数 DIP 的位置换算过去）
+    const stripBottomPx = Math.round((ISLAND.y + ISLAND.height) * displayScale)
+    const y = taskWindowY({ stripBottomPx, displayScale })
+    assert.equal(y, ISLAND.y + ISLAND.height, `缩放 ${displayScale}：y 算成了 ${y}`)
+    // 摆回去还是那个物理像素
+    assert.equal(Math.round(y * displayScale), stripBottomPx, `缩放 ${displayScale}：摆回去差 ${Math.round(y * displayScale) - stripBottomPx} 个物理像素`)
+  }
+})
 
 test('点开任务窗：小条底边到面板顶边 0±1（DIP）；点任务窗顶边不收，点小条收得回去', { skip: process.env.SIDEMATE_PET ? false : 'set SIDEMATE_PET=1', timeout: 180_000 }, async () => {
   const lab = mkdtempSync(path.join(tmpdir(), 'sidemate-gap-'))

@@ -94,4 +94,48 @@ test('壳的接线：不靠 ready-to-show；task:ready 记 ready、崩溃重开�
   assert.match(ready, /anim\.ready\(\)/)
   assert.match(ready, /else if \(cycle\.visible\(\) && !cycle\.closing\(\) && !anim\.shown\(\)\) sendAnim\('in'\)/)
   assert.match(shell, /if \(anim\.isReady\(\)\) \{/, '开窗：页面说过 ready 才直接露脸')
+  //：普通重载（Ctrl+R、调试器 Page.reload）也复位，不只是崩溃重开；挂在 did-navigate（主框真换了文档）上，
+  // 不挂 did-start-navigation（它在 will-navigate 拦下之前就发：拖文件进窗被拦的跳转也会误复位，旧页面还在却当成收起、没 ready）
+  assert.match(shell, /win\.webContents\.on\('did-navigate', \(\) => anim\.reset\(\)\)/)
+  assert.doesNotMatch(shell, /did-start-navigation/)
+  assert.match(shell, /win\.webContents\.on\('will-navigate', \(event\) => event\.preventDefault\(\)\)/, '页面里的跳转照旧拦下')
+})
+
+// 照 shell.mjs 的 task:ready：pendingOpen 没挂着、窗露着没在收、这份页面没垂下来 → 补 in
+function onReady(anim, win) {
+  anim.ready()
+  if (win.visible && !win.closing && !anim.shown()) anim.send('in')
+}
+
+test(' 已展开的窗普通重载：新页面说 ready 时补一个 in（以前不复位，shown() 还是旧页面的 true，不补，#panel 停在收起透明）', () => {
+  const wc = fakeContents()
+  const anim = createAnimSender(() => wc)
+  const win = { visible: true, closing: false }
+  onReady(anim, win)
+  wc.loading = false
+  assert.deepEqual(wc.sent, ['task:anim:in'], '首次打开垂下来')
+  // 空闲时 Page.reload：新文档提交，壳的 did-navigate 复位
+  wc.loading = true
+  anim.reset()
+  assert.equal(anim.isReady(), false, '新页面没说 ready 之前不算 ready（这时点小岛走等 ready 那条路）')
+  assert.equal(anim.shown(), false, '新页面是收起的')
+  onReady(anim, win)
+  assert.deepEqual(wc.sent, ['task:anim:in', 'task:anim:in'], '窗露着：新页面补 in，展开')
+  assert.equal(anim.shown(), true)
+})
+
+test(' 收着的窗重载：新页面保持收起，不发 in 也不发 out', () => {
+  const wc = fakeContents()
+  const anim = createAnimSender(() => wc)
+  const win = { visible: true, closing: false }
+  onReady(anim, win)
+  win.visible = false
+  anim.send('out')
+  assert.deepEqual(wc.sent, ['task:anim:in', 'task:anim:out'])
+  anim.reset()
+  onReady(anim, win)
+  assert.deepEqual(wc.sent, ['task:anim:in', 'task:anim:out'], '窗收着：新页面就停在收起')
+  // 收着的新页面再收一下（点小岛关窗那种）：不发 out，免得先撑开再收闪一下
+  anim.send('out')
+  assert.deepEqual(wc.sent, ['task:anim:in', 'task:anim:out'])
 })

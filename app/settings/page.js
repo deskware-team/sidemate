@@ -1,7 +1,7 @@
 import { openCustomDialog, showDetail } from './custom-view.js'
 import { openAskDialog, withAsk } from './ask-view.js'
 import { openMcpDialog, renderAbilities, renderImportProblems } from './abilities-view.js'
-import { renderPerms } from './perms-view.js'
+import { renderPerms, renderExecMode } from './perms-view.js'
 import { openFindScopeDialog } from './find-scope-view.js'
 import { renderLoginItem, renderUpdate } from './about-view.js'
 import { renderDoc } from './doc-view.js'
@@ -191,8 +191,12 @@ const updateHandlers = {
     renderUpdate(await window.settings.updateCheck(), updateHandlers)
   },
   onGet() { window.settings.updateGet() },
+  // 新版本下好了：退出桌伴装新版（伙伴在干活会先问一声）
+  onInstall() { window.settings.updateInstall() },
   async onShare(on) { renderUpdate(await window.settings.userShare(on === true), updateHandlers) },
 }
+// 安装包在后台下：进度、下好了，主进程推过来重画
+window.settings.onUpdateState?.((view) => renderUpdate(view, updateHandlers))
 
 async function initAbout() {
   aboutData = await window.settings.about()
@@ -220,8 +224,9 @@ async function initAbout() {
     clearTimeout(mailTimer)
     mailTimer = setTimeout(() => { addr.textContent = mail }, 2000)
   })
-  document.querySelector('#tour-replay').addEventListener('click', () => window.settings.tourReplay())
   document.querySelector('#meet-again').addEventListener('click', () => window.settings.meetAgain())
+  // 已删伙伴的文件：点一下把存档文件夹打开（删掉的伙伴做过的文件还在那儿）
+  document.querySelector('#bots-files').addEventListener('click', () => window.settings.botsFiles())
   // 导出诊断信息：存到桌面，右边小字换成存好的文件名，五秒后变回去
   const diagStatus = document.querySelector('#diag-status')
   let diagTimer = 0
@@ -507,6 +512,15 @@ const permHandlers = {
 function refreshPerms() {
   window.settings.perms().then((view) => renderPerms(view, permHandlers)).catch(() => {})
 }
+// 权限页顶那三档「伙伴在我电脑上跑命令」：点了发 IPC 给主进程存进 ability.json
+//（插件和任务窗每次现读，改了下一条命令就生效，不用重起）
+function pickExecMode(_kind, value) {
+  window.settings.execModeSet(value).then((view) => renderExecMode(view, pickExecMode))
+}
+
+async function initExecMode() {
+  renderExecMode(await window.settings.execMode(), pickExecMode)
+}
 // 设置窗开着、在能力页，用户去任务窗点了权限卡或收回又切回来：重读一遍
 window.addEventListener('focus', () => {
   if (!document.querySelector('#page-caps').hidden) refreshPerms()
@@ -550,6 +564,7 @@ const abHandlers = {
       list: () => window.settings.findScopes(),
       add: () => window.settings.findScopeAdd(),
       remove: (path) => window.settings.findScopeRemove(path),
+      reset: () => window.settings.findScopeReset(),
     }).then(refreshAbilities)
   },
   onMcpButton(id, row) {
@@ -605,3 +620,4 @@ if (initial === 'about' && wantedDoc) aboutReady.then(() => openDoc(wantedDoc))
 initModels()
 initAbilities()
 initDisplay()
+initExecMode()

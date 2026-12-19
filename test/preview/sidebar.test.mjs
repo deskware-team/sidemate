@@ -135,6 +135,14 @@ test('文件已移动或删除：右上角三个钮（打开 / 在文件夹里�
   assert.match(CSS, /button\.btn:hover:not\(:disabled\)/)
 })
 
+test('桌伴说明里预览那几个钮照界面实际写：侧栏预览只有「用电脑上的程序打开」「另存为」，「在文件夹里显示」在成品卡的右键里', () => {
+  const guide = readFileSync(fileURLToPath(new URL('../../app/bots/sidemate-guide.md', import.meta.url)), 'utf8')
+  assert.ok(!guide.includes('右上角有三个钮'), '侧栏预览里那个钮是藏着的（page.css 的 body.embed #btn-reveal），说明不能这么写')
+  assert.ok(guide.includes('右上角有两个钮'), guide)
+  assert.ok(guide.includes('成品卡上右键'), '要说清「在文件夹里显示」在成品卡的右键里')
+  assert.match(CSS, /body\.embed #btn-reveal \{ display: none; \}/)
+})
+
 test('Excel 工作表标签：重画前先清掉上一次的标签和图，一进来默认选第一张表', () => {
   const body = PAGE.slice(PAGE.indexOf('function renderImages'), PAGE.indexOf('function render('))
   assert.match(body, /els\.sheets\.textContent = ''/)

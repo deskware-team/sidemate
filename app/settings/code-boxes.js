@@ -5,6 +5,7 @@
 // - 在空格子里按退格回到上一格，左右键在格子之间挪
 // - value() 只有四格都满了才回那 16 位，不满回空串（「用这个码」按钮跟着它亮不亮）
 import { t } from '../copy/copy.mjs'
+import { codeRemaining } from '../byok/code-hint.mjs'
 
 const GROUPS = 4
 const SIZE = 4
@@ -33,7 +34,12 @@ export function createCodeBoxes({ onEnter } = {}) {
     el.append(box)
     return box
   })
-  const changed = () => el.dispatchEvent(new Event('input', { bubbles: true }))
+  // 「还差几位」：四格里输了字、还没输满时写在下面（输满了就没了）。
+  // 用户一眼看见自己少输了几位，不用按了按钮才发现按钮是灰的。
+  const hint = document.createElement('p')
+  hint.className = 'code-remain'
+  const refreshHint = () => { hint.textContent = codeRemaining(boxes.map((b) => b.value).join('')) }
+  const changed = () => { refreshHint(); el.dispatchEvent(new Event('input', { bubbles: true })) }
 
   // 从第 i 格起把一串字铺下去（多出来的往后格子挪，最后一格满了就不要了）
   function fill(i, text) {
@@ -89,6 +95,7 @@ export function createCodeBoxes({ onEnter } = {}) {
 
   const api = {
     el,
+    hint,
     value: () => { const all = boxes.map((b) => b.value).join(''); return all.length === GROUPS * SIZE ? all : '' },
     clear: () => { for (const b of boxes) b.value = ''; changed() },
     // 把一整串码铺进四格（别处认出来的码替用户填上）

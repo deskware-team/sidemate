@@ -299,8 +299,11 @@ export function createPanelServer({ bot, helloTimeoutMs = 5000 }) {
     pipe,
     token,
     ready, // 宿主连上、hello 的口令和 bot 都对上才 resolve
-    view(on, maxWidth = 1280) {
-      send({ type: 'view', on: !!on, maxWidth })
+    // fit：{ aspect 看画面那一块的高 / 宽, pageWidth 网页按多宽排 }（给了宿主就照它改页面大小：画面填满、缩放）
+    view(on, maxWidth = 1280, fit) {
+      const aspect = Number(fit?.aspect)
+      const pageWidth = Number(fit?.pageWidth)
+      send({ type: 'view', on: !!on, maxWidth, ...(aspect > 0 ? { aspect } : {}), ...(pageWidth > 0 ? { pageWidth } : {}) })
     },
     input(event) {
       send({ type: 'input', event })

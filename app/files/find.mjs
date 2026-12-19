@@ -7,7 +7,8 @@
 // 纯 node（不引 electron）：查询交给 run（默认起一个 PowerShell，SQL 用 base64 传进去，不拼命令行）。
 
 import { execFile } from 'node:child_process'
-import { isAbsolute, resolve } from 'node:path'
+import { readdir, stat } from 'node:fs/promises'
+import { extname, isAbsolute, join, resolve } from 'node:path'
 
 // 一次最多拿几条候选（拿多一点，过滤隐藏目录以后再截）；回给模型最多几条
 export const FETCH_TOP = 60
@@ -15,6 +16,11 @@ export const RESULT_MAX = 20
 // 关键词最多几个、每个最长几个字
 const TERMS_MAX = 6
 const TERM_LEN = 40
+// 按文件名找（内容搜不到时用）：最多看几个文件、最多回几份、最深几层、限时多久
+export const NAME_SCAN_MAX = 2000
+export const NAME_RESULT_MAX = 20
+const NAME_DEPTH_MAX = 5
+const NAME_SCAN_MS = 4000
 
 // 文件类型 → 扩展名（模型说「只要 Word」这种）
 export const KINDS = Object.freeze({
@@ -27,12 +33,20 @@ export const KINDS = Object.freeze({
 })
 
 // 用户那句拆成关键词：空白和标点隔开，去掉引号、通配符这些会弄坏查询的字；太长的截断，最多 TERMS_MAX 个
+// 纯符号的词（--、= 这种不含字母数字汉字的）丢掉：留着 Windows 搜索会当查询语法报错的
 export function termsOf(query) {
-  return String(query ?? '')
-    .split(/[\s,，、;；。!！?？:：()（）[\]【】<>《》"'“”‘’`*%_|\\/]+/)
-    .map((one) => one.trim().slice(0, TERM_LEN))
-    .filter(Boolean)
-    .slice(0, TERMS_MAX)
+  const out = []
+  const seen = new Set()
+  for (const one of String(query ?? '').split(/[\s,，、;；。!！?？:：()（）[\]【】<>《》"'“”‘’`*%_|\\/=]+/)) {
+    const word = one.trim().slice(0, TERM_LEN)
+    if (!word || !/[\p{L}\p{N}]/u.test(word)) continue
+    const id = word.toLowerCase()
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push(word)
+    if (out.length >= TERMS_MAX) break
+  }
+  return out
 }
 
 // 一个文件夹 → SCOPE 那一段的 URL（file:C:/Users/…）；单引号双写
@@ -85,7 +99,12 @@ export function runIndexQuery(sql, { timeoutMs = 15_000 } = {}) {
   return new Promise((resolveRun, reject) => {
     const env = { ...process.env, SIDEMATE_FIND_SQL: Buffer.from(sql, 'utf8').toString('base64') }
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', PS_SCRIPT], { env, windowsHide: true, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' }, (error, stdout, stderr) => {
-      if (error) return reject(new Error(String(stderr || error.message).trim().slice(0, 300)))
+      if (error) {
+        const err = new Error(String(stderr || error.message).trim().slice(0, 300))
+        err.killed = !!error.killed
+        err.code = error.code || ''
+        return reject(err)
+      }
       const rows = []
       for (const line of String(stdout).split(/\r?\n/)) {
         if (!line.trim()) continue
@@ -96,12 +115,74 @@ export function runIndexQuery(sql, { timeoutMs = 15_000 } = {}) {
   })
 }
 
-// 找：先要每个关键词都有（and），一条都没有再放宽到有一个就行（or）。回 { ok, files: [{ path, at, size }], loose } 或 { ok: false, error }
-export async function findFiles({ query, scopes, kind = '', limit = RESULT_MAX, run = runIndexQuery, platform = process.platform } = {}) {
+// 查出错分三种，好让模型照实说：语法错（关键词里有 Windows 搜索不认的）、查太久、服务没开或 provider 没注册
+export function classifyError(error) {
+  const text = String(error?.message || error || '')
+  if (error?.killed || /timed out|timeout|ETIMEDOUT/i.test(text)) return 'timeout'
+  if (/syntax|incorrect syntax|unexpected token|invalid query|parse/i.test(text)) return 'syntax'
+  return 'index'
+}
+
+// 撤销过的（排除名单，app/bots/folders.mjs 的收回名单）：先收齐、折规范、小写；一个路径在不在
+// 名单里（或它下面）——范围盖着的也不算给了，不找、找到了也不给（12-14 测试报告 P1-4：不扣的话
+// 撤销了桌面下的文件夹，桌面在默认范围里，照样列得出、读得到它下面的）
+const bansOf = (exclude) => [...new Set((Array.isArray(exclude) ? exclude : [])
+  .filter((one) => typeof one === 'string' && isAbsolute(one))
+  .map((one) => resolve(one).toLowerCase().replace(/[\\/]+$/, '')))]
+const underAny = (path, bans) => {
+  const low = resolve(String(path ?? '')).toLowerCase().replace(/[\\/]+$/, '')
+  return bans.some((one) => low === one || low.startsWith(`${one}\\`))
+}
+
+// 范围里按文件名找一遍（内容搜不到的时候用）：刚存的文件还没进 Windows 索引，可名字里有词。
+// 只读：最多看 NAME_SCAN_MAX 个文件、最多回 NAME_RESULT_MAX 份、最深 NAME_DEPTH_MAX 层、限时 NAME_SCAN_MS
+export async function findByName({ terms, scopes, kind = '', limit = NAME_RESULT_MAX, maxScan = NAME_SCAN_MAX, ms = NAME_SCAN_MS, exclude = [] } = {}) {
+  const words = (Array.isArray(terms) ? terms : []).map((one) => String(one).toLowerCase()).filter(Boolean)
+  const exts = KINDS[kind] || []
+  const bans = bansOf(exclude)
+  const dirs = [...new Set((scopes || []).filter((one) => typeof one === 'string' && isAbsolute(one)).map((one) => resolve(one)))].filter((one) => !underAny(one, bans))
+  if (!words.length || !dirs.length) return []
+  const deadline = Date.now() + Math.max(100, Number(ms) || NAME_SCAN_MS)
+  const hits = []
+  let scanned = 0
+  const queue = dirs.map((dir) => ({ dir, depth: 0 }))
+  while (queue.length && scanned < maxScan) {
+    if (Date.now() > deadline) break
+    const { dir, depth } = queue.shift()
+    let entries = []
+    try { entries = await readdir(dir, { withFileTypes: true }) } catch { continue }
+    for (const entry of entries) {
+      if (scanned >= maxScan) break
+      if (entry.name.startsWith('.')) continue
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (depth < NAME_DEPTH_MAX && !underAny(full, bans)) queue.push({ dir: full, depth: depth + 1 })
+        continue
+      }
+      if (!entry.isFile()) continue
+      scanned += 1
+      if (exts.length && !exts.includes(extname(entry.name).toLowerCase())) continue
+      const low = entry.name.toLowerCase()
+      if (!words.some((word) => low.includes(word))) continue
+      try {
+        const info = await stat(full)
+        hits.push({ path: full, at: info.mtime.toISOString(), size: info.size })
+      } catch { /* 读不到就当没有 */ }
+    }
+  }
+  hits.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+  return hits.slice(0, Math.max(1, Math.min(NAME_RESULT_MAX, Number(limit) || NAME_RESULT_MAX)))
+}
+
+// 找：先要每个关键词都有（and），一条都没有再放宽到有一个就行（or），还没有就按文件名在范围里找一遍。
+// 回 { ok, files: [{ path, at, size }], loose, byName } 或 { ok: false, error }
+export async function findFiles({ query, scopes, kind = '', limit = RESULT_MAX, run = runIndexQuery, platform = process.platform, exclude = [] } = {}) {
   if (platform !== 'win32') return { ok: false, error: 'unsupported' }
   const terms = termsOf(query)
-  if (!terms.length) return { ok: false, error: 'noTerms' }
-  const dirs = [...new Set((scopes || []).filter((one) => typeof one === 'string' && isAbsolute(one)).map((one) => resolve(one)))]
+  // 一个能搜的字都不剩：不是没找，是关键词没法搜
+  if (!terms.length) return { ok: false, error: String(query ?? '').trim() ? 'noWords' : 'noTerms' }
+  const bans = bansOf(exclude)
+  const dirs = [...new Set((scopes || []).filter((one) => typeof one === 'string' && isAbsolute(one)).map((one) => resolve(one)))].filter((one) => !underAny(one, bans))
   if (!dirs.length) return { ok: false, error: 'noScope' }
   const pick = async (mode) => {
     const rows = await run(buildSql({ terms, scopes: dirs, kind: KINDS[kind] ? kind : '', mode }))
@@ -109,7 +190,7 @@ export async function findFiles({ query, scopes, kind = '', limit = RESULT_MAX, 
     const files = []
     for (const row of Array.isArray(rows) ? rows : []) {
       const path = pathOfUrl(row?.url)
-      if (!path || seen.has(path.toLowerCase())) continue
+      if (!path || underAny(path, bans) || seen.has(path.toLowerCase())) continue
       seen.add(path.toLowerCase())
       files.push({ path, at: typeof row.at === 'string' ? row.at : '', size: Number(row.size) || 0 })
     }
@@ -117,9 +198,15 @@ export async function findFiles({ query, scopes, kind = '', limit = RESULT_MAX, 
   }
   try {
     const strict = await pick('and')
-    if (strict.length || terms.length === 1) return { ok: true, files: strict, loose: false }
-    return { ok: true, files: await pick('or'), loose: true }
+    if (strict.length) return { ok: true, files: strict, loose: false }
+    let loose = []
+    if (terms.length > 1) loose = await pick('or')
+    if (loose.length) return { ok: true, files: loose, loose: true }
+    // 按内容没搜到：范围里按文件名再找一遍（有的文件还没进 Windows 索引）
+    const byName = await findByName({ terms, scopes: dirs, kind: KINDS[kind] ? kind : '', exclude: bans })
+    if (byName.length) return { ok: true, files: byName, loose: false, byName: true }
+    return { ok: true, files: [], loose: false }
   } catch (error) {
-    return { ok: false, error: 'index', detail: error?.message || '' }
+    return { ok: false, error: classifyError(error), detail: error?.message || '' }
   }
 }

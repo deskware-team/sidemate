@@ -197,7 +197,8 @@ test('saveDeepseek really sends the key to DeepSeek with the real probe', async 
       ok: true,
       status: 200,
       headers: { get: () => null },
-      async text() { return '{"data":[]}' },
+      // 列表给空的；聊天那一下得是真 Anthropic 回复才算通（：只回 200 头不算）
+      async text() { return String(url).endsWith('/v1/messages') ? '{"type":"message","content":[{"type":"text","text":"hi"}]}' : '{"data":[]}' },
     }
   }
   try {

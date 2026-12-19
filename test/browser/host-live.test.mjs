@@ -271,6 +271,7 @@ test('真宿主：页面列表有上限、弹窗最多 5 个、alert 不弹、�
     killTree(child)
     server.close()
     await sleep(500)
-    fs.rmSync(root, { recursive: true, force: true })
+    // 机器忙时浏览器进程退得慢，文件还占着：多试几次再删（删不掉不算这条测试失败）
+    try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }) } catch { /* 临时目录留着，系统会清 */ }
   }
 })

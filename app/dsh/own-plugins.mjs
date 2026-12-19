@@ -4,11 +4,13 @@
 //   插话（steer）：干活中插一句；
 //   重试播报（retry）：dsh 自己重试时报种类、次数、等几秒；
 //   逐字流（stream）：回答一个字一个字冒；
-//   bot 范围（bot-scope）：bot 只能写自己的文件夹和共用的 USER.md（不然每记一件关于用户的事都要点「允许」）；
+//   bot 范围（bot-scope）：bot 只能写自己的文件夹和共用的 USER.md（不然每记一件关于用户的事都要点「允许」），
+//   读只读给了的地方（0.5.2 起）；
 //   浏览器工具闸（browser-guard）：拒危险的浏览器工具、人接管时等着。没挂上就不给 bot 浏览器工具（见 browserGuardReady）。
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { retryPolicyYaml } from './models.mjs'
 import { writeBotScopePlugin } from './bot-scope-plugin.mjs'
 import { writeBrowserGuardPlugin } from './browser-guard-plugin.mjs'
 import { writeRetryPlugin } from './retry-plugin.mjs'
@@ -35,12 +37,20 @@ function writeOne(home, name, text) {
 }
 
 // home：桌伴的数据根（%LOCALAPPDATA%\sidemate），也是 bot 范围插件认的根；
-// steerConfig：插话插件用哪条线路、哪个模型
-export function writeOwnPlugins({ home, payloadRoot, steerConfig }) {
+// steerConfig：插话插件用哪条线路、哪个模型；
+// readGate：读闸要的（appRoots 安装目录里伙伴要读的、tempRoot dsh 的临时目录；没给就退回数据根下的常规位置），
+// 都交给 bot 范围插件的 config；用户中途改的那两样（给的文件夹、检索范围）插件每次判断时自己现读
+export function writeOwnPlugins({ home, payloadRoot, steerConfig, readGate = {}, retryPolicy = null }) {
   const steer = writeSteerPlugin({ home, payloadRoot, config: steerConfig })
   const retry = writeRetryPlugin({ home })
   const stream = writeStreamPlugin({ home })
-  const scope = writeBotScopePlugin({ home, sidemateRoot: home })
+  const scope = writeBotScopePlugin({
+    home,
+    sidemateRoot: home,
+    appRoots: Array.isArray(readGate.appRoots) ? readGate.appRoots : [],
+    findScopesFile: typeof readGate.findScopesFile === 'string' && readGate.findScopesFile !== '' ? readGate.findScopesFile : join(home, 'ability.json'),
+    tempRoot: String(readGate.tempRoot || ''),
+  })
   const guard = writeBrowserGuardPlugin({ home, takeoverDir: takeoverDir(home) })
   const patches = []
   if (steer) patches.push(writeOne(home, 'sidemate-steer.patch.yml', steer.patchText))
@@ -48,6 +58,16 @@ export function writeOwnPlugins({ home, payloadRoot, steerConfig }) {
   if (stream) patches.push(writeOne(home, 'sidemate-stream.patch.yml', stream.patchText))
   if (scope) patches.push(writeOne(home, 'sidemate-bot-scope.patch.yml', scope.patchText))
   if (guard) patches.push(writeOne(home, 'sidemate-browser-guard.patch.yml', guard.patchText))
+  // 这一轮要的重试策略（给等不起默认那 5 次重试的场合用）：也是一份补丁，只影响这一轮的这个进程。
+  // 写不动就不挂：这一轮照 dsh 的默认重试（慢一点，对错不受影响）。
+  const policyText = retryPolicyYaml(retryPolicy)
+  if (policyText) {
+    try {
+      patches.push(writeOne(home, 'sidemate-retry-policy.patch.yml', policyText))
+    } catch {
+      // 写不动：这一轮照 dsh 的默认重试
+    }
+  }
   guarded = Boolean(guard)
   return { steer, retry, patches }
 }

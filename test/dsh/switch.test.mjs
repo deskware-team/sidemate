@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test, { after } from 'node:test'
 import { dshLaunch, patchFiles, runTask } from '../../app/dsh/index.mjs'
 import { codeOf, stopText } from '../../app/task/codes.mjs'
+import { t } from '../../app/copy/copy.mjs'
 
 const roots = []
 
@@ -383,10 +384,12 @@ test('模型那边的报错：没有 dsh 的码时不猜，原文带出去，码
     const { end, events } = await drive(item.config, { vendor: item.vendor, apiKey: 'sidemate-switch-key' })
     assert.equal(end.status, 'error', JSON.stringify(events))
     const error = events.find((event) => event.type === 'error')
-    // 没有 dsh 的码：桌伴不猜，只说「模型请求失败」，码是 Si 码
+    // 没有 dsh 的码：桌伴不猜（原文里说余额、限流也不照着改口），当模型服务自己出错（Si500），码是 Si 码。
+    // 12-15 起服务出错跟连不上一样说「模型服务暂不可用」，不再接「，已保存执行进度」
     assert.equal(error?.dshCode, '', JSON.stringify(error))
     assert.match(codeOf(error), /^Si\d{3}$/, JSON.stringify(error))
-    assert.equal(stopText(error, codeOf(error)), '模型请求失败，已保存执行进度', JSON.stringify(error))
+    assert.equal(stopText(error, codeOf(error)), t('stops.broken'), JSON.stringify(error))
+    assert.equal(stopText(error, codeOf(error)), '模型服务暂不可用', JSON.stringify(error))
     assert.match(error.raw, /turn failed/)
   }
 })

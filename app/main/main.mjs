@@ -13,6 +13,8 @@ import { runBrowserHost } from '../browser/host-main.mjs'
 import { abilitiesForTask, abilityFiles } from '../abilities/launch.mjs'
 import { begin } from '../byok/shell.mjs'
 import { dailySync, openSettings } from '../settings/shell.mjs'
+import { setUpdaterHooks, updater } from './update-wire.mjs'
+import { canFetch } from './updater.mjs'
 import { iconPath } from '../assets/icon.mjs'
 import { t } from '../copy/copy.mjs'
 import { createVault } from '../byok/vault.mjs'
@@ -29,9 +31,9 @@ import { setRestartHandlers } from '../models/restart-service.mjs'
 import { openKeyring } from '../models/system-crypto.mjs'
 import { startPet } from '../pet/shell.mjs'
 import { createNewsGate } from '../pet/news.mjs'
-import { createGuide } from '../guide/shell.mjs'
 import { appPaths, appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
 import { deviceIdentity, passHeaders } from '../models/sidepass-account.mjs'
+import { internalNow } from './internal.mjs'
 import { bindCounts, count } from '../usage/counts.mjs'
 import { bindUsageStore } from '../usage/index.mjs'
 
@@ -87,12 +89,12 @@ if (uninstallMode) {
   setupUserData()
 }
 
-let pet = null, task = null, guide = null
+let pet = null, task = null
 // 开机启动那一次（命令行带 --login）：只出小岛，不开任务窗、不播出场、不自己弹首次运行
 const plan = startupPlan({ argv: process.argv })
 
 // 小岛出场（滑下来冒「你好，我是桌伴」），只放一次。0.5 起首次运行第三屏「快速使用」已经教过怎么用，
-// 出场以后不再自己弹老的新手引导（app/guide/ 只留设置 · 关于里「再看一遍新手引导」那个入口）
+// 出场以后不再自己弹老的新手引导（12-17 起设置 · 关于里也不再有「再看一遍新手引导」，只留「再认识一次桌伴」）
 function playIntro() {
   return Promise.resolve(pet?.playIntro?.())
 }
@@ -156,7 +158,8 @@ function startStallWatch() {
   const wake = () => { hist.reset(); hist.enable(); paused = false; quietUntil = Date.now() + WAKE_QUIET_MS; noteWake() }
   for (const name of ['suspend', 'lock-screen']) powerMonitor.on(name, pause)
   for (const name of ['resume', 'unlock-screen']) powerMonitor.on(name, wake)
-  app.on('before-quit', () => { clearInterval(timer); hist.disable() })
+  // 收摊放在 'will-quit'：'before-quit' 问话框还开着的时候别收（用户可能点了「先不退」）
+  app.on('will-quit', () => { clearInterval(timer); hist.disable() })
 }
 
 // 往 data\ 下的日志文件里记一条一行的流水，坏了不能误事。
@@ -183,7 +186,7 @@ function refreshGlobalConfig() {
       keyring: ring,
       abilityTexts: abilities?.patchTexts,
       search: searchConfig(),
-      passHeaders: passHeaders({ device: deviceIdentity(dataPaths().device), version: app.getVersion() }),
+      passHeaders: passHeaders({ device: deviceIdentity(dataPaths().device), version: app.getVersion(), internal: internalNow() }),
     })
     return writeGlobalConfig(texts)
   } catch {
@@ -212,7 +215,7 @@ function watchGlobalConfig() {
     refreshGlobalConfig()
   }, 2000)
   if (typeof timer.unref === 'function') timer.unref()
-  app.on('before-quit', () => clearInterval(timer))
+  app.on('will-quit', () => clearInterval(timer))
 }
 
 // 小岛的新闻红点：新闻 bot 的例行有东西送进对话、用户还没切过去看时亮。
@@ -224,7 +227,7 @@ function syncNewsDot() {
   pet?.newsAlert?.(newsGate(task?.botUnread?.('news') === true, task?.isOpen?.() === true))
 }
 
-// 右键菜单那一项「新闻」、红点点下去都走这一下：打开任务窗、切到新闻 bot
+// 新闻红点点下去走这一下：打开任务窗、切到新闻 bot（右键菜单 12-11 起不再列「新闻」）
 function openNewsBot() {
   task?.open()
   task?.showBot?.('news')
@@ -268,9 +271,22 @@ else {
     // 每天同步一次（检查更新和统计数据一次发，不分散；app/main/daily-sync.mjs）：
     // 起来一分钟后一次，之后每小时看一眼、离上次满 20 小时才真发。「自动检查更新」「分享统计数据」都关着就不连服务器。
     // 有新版本弹一次系统通知（同一版只弹一次；低于最低版本的每次启动都弹），点了打开「设置 · 关于」
+    // 0.5.2 起有新版就在后台下好（app/main/updater.mjs），下好了再弹「点这里安装」；服务器没给安装包的才照旧弹「有新版本」
+    setUpdaterHooks({
+      openAbout: () => openSettings('about'),
+      log: (event, data) => { try { appendFileSync(join(dirname(dataPaths().sync), 'update.log'), `${JSON.stringify({ at: new Date().toISOString(), event, ...data })}\n`) } catch { /* 记不了不管 */ } },
+    })
+    let kept = ''
+    try { kept = updater().init().kept || '' } catch { /* 收拾不了下次再说 */ }
     const syncTick = async (startup) => {
       try {
-        const v = await dailySync().run()
+        // 留着一份下好的安装包：起来那次真问一遍服务器（不照 sync.json），核过了才出「安装更新」
+        const v = await dailySync().run(startup && kept ? { force: true } : {})
+        // 自动更新只认这一回刚从服务器拿回来的（v.fresh），不认 sync.json 里存的（12-17 x21 P0）
+        if (v.fresh && v.auto) void updater().offer(v.latest)
+        // 能自动下的就不另弹「有新版本」（下好了会弹「点这里安装」）；版本太旧、必须更新的照旧往下走，每次启动都提醒
+        //（12-17 审计 #2：原来这里直接 return，「最低版本」那道保险对 0.5.2 用户失效）
+        if (v.fresh && v.auto && v.newer && !v.must && canFetch(v.latest, app.getVersion())) return
         if (!dailySync().shouldNotify(v, { startup }) || !Notification.isSupported()) return
         const note = new Notification({ title: t('sidemate'), body: t(v.must ? 'aboutPage.updateMustNotice' : 'aboutPage.updateNotice', { version: v.latest.version }), icon: iconPath })
         note.on('click', () => openSettings('about'))
@@ -331,7 +347,6 @@ else {
       const route = islandClick({ configured, login: plan.login })
       if (route === 'first-run' && begin({ playIntro, afterIntro: () => task?.open() })) return 'opened'
       playIslandIntro(configured)
-      guide?.saw('click') // 新手引导：点了小岛就算这一步做了
       return task.toggle(detail)
     }
     // 全局快捷键叫出 / 收起任务窗（0.5.1）：默认 Ctrl+Alt+Space，设置「显示」里能改、能关
@@ -351,7 +366,6 @@ else {
     pet = startPet({
       // 任务窗出来以后，小岛再说一遍层级
       openTask: (detail) => {
-        if (detail?.paths?.length || detail?.images?.length) guide?.saw('drop') // 新手引导：拖了文件就算这一步做了
         task.open(detail)
         pet?.refreshTop?.()
         // 小岛抢了层级，任务窗再抢回来：任务窗在小岛上面（点小岛还是能收回去）
@@ -371,7 +385,6 @@ else {
       // 小岛改了大小、或者被拖走了：任务窗跟着重摆到小岛正下方（缝 0）
       relayoutTask: () => task.relayout?.(),
     })
-    guide = createGuide({ anchor: () => pet?.anchor?.(), trayBounds: () => pet?.trayBounds?.(), taskBounds: () => task?.bounds?.(), tucked: () => pet?.tucked?.() === true, log: (event, data) => pet?.log?.(event, data) }) // 引导走到哪、怎么收的记进 pet.log
     // 新闻 bot 的对话有后台做完了还没回来看的：开机红点也亮着
     syncNewsDot()
     // 小岛、任务窗都起好了再注册快捷键（被别的程序占了只记一行，设置「显示」里会说）
@@ -386,7 +399,10 @@ else {
 
 app.on('window-all-closed', () => {})
 
-// 桌伴退出时把常驻的 dsh 进程收掉
-app.on('before-quit', () => {
+// 桌伴退出时把常驻的 dsh 进程收掉。
+// 放在 'will-quit'：'before-quit' 问话框还开着的时候收了，正在干的活就停了（点了「先不退」也救不回来）。
+app.on('will-quit', () => {
   stopDaemon()
+  // 点过「安装更新」：这会儿起安装包（跟桌伴脱钩，装完自己打开新版）
+  try { updater().onWillQuit() } catch { /* 起不了下次再点 */ }
 })

@@ -43,7 +43,8 @@ test('回车发消息不跳顶：重画时记住滚动位置，发完一定到�
   // 重画对话流时先把滚动位置记下来，没滚到底的就放回去，别跳顶
   assert.match(page, /const back = el\.scrollTop[\s\S]*?el\.scrollTop = back/)
   // 发完消息滚到底：干活中发出去的是插进去的那一句，不干活时是新的一轮
-  assert.match(page, /forceBottom = true[^\n]*\n[^\n]*act\(\{ type: view\.phase === 'working' \? 'steer' : 'send', text \}\)/)
+  // （交出去走 ./send.mjs 的 sender：主进程收下了才清输入框）
+  assert.match(page, /forceBottom = true[^\n]*\n(?:[^\n]*\n){0,2}[^\n]*sender\.send\(text, view\.phase === 'working' \? 'steer' : 'send'\)/)
   // 来了新内容：原本贴着底的接着到底，往上翻着的按离底多远决定（12-10 回归：横幅、小签行撑开时一下矮 96px）
   assert.match(page, /scrollDecision\(\{ distance, force: forceBottom \|\| stick \}\)/)
 })

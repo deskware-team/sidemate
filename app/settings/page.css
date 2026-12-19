@@ -760,7 +760,9 @@ button.btn.dark:hover { border-color: var(--ink); opacity: .9; }
 .pass-dialog .pass-terms::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
 .pass-dialog .pass-terms::-webkit-scrollbar-button { display: none; height: 0; }
 .pass-dialog .pass-terms::-webkit-scrollbar-thumb { background: rgba(34, 32, 28, 0.18); border: 4px solid transparent; border-radius: 6px; background-clip: padding-box; min-height: 28px; }
-.pass-dialog .pass-hint { font-size: var(--fs-small); line-height: 18px; color: var(--note); }
+/* 滚到底那条提示：红字（灰字用户看不懂）；滚到底后只是看不见，还占着位，弹窗高度不变 */
+.pass-dialog .pass-hint { font-size: var(--fs-small); line-height: 18px; color: var(--accent); font-weight: 500; }
+.pass-dialog .pass-hint.gone { visibility: hidden; }
 .pass-dialog .pass-check { display: flex; align-items: center; gap: 8px; font-size: var(--fs-small); line-height: 18px; color: var(--ink); cursor: pointer; }
 .pass-dialog .pass-input { box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-item); background: var(--face); font: inherit; font-size: var(--fs-small); line-height: 18px; }
 .pass-dialog .pass-input:focus { outline: none; border-color: var(--sub); }
@@ -774,3 +776,9 @@ button.btn.dark:hover { border-color: var(--ink); opacity: .9; }
 .wx-code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 26px; font-weight: 600; letter-spacing: 2px; line-height: 34px; color: var(--ink); }
 .wx-meta { font-size: var(--fs-small); line-height: 18px; color: var(--note); }
 .wx-status { min-height: 19px; font-size: var(--fs-small); line-height: 18px; color: var(--sub); }
+
+/* 窗角（12-16 用户：要圆角、不要窗外阴影）：系统画的圆角会把阴影带回来，所以窗口透明（shell.mjs），圆角在这里画。
+   底色不能放 body 上（根元素透明时 body 的底色会铺满整个窗口），放在铺满窗口的 ::before 上；clip-path 把里面的东西一起裁成圆角 */
+:root { background: transparent; }
+body { min-height: 100vh; clip-path: inset(0 round 14px); }
+body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: var(--bg); }

@@ -4,7 +4,7 @@
 // 用户还能「改回文字」，把存下来的文件取回去。这个文件只管存和取，不管界面。
 // 多长算长、怎么分流这些不算界面的判断在 ./paste-plan.mjs，跟输入框那头共用。
 
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { dataPaths } from '../paths.mjs'
@@ -46,9 +46,13 @@ export function pasteDir(root, at = new Date()) {
 
 // 找一个还没被占用的编号：贴的文字-1、贴的文字-2……
 // 同一类共用一个号：图片不管哪种格式，都顺着往下数
+// 下一个号：这一天里同一个前缀的（不管什么扩展名）都算占了，贴的 gif、bmp、png 共用一套号（12-15 x7b）
 function nextIndex(dir, prefix, exts) {
+  let names = []
+  try { names = readdirSync(dir) } catch { names = [] }
+  const used = new Set(names.filter((name) => name.startsWith(prefix)).map((name) => name.slice(prefix.length).split('.')[0]))
   for (let n = 1; ; n += 1) {
-    const taken = exts.some((ext) => existsSync(join(dir, `${prefix}${n}${ext}`)))
+    const taken = used.has(String(n)) || exts.some((ext) => existsSync(join(dir, `${prefix}${n}${ext}`)))
     if (!taken) return n
   }
 }
@@ -81,20 +85,29 @@ function headerOk(buffer, mime) {
   return false
 }
 
-// 存一张图片：先看类型和大小，再看文件头，对得上才写。
-// 图太大也照原样存（缩图的事交给 dsh，桌伴不替它管）。
+// 别的图片格式（gif、bmp、tiff、svg、heic……）：照 MIME 的后半截起扩展名，存成普通文件交给模型自己想办法看（read_image、转格式）
+function otherExt(mime) {
+  const sub = /^image\/([a-z0-9.+-]+)$/i.exec(String(mime || ''))?.[1]?.toLowerCase() || ''
+  const ext = { jpg: 'jpg', 'svg+xml': 'svg', 'x-icon': 'ico', 'vnd.microsoft.icon': 'ico', tif: 'tiff' }[sub] || sub.replace(/^x-/, '').replace(/[^a-z0-9]/g, '')
+  return ext ? `.${ext}` : '.bin'
+}
+
+// 存一张图片。12-15 审：不再拦（原来不是 PNG / JPG / WebP、文件头对不上就说「图片格式不支持」），
+// 照 dsh 的做法交给模型：认得的三种当图片（kind 'image'，模型直接看），别的、文件头对不上的存成普通文件让模型自己读。
+// 什么都没贴上（空的）就不存，也不说（原来说「粘贴失败」）。图太大也照原样存（缩图的事交给 dsh）。
 export function saveImage(dir, buffer, mime) {
-  const ext = IMAGE_TYPES[mime]
-  if (!ext) return { ok: false, code: 'Si702' }
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer ?? [])
-  if (!buf.length) return { ok: false, code: 'Si704' }
-  if (!headerOk(buf, mime)) return { ok: false, code: 'Si702' }
+  if (!buf.length) return { ok: false }
+  // 标的类型跟文件头对不上（标成 PNG、其实是 JPEG）：照文件头认；三种都对不上的存成 .bin，交给模型自己看
+  const real = headerOk(buf, mime) ? mime : Object.keys(IMAGE_TYPES).find((one) => headerOk(buf, one)) || ''
+  const image = Boolean(real)
+  const ext = image ? IMAGE_TYPES[real] : IMAGE_TYPES[mime] ? '.bin' : otherExt(mime)
   mkdirSync(dir, { recursive: true })
-  const n = nextIndex(dir, IMAGE_PREFIX, Object.values(IMAGE_TYPES))
+  const n = nextIndex(dir, IMAGE_PREFIX, [...new Set([...Object.values(IMAGE_TYPES), ext])])
   const name = `${IMAGE_PREFIX}${n}${ext}`
   const path = join(dir, name)
   writeFileSync(path, buf)
-  return { ok: true, path, name }
+  return { ok: true, path, name, image }
 }
 
 // 把存下来的文字取回去：读完就删掉这个文件。

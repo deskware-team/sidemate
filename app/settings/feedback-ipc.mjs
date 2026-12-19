@@ -14,6 +14,7 @@ import { collectDiagnostics, diagChoice, diagnosticsText, exportDiagnostics } fr
 import { listFeedback, submitFeedback } from '../feedback/client.mjs'
 import { SIDEPASS_BASE_URL, SIDEPASS_ENTRY_ID } from '../models/sidepass.mjs'
 import { passHeaders } from '../models/sidepass-account.mjs'
+import { internalNow } from '../main/internal.mjs'
 import { modelFiles } from '../models/files.mjs'
 import { appRoot, dataPaths } from '../paths.mjs'
 import { abilitiesPaths, abilitiesView as buildAbilitiesView, abilityCounts } from './abilities.mjs'
@@ -54,7 +55,7 @@ export function registerFeedbackIpc({ log = () => {}, device, modelKeyring, sear
       return ''
     }
   }
-  const passCall = () => ({ base: SIDEPASS_BASE_URL, key: passKey(), headers: passHeaders({ device: device(), version: app.getVersion() }) })
+  const passCall = () => ({ base: SIDEPASS_BASE_URL, key: passKey(), headers: passHeaders({ device: device(), version: app.getVersion(), internal: internalNow() }) })
   // 截图只认这次从选图框里选的那几张（页面传别的路径不读）
   const pickedShots = new Set()
   const shotType = (bytes) => {

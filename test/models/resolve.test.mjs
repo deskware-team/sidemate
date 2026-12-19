@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { noDeepseekYaml, singleRequestYaml } from '../../app/dsh/models.mjs'
-import { addCustom, defaults, saveCatalog } from '../../app/models/catalog.mjs'
+import { addCustom, defaults, markTested, saveCatalog } from '../../app/models/catalog.mjs'
 import { envName, KEY_BROKEN_MESSAGE } from '../../app/models/keys.mjs'
 import { resolveModel } from '../../app/models/resolve.mjs'
+import { t } from '../../app/copy/copy.mjs'
 
 // 假钥匙：不带 sk- 开头。
 const DEEPSEEK_KEY = 'test-key-deepseek'
@@ -73,17 +74,18 @@ test('默认 DeepSeek 有钥匙：能开工，补丁只有路线一段（重试�
   }
 })
 
-test('DeepSeek 没密钥：密钥未填写', () => {
+test('DeepSeek 没密钥：密钥无效（12-15 起任务窗那头跟密钥不对同一句，不带厂商名）', () => {
   const { dir, files } = scratch()
   try {
     writeCatalog(files.catalog)
     const result = resolveModel({ choice: null, files, keyring: fakeKeyring() })
     assert.equal(result.ok, false)
     assert.equal(result.reason, 'key')
-    // 错误码 Si101，停工那句在 app/copy/errors.mjs 的 stops.noKey
+    // 错误码 Si101，停工那句在 app/copy/errors.mjs 的 stops.noKey（指到 stops.keyBroken）
     assert.equal(result.code, 'Si101')
     assert.equal(result.stop, 'noKey')
-    assert.equal(result.message, 'DeepSeek 密钥未填写')
+    assert.equal(result.message, t('stops.keyBroken'))
+    assert.equal(result.message, '密钥无效')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -104,6 +106,56 @@ test('任务窗记着的是 0.4.1 下线的那条线路：模型不可用（Si10
     assert.equal(result.message, '模型不可用')
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('清单里没有默认（一条能接住的线路都没有）：跟没填密钥的 DeepSeek 一样', () => {
+  const { dir, files } = scratch()
+  try {
+    const base = defaults()
+    saveCatalog(files.catalog, { ...base, default: { entry: '', model: '', effort: null } })
+    const result = resolveModel({ choice: null, files, keyring: fakeKeyring({}) })
+    assert.equal(result.ok, false)
+    assert.equal(result.reason, 'key')
+    assert.equal(result.stop, 'noKey')
+    assert.equal(result.message, '密钥无效')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// 12-15（x6c P2）：退出通行证后清单明写「没有默认」，DeepSeek 那把钥匙最后一次测试又没通——
+// 不拿它替用户发请求（原来照样发，回 401），跟没填密钥一样拒
+test('清单没有默认、DeepSeek 有钥匙但最后一次测试没通：照没填密钥拒（不拿那把钥匙去发）', () => {
+  const { dir, files } = scratch()
+  try {
+    saveCatalog(files.catalog, { ...markTested(defaults(), 'deepseek', 'failed'), default: { entry: '' } })
+    const result = resolveModel({ choice: null, files, keyring: fakeKeyring({ deepseek: DEEPSEEK_KEY }) })
+    assert.equal(result.ok, false)
+    assert.equal(result.reason, 'key')
+    assert.equal(result.code, 'Si101')
+    assert.equal(result.stop, 'noKey')
+    assert.equal(result.message, t('stops.noKey'))
+    assert.equal(result.message, '密钥无效')
+    assert.equal(JSON.stringify(result).includes(DEEPSEEK_KEY), false, '钥匙原文不出现在返回值里')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('清单没有默认、DeepSeek 有钥匙、最后一次测试不是没通（测通了 / 没测过）：照常能用', () => {
+  for (const tested of ['ok', '']) {
+    const { dir, files } = scratch()
+    try {
+      saveCatalog(files.catalog, { ...markTested(defaults(), 'deepseek', tested), default: { entry: '' } })
+      const result = resolveModel({ choice: null, files, keyring: fakeKeyring({ deepseek: DEEPSEEK_KEY }) })
+      assert.equal(result.ok, true, `lastTest: ${tested || '（没有）'}`)
+      assert.equal(result.apiKey, DEEPSEEK_KEY)
+      assert.equal(result.entry, 'deepseek')
+      assert.equal(result.route, 'deepseek')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   }
 })
 
@@ -131,7 +183,7 @@ test('同时只能 1 个请求的自定义模型、没 DeepSeek 钥匙：能开�
   }
 })
 
-test('自定义条目没钥匙：回话说缺哪一条', () => {
+test('自定义条目没钥匙：也说「密钥无效」，不再带厂商名（12-15）', () => {
   const { dir, files } = scratch()
   try {
     writeCatalog(files.catalog, { custom: true })
@@ -142,7 +194,10 @@ test('自定义条目没钥匙：回话说缺哪一条', () => {
     })
     assert.equal(result.ok, false)
     assert.equal(result.reason, 'key')
-    assert.ok(result.message.includes('GLM'))
+    assert.equal(result.code, 'Si101')
+    assert.equal(result.stop, 'noKey')
+    assert.equal(result.message, '密钥无效')
+    assert.equal(result.message.includes('GLM'), false, '不带厂商名')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -223,7 +278,7 @@ test('档位原样带出去', () => {
   }
 })
 
-test('钥匙解不开：说去设置·模型里重新填一次，不报模型没提供', () => {
+test('钥匙解不开：说「密钥无效」（横幅上只给「设置」），不报模型没提供', () => {
   const { dir, files } = scratch()
   try {
     writeCatalog(files.catalog)

@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { codeFor, codeLine, codeOf, dshOutcome, errorCodeLine, errorText, httpOf, isCode, reasonForDsh, scrub, statusOf, stopText } from '../../app/task/codes.mjs'
+import { codeFor, codeLine, codeOf, dshOutcome, errorCodeLine, errorText, httpOf, isCode, looksBadImage, passStop, reasonForDsh, reasonForError, scrub, shownRaw, statusOf, stopKey, stopText } from '../../app/task/codes.mjs'
 // 拼那一行、截 80 个字只写在 app/copy/line.mjs（唯一一份）
 import { errorTail, errorLineText, rawText } from '../../app/copy/line.mjs'
 import { createRunner } from '../../app/task/run.mjs'
@@ -25,7 +25,8 @@ test('reason 换码：桌伴自己查出来的有固定的码，模型服务回�
   assert.equal(codeFor('noreply'), 'Si303')
   assert.equal(codeFor('badreply'), 'Si305')
   assert.equal(codeFor('network'), 'Si601')
-  assert.equal(codeFor('locked'), 'Si803')
+  // 「文件被锁定」不再有（Si803 删了）：work() 里抛 EBUSY / EPERM 也走 other
+  assert.equal(codeFor('locked'), '')
   // 桌伴自己掐表停工（Si304）、盯原件变没变（Si802）都删了
   assert.equal(codeFor('stall'), '')
   assert.equal(codeFor('changed'), '')
@@ -47,9 +48,11 @@ test('reason 换码：桌伴自己查出来的有固定的码，模型服务回�
 })
 
 test('停工那一行：只有停工那句，人话原话接在后面，码和英文原文不摆', () => {
-  assert.equal(errorLineText('模型请求失败，已保存执行进度', 'Si429', 'Rate limit reached for requests'), '模型请求失败，已保存执行进度')
-  assert.equal(errorLineText('干活的程序没起来', 'Si301'), '干活的程序没起来')
-  assert.equal(errorLineText('模型请求失败，已保存执行进度', 'Si429', '该模型当前访问量过大'), '模型请求失败，已保存执行进度：该模型当前访问量过大')
+  assert.equal(errorLineText(t('stops.fail'), 'Si429', 'Rate limit reached for requests'), t('stops.fail'))
+  assert.equal(errorLineText(t('stops.crash'), 'Si301'), t('stops.crash'))
+  assert.equal(errorLineText(t('stops.fail'), 'Si429', '该模型当前访问量过大'), `${t('stops.fail')}：该模型当前访问量过大`)
+  // 停工那几句都不再接「，已保存执行进度」
+  for (const key of ['busy', 'fail', 'timeout', 'invalid']) assert.equal(t(`stops.${key}`).includes('已保存执行进度'), false, key)
   assert.equal(errorTail('Rate limit reached for requests'), '')
   assert.equal(errorTail(''), '')
   // 截了的末尾补「…」，看得出后面还有；没截的不补
@@ -71,10 +74,10 @@ test('停工那一行：只有停工那句，人话原话接在后面，码和�
 test('码表里没有的 HTTP 码：照样记成 Si + 那个码（只进日志），停下那句说「模型请求失败」，不落 Si901', () => {
   assert.equal(httpOf('418 I am a teapot'), 418)
   assert.equal(codeFor('other', '418 I am a teapot'), 'Si418')
-  assert.equal(stopText({ reason: 'other', raw: '418 I am a teapot' }), '模型请求失败，已保存执行进度')
+  assert.equal(stopText({ reason: 'other', raw: '418 I am a teapot' }), '模型请求失败')
   assert.equal(
     errorLineText(stopText({ reason: 'other', raw: '418 I am a teapot' }), 'Si418', '418 I am a teapot'),
-    '模型请求失败，已保存执行进度',
+    '模型请求失败',
   )
   // 码表里有的照旧用码表里的那个
   assert.equal(codeFor('other', 'status 413 request too large'), 'Si413')
@@ -82,33 +85,94 @@ test('码表里没有的 HTTP 码：照样记成 Si + 那个码（只进日志�
 })
 
 test('停工那句：忙就是忙，事件点名了就用点名的', () => {
-  assert.equal(stopText({ reason: 'busy' }), '模型忙，已保存执行进度')
-  assert.equal(stopText({ reason: 'busy', biz: 1302 }), '模型忙，已保存执行进度')
-  assert.equal(stopText({ reason: 'noreply' }), '模型响应超时，已保存执行进度')
-  assert.equal(stopText({ reason: 'badreply' }), '模型回的内容不完整，已保存执行进度')
-  assert.equal(stopText({ reason: 'locked', name: '周报.docx' }), '文件被锁定：周报.docx')
-  assert.equal(stopText({ reason: 'crash' }), '干活的程序意外退出了')
+  assert.equal(stopText({ reason: 'busy' }), '模型忙')
+  assert.equal(stopText({ reason: 'busy', biz: 1302 }), '模型忙')
+  assert.equal(stopText({ reason: 'noreply' }), '模型响应超时')
+  assert.equal(stopText({ reason: 'badreply' }), '模型回的内容不完整')
+  // 「文件被锁定」不再有：照没归上类的说，文件名不露
+  assert.equal(stopText({ reason: 'locked', name: '周报.docx' }), t('stops.other'))
+  // 程序类的一律「任务进程错误」
+  assert.equal(stopText({ reason: 'crash' }), '任务进程错误')
+  assert.equal(stopText({ reason: 'toolcall' }), '任务进程错误')
+  assert.equal(stopText({ reason: 'other' }), '任务进程错误')
+  assert.equal(t('St608'), '任务进程错误')
+  // 没填密钥、密钥不对：都说「密钥无效」，不带厂商名
+  assert.equal(stopText({ reason: 'key', code: 'Si101', stop: 'noKey', vars: { vendor: 'DeepSeek' } }), '密钥无效')
+  assert.equal(stopText({ reason: 'key', code: 'Si101', stop: 'noKeyAny' }), '密钥无效')
+  assert.equal(stopText({ reason: 'key', code: 'Si101', stop: 'keyBroken' }), '密钥无效')
+  assert.equal(stopText({ reason: 'key', raw: '401 Unauthorized' }), '密钥无效')
   // 事件里自带码表里的码就用它
-  assert.equal(codeOf({ reason: 'other', code: 'Si206' }), 'Si206')
+  assert.equal(codeOf({ reason: 'other', code: 'Si902' }), 'Si902')
 })
 
 test('模型请求的错：dsh 的码和 HTTP 状态只进日志，界面上只有停下那句', () => {
   const event = { type: 'error', reason: 'busy', dshCode: 'RATE_LIMIT', status: 429, raw: 'Too Many Requests' }
   assert.equal(codeOf(event), 'RATE_LIMIT 429')
-  assert.equal(stopText(event, codeOf(event)), '模型忙，已保存执行进度')
+  assert.equal(stopText(event, codeOf(event)), '模型忙')
   // 横幅整行（停工那句 + 后面那截灰字）没有码，也没有英文原文
-  assert.equal(`${stopText(event, codeOf(event))}${errorTail(event.raw)}`, '模型忙，已保存执行进度')
+  assert.equal(`${stopText(event, codeOf(event))}${errorTail(event.raw)}`, '模型忙')
   // 没有状态：就只有码
   assert.equal(codeOf({ dshCode: 'EMPTY_RESPONSE' }), 'EMPTY_RESPONSE')
-  assert.equal(stopText({ dshCode: 'EMPTY_RESPONSE' }, 'EMPTY_RESPONSE'), '模型请求失败，已保存执行进度')
+  assert.equal(stopText({ dshCode: 'EMPTY_RESPONSE' }, 'EMPTY_RESPONSE'), '模型服务暂不可用')
   // dsh 的各种码 → 停下那句
   assert.equal(stopText({ dshCode: 'AUTH', status: 401 }), '密钥无效')
-  assert.equal(stopText({ dshCode: 'TRANSPORT' }), '连不上模型服务，已保存执行进度')
-  assert.equal(stopText({ dshCode: 'TIMEOUT' }), '模型响应超时，已保存执行进度')
-  assert.equal(stopText({ dshCode: 'SERVER', status: 503 }), '模型请求失败，已保存执行进度')
-  assert.equal(stopText({ dshCode: 'MISSING_CREDENTIAL' }), '密钥未填写')
+  assert.equal(stopText({ dshCode: 'TRANSPORT' }), '模型服务暂不可用')
+  assert.equal(stopText({ dshCode: 'TIMEOUT' }), '模型响应超时')
+  assert.equal(stopText({ dshCode: 'SERVER', status: 503 }), '模型服务暂不可用')
+  assert.equal(stopText({ dshCode: 'MISSING_CREDENTIAL' }), '密钥无效')
+  assert.equal(stopText({ dshCode: 'QUOTA', status: 402 }), '余额不足')
+  // 服务出错的几个码也说「模型服务暂不可用」
+  for (const code of ['Si500', 'Si502', 'Si503', 'Si504']) assert.equal(stopText({}, code), '模型服务暂不可用', code)
+  assert.equal(stopText({}, 'Si402'), '余额不足')
+  assert.equal(stopText({}, 'Si101'), '密钥无效')
+  assert.equal(stopText({}, 'Si401'), '密钥无效')
+  assert.equal(stopText({}, 'Si901'), '任务进程错误')
   // 桌伴自己的错照旧用 Si 码
   assert.equal(codeOf({ reason: 'crash' }), 'Si301')
+})
+
+test('通行证线路的钥匙 / 额度类错：照服务器回的 error.type 挑那一句；认不出种类的 401 当体验码无效、403 当用户受限', () => {
+  const body = (type) => JSON.stringify({ error: { type, message: 'x' } })
+  const of = (event) => passStop({ route: 'sidepass', ...event })
+  for (const type of ['invalid_code', 'code_disabled', 'code_expired', 'code_bound']) assert.equal(of({ reason: 'key', raw: `401 ${body(type)}` }), 'passInvalid', type)
+  assert.equal(of({ reason: 'quota', raw: `402 ${body('quota_exhausted')}` }), 'passLimit')
+  for (const type of ['no_entitlement', 'device_removed', 'device_limit', 'account_banned', 'account_disabled']) assert.equal(of({ reason: 'key', raw: `403 ${body(type)}` }), 'passBlocked', type)
+  assert.equal(of({ reason: 'key', status: 401, raw: 'Unauthorized' }), 'passInvalid')
+  assert.equal(of({ reason: 'key', status: 403, raw: 'Forbidden' }), 'passBlocked')
+  // 不是通行证线路、不是钥匙 / 额度类的错：不管
+  assert.equal(passStop({ route: 'deepseek', reason: 'key', raw: `401 ${body('invalid_code')}` }), '')
+  assert.equal(of({ reason: 'network', raw: 'socket hang up' }), '')
+  // 那几句
+  assert.equal(stopText({ route: 'sidepass', reason: 'key', raw: `401 ${body('code_expired')}` }), '体验码无效')
+  assert.equal(stopText({ route: 'sidepass', reason: 'quota', raw: `402 ${body('quota_exhausted')}` }), '已达到使用限额')
+  assert.equal(stopText({ route: 'sidepass', reason: 'key', raw: `403 ${body('device_limit')}` }), '用户受限，请在小程序里查询')
+})
+
+test('横幅后面那截原话：只接 DeepSeek 的（deepseek / sidepass 线路），钥匙、通行证、余额那几句不接', () => {
+  assert.equal(shownRaw({ route: 'deepseek', reason: 'other', raw: '400 Bad Request' }), '400 Bad Request')
+  assert.equal(shownRaw({ route: 'sidepass', reason: 'busy', raw: '429 Too Many Requests' }), '429 Too Many Requests')
+  assert.equal(shownRaw({ route: 'custom', reason: 'other', raw: '400 Bad Request' }), '')
+  assert.equal(shownRaw({ reason: 'other', raw: '400 Bad Request' }), '')
+  for (const key of ['keyBroken', 'noKey', 'noKeyAny', 'passInvalid', 'passLimit', 'passBlocked', 'balance']) {
+    assert.equal(shownRaw({ route: 'deepseek', raw: '401 x' }, key), '', key)
+  }
+  assert.equal(shownRaw({ route: 'deepseek', reason: 'key', raw: '401 Unauthorized' }), '')
+  assert.equal(shownRaw({ route: 'deepseek', reason: 'quota', raw: '402 Insufficient Balance' }), '')
+})
+
+test('连不上：哪条线路都说「模型服务暂不可用」，不照线路猜原因（12-15 断网实测：通行证线路断网被说成「通行证已退出」）', () => {
+  const say = '模型服务暂不可用'
+  assert.equal(stopText({ reason: 'network', route: 'sidepass', raw: 'socket hang up' }), say)
+  assert.equal(stopText({ reason: 'network', route: 'sidepass', dshCode: 'TRANSPORT', raw: 'getaddrinfo ENOTFOUND api.deskware.cn' }), say)
+  assert.equal(stopText({ reason: 'network', route: 'custom', raw: 'getaddrinfo ENOTFOUND api.example.invalid' }), say)
+  assert.equal(stopText({ reason: 'network', route: 'custom', raw: 'connect ECONNREFUSED 127.0.0.1:9' }), say)
+  assert.equal(stopText({ reason: 'network', route: 'deepseek', raw: 'socket hang up' }), say)
+  assert.equal(stopText({ reason: 'network' }), say)
+  assert.equal(stopText({ dshCode: 'TRANSPORT' }), say)
+  // 通行证断网：不说「已退出」，也不接「（这一轮用的是 X）」
+  assert.equal(stopText({ reason: 'network', route: 'sidepass', modelName: '桌伴通行证' }), '模型服务暂不可用')
+  // 自定义线路：服务那边真回了 404（没这个地址）才说地址
+  assert.equal(stopText({ reason: 'other', route: 'custom', raw: '404 Not Found' }), '连不上这个模型的地址，去设置 › 模型看看地址对不对')
 })
 
 test('模型请求的错：横幅数据里带着 dsh 的码（只进日志），横幅上没有码', () => {
@@ -117,7 +181,7 @@ test('模型请求的错：横幅数据里带着 dsh 的码（只进日志），
   const step = reduceTask(state, { type: 'error', reason: 'busy', dshCode: 'RATE_LIMIT', status: 429, raw: 'Too Many Requests', taskId: 'r1' })
   const item = step.state.flow.find((one) => one.kind === 'error')
   assert.ok(item, '没有报错那一行')
-  assert.equal(item.text, '模型忙，已保存执行进度')
+  assert.equal(item.text, '模型忙')
   assert.equal(item.code, 'RATE_LIMIT 429')
   const block = toTaskView(step.state, { root: '' }).banner
   assert.equal(block.code, 'RATE_LIMIT 429')
@@ -155,7 +219,11 @@ test('报错那行：只有停工那句，码不进横幅', () => {
   // Si401 说「密钥无效」（errors.mjs 码表，跟设置里测试同一句），不再笼统说模型请求失败
   assert.equal(item.text, '密钥无效')
   assert.equal(item.code, 'Si401')
+  // 钥匙类的错有专门那一句：服务商原话不摆在横幅上（哪条线路都一样）；那一行里原话整段留着（给会话判断用）
   assert.equal(item.raw, '401 Unauthorized: Authentication Fails')
+  assert.equal(item.hideRaw, true)
+  const ds = reduceTask(state, { type: 'error', reason: 'key', route: 'deepseek', raw: '401 Unauthorized: Authentication Fails', taskId: 'r1' })
+  assert.equal(toTaskView(ds.state, { root: '' }).banner.raw, '')
   // 页面不在对话流里画它，画成输入框上方的红色横幅（报错级）
   const view = toTaskView(step.state, { root: '' })
   assert.equal(view.blocks.some((one) => one.kind === 'error'), false)
@@ -223,7 +291,9 @@ test('模型算不通：界面有码，task.log 里有一行码和细节', async
   await until(() => h.runner.view().phase === 'error')
   const block = h.runner.view().banner
   assert.equal(block.code, 'Si101')
-  assert.equal(block.text, 'DeepSeek 密钥未填写')
+  // 没填密钥也说「密钥无效」，不带厂商名，只给「设置」
+  assert.equal(block.text, '密钥无效')
+  assert.deepEqual(block.buttons, [{ action: 'settings', label: t('desk.goSettings') }])
   assert.equal(block.raw, '', '桌伴自己的错没有原文')
   const line = h.seen.log.find(([event]) => event === 'error-code')
   assert.ok(line, '日志里没有 error-code 那一行')
@@ -239,7 +309,8 @@ test('不能在原件所在的文件夹里干活：真走到了算没归上类�
   await until(() => h.runner.view().phase === 'error')
   const block = h.runner.view().banner
   assert.equal(block.code, 'Si901')
-  assert.equal(block.text, '这一步没做成，再试一次看看')
+  assert.equal(block.text, t('stops.other'))
+  assert.equal(block.text, '任务进程错误')
   assert.equal(isCode('Si205'), false)
   const line = h.seen.log.find(([event]) => event === 'error-code')
   assert.ok(line, '日志里没有 error-code 那一行')
@@ -247,38 +318,44 @@ test('不能在原件所在的文件夹里干活：真走到了算没归上类�
   assert.match(line[1].detail, /folder of the originals/)
 })
 
-test('界面上显示的报错只有那句：粘贴、打开对话、装能力', () => {
+test('界面上显示的报错只有那句：打开对话、装能力（粘贴不再提示）', () => {
   // 停下那句照码表查；码不进这一行
-  assert.equal(errorText('Si702'), '图片格式不支持')
-  assert.equal(errorText('Si704'), '粘贴失败')
   assert.equal(errorText('Si902'), '对话打开失败')
   assert.equal(errorText('Si906'), '安装失败')
   // 有人话原话的接在后面（装能力失败的原因也当原话）
   assert.equal(errorText('Si906', 'GitHub 连接失败'), '安装失败：GitHub 连接失败')
   // 码表里没有的码：停下那句说「模型请求失败」
-  assert.equal(errorText('Si418'), '模型请求失败，已保存执行进度')
+  assert.equal(errorText('Si418'), '模型请求失败')
   assert.equal(errorText(''), '')
+  // 「图片格式不支持」「粘贴失败」那两句没了
+  assert.throws(() => t('stops.pasteType'), /没有/)
+  assert.throws(() => t('stops.pasteNone'), /没有/)
 })
 
 test('码表：删掉的码不在了', () => {
-  for (const code of ['Si702', 'Si704', 'Si902', 'Si906']) {
+  for (const code of ['Si902', 'Si906']) {
     assert.equal(isCode(code), true, `${code} 不在码表里`)
   }
-  // 并进别的码、或者整条删掉的（Si201–Si203：桌伴不再自己降权限，只靠 dsh 的沙箱）
-  for (const code of ['Si102', 'Si201', 'Si202', 'Si203', 'Si204', 'Si205', 'Si304', 'Si802', 'Si804', 'Si905', 'Si703', 'Si903', 'Si904']) assert.equal(isCode(code), false, code)
+  // 并进别的码、或者整条删掉的（Si201–Si203：桌伴不再自己降权限，只靠 dsh 的沙箱；
+  // Si702 / Si704 贴图不再提示，Si803 文件被锁定不再单说：12-15）
+  for (const code of ['Si102', 'Si201', 'Si202', 'Si203', 'Si204', 'Si205', 'Si304', 'Si802', 'Si804', 'Si905', 'Si703', 'Si903', 'Si904', 'Si702', 'Si704', 'Si803']) assert.equal(isCode(code), false, code)
   // 对话记录不存在、任务文件夹不存在：状态码 St802 / St803
   assert.equal(t('St802'), '对话记录不存在')
   assert.equal(t('St803'), '任务文件夹不存在')
 })
 test('输入框上方那一条：报错和提示都有时只给报错；提示点 × 或发下一句就收起', () => {
   let state = reduceTask(createTask(), { type: 'send', text: '写周报', runId: 'n1' }).state
-  // 不停工的错（贴的图格式不对）：提示级，灰色一行
-  state = reduceTask(state, { type: 'paste', files: [], code: 'Si702' }).state
-  assert.deepEqual(toTaskView(state).banner, { level: 'notice', text: '图片格式不支持', code: 'Si702', raw: '', buttons: [] })
+  // 贴的图格式不对、什么都没贴上：12-15 起不再出提示
+  const pasted = reduceTask(state, { type: 'paste', files: [], code: 'Si702' })
+  assert.equal(pasted.state, state)
+  assert.equal(toTaskView(pasted.state).banner, null)
+  // 壳插的一行提示（notice 事件）：提示级，灰色一行
+  state = reduceTask(state, { type: 'notice', taskId: 'n1', text: '一行提示' }).state
+  assert.deepEqual(toTaskView(state).banner, { level: 'notice', text: '一行提示', code: '', raw: '', buttons: [] })
   // 这一轮又停了：只给报错
   const stopped = reduceTask(state, { type: 'error', reason: 'crash', taskId: 'n1' }).state
   const banner = toTaskView(stopped).banner
-  assert.deepEqual([banner.level, banner.text, banner.code], ['block', '干活的程序意外退出了', 'Si301'])
+  assert.deepEqual([banner.level, banner.text, banner.code], ['block', '任务进程错误', 'Si301'])
   // 点重来：横幅和提示都收起
   const again = reduceTask(stopped, { type: 'retry', runId: 'n2' }).state
   assert.equal(toTaskView(again).banner, null)
@@ -293,7 +370,7 @@ test('dsh 给了失败那一行：HTTP 状态只信它给的，没有就是 0（
   const event = { reason: 'network', dshCode: failure.code, status: statusOf(failure, ''), raw: failure.message }
   assert.equal(event.status, 0)
   assert.equal(codeOf(event), 'TRANSPORT')
-  assert.equal(stopText(event), '连不上模型服务，已保存执行进度')
+  assert.equal(stopText(event), '模型服务暂不可用')
   const line = errorCodeLine(event)
   assert.equal(line.code, 'TRANSPORT')
   assert.equal(line.http, undefined, '没有 HTTP 状态就不写')
@@ -303,7 +380,7 @@ test('dsh 给了失败那一行：HTTP 状态只信它给的，没有就是 0（
   assert.equal(statusOf(null, '418 I am a teapot'), 418)
 })
 
-test('AUTH 401 不分线路：都说「密钥无效」，横幅引去设置页', () => {
+test('AUTH 401 不分线路（通行证线路除外）：都说「密钥无效」，横幅只给「设置」', () => {
   const reason = reasonForDsh('AUTH')
   assert.equal(reason, 'key')
   let state = createTask()
@@ -312,17 +389,75 @@ test('AUTH 401 不分线路：都说「密钥无效」，横幅引去设置页',
   const item = step.state.flow.find((one) => one.kind === 'error')
   assert.ok(item, '没有报错那一行')
   assert.equal(item.text, '密钥无效')
-  assert.deepEqual(item.buttons.map((one) => one.action), ['settings', 'retry'])
+  assert.deepEqual(item.buttons.map((one) => one.action), ['settings'])
   const block = toTaskView(step.state, { root: '' }).banner
-  assert.deepEqual(block.buttons.map((one) => one.action), ['settings', 'retry'])
+  assert.deepEqual(block.buttons, [{ action: 'settings', label: '设置' }])
 })
 
-test('EMPTY_RESPONSE：等待行和停下时说的是一回事', () => {
+test('图不行：原文里说图太大、打不开就是图的事（不再单说，照「模型请求失败」）；普通 400 照旧', () => {
+  // 认得出是图的事
+  assert.equal(looksBadImage('image too large'), true)
+  assert.equal(looksBadImage('Could not process image'), true)
+  assert.equal(looksBadImage('413 Payload Too Large (image)'), true)
+  assert.equal(looksBadImage('解码失败：这张图打不开'), true)
+  // 跟图没关系
+  assert.equal(looksBadImage('400 Bad Request'), false)
+  assert.equal(looksBadImage('invalid request: image parameter missing'), false)
+  // 归类：图的事归图，不归「这一句太长」
+  assert.equal(reasonForError({ reason: 'other', raw: 'image too large' }), 'badImage')
+  assert.equal(reasonForError({ reason: 'other', raw: 'Could not process image' }), 'badImage')
+  assert.equal(reasonForError({ reason: 'other', raw: '413 request too large image' }), 'badImage')
+  assert.equal(reasonForError({ reason: 'other', raw: '400 Bad Request' }), 'other')
+  assert.equal(reasonForError({ reason: 'other', raw: 'context length exceeded' }), 'tooLong')
+  // 服务只说了超了多少（没说是哪一句太长）：也算这一句太长
+  assert.equal(reasonForError({ reason: 'other', raw: '67185 tokens exceeds max 32768' }), 'tooLong')
+  assert.equal(reasonForError({ reason: 'other', raw: 'user input too long, 72699 tokens exceeds max 32768' }), 'tooLong')
+  // 码：请求太大
+  assert.equal(codeFor('other', 'image too large'), 'Si413')
+  assert.equal(codeFor('other', '400 Bad Request image'), 'Si400')
+  // 图的事不再单说（不带名字、不说「去掉它再试」）：会话那头先悄悄重来一次，重来还不行才说「模型请求失败」
+  assert.equal(stopText({ reason: 'other', raw: 'image too large: photo.png' }), '模型请求失败')
+  assert.equal(stopText({ reason: 'other', raw: 'image too large' }), '模型请求失败')
+  // 这一句太长也一样
+  assert.equal(stopText({ reason: 'tooLong' }), '模型请求失败')
+  assert.equal(stopKey('Si413', { reason: 'other', raw: 'context length exceeded' }), 'fail')
+})
+
+test('服务说图坏了（malformed image）：认得出是图的事，不当「服务出错」停在这儿；不再单说「这张图打不开」', () => {
+  const raw = 'Invalid params: Unsupported or malformed image data.'
+  // 认得出是图的事（dsh 只给了「服务出错」，也得看原文）
+  assert.equal(looksBadImage(raw), true)
+  assert.equal(reasonForError({ reason: 'server', raw }), 'badImage')
+  assert.equal(reasonForError({ reason: 'other', raw }), 'badImage')
+  // 图太大、图打不开：都是那一句「模型请求失败」
+  assert.equal(stopKey('Si500', { reason: 'server', raw }), 'fail')
+  assert.equal(stopKey('Si500', { reason: 'server', raw: 'image too large' }), 'fail')
+  assert.equal(stopText({ reason: 'server', raw, name: '坏图.jpg' }), '模型请求失败')
+  assert.equal(stopText({ reason: 'server', raw }), '模型请求失败')
+  let state = createTask()
+  state = { ...state, runId: 'r1', phase: 'working', round: 1 }
+  // 第一次（会话那头带 recovering）：不出横幅、不通知，等着悄悄重来
+  const quiet = reduceTask(state, { type: 'error', reason: 'server', dshCode: 'SERVER', status: 500, raw, name: '坏图.jpg', taskId: 'r1', recovering: true })
+  assert.equal(quiet.state.phase, 'error')
+  assert.equal(quiet.pet, null)
+  assert.equal(quiet.notify, '')
+  // 重来还不行：「模型请求失败」+「重试」，不说是哪张图
+  const step = reduceTask(state, { type: 'error', reason: 'server', dshCode: 'SERVER', status: 500, raw, name: '坏图.jpg', taskId: 'r1' })
+  assert.equal(step.state.phase, 'error', '不当服务出错停在这儿')
+  const item = step.state.flow.find((one) => one.kind === 'error')
+  assert.ok(item, '没有报错那一行')
+  assert.equal(item.text, '模型请求失败')
+  assert.deepEqual(item.buttons.map((one) => one.action), ['retry'])
+})
+
+test('EMPTY_RESPONSE：等待行和停下时说的是一回事（跟连不上同一句「模型服务暂不可用」）', () => {
   const outcome = dshOutcome('EMPTY_RESPONSE')
   assert.equal(outcome.reason, 'server')
-  assert.equal(outcome.stop, 'fail')
-  // 等待行那行说服务出错，停下那句说请求失败：同一类错，说法一致
-  assert.equal(waitHead(outcome.reason), '模型服务出错，')
-  assert.equal(stopText({ dshCode: 'EMPTY_RESPONSE' }), '模型请求失败，已保存执行进度')
+  assert.equal(outcome.stop, 'broken')
+  // 等待行那行、停下那句都说「模型服务暂不可用」
+  assert.equal(waitHead(outcome.reason), '模型服务暂不可用，')
+  assert.equal(waitHead('network'), '模型服务暂不可用，')
+  assert.equal(stopText({ dshCode: 'EMPTY_RESPONSE' }), '模型服务暂不可用')
   assert.equal(stopText({ dshCode: 'EMPTY_RESPONSE' }), stopText({ dshCode: 'SERVER' }))
+  assert.equal(stopText({ dshCode: 'EMPTY_RESPONSE' }), stopText({ dshCode: 'TRANSPORT' }))
 })

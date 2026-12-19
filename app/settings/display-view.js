@@ -17,8 +17,8 @@ export const ISLAND_CHOICES = [
   { value: 1.25, label: t('display.large') },
 ]
 
-// 一组按钮：摆上去、标好选中的那颗；左右（上下）方向键往前后档切
-function renderGroup(host, kind, choices, current, onPick) {
+// 一组按钮：摆上去、标好选中的那颗；左右（上下）方向键往前后档切。显示页那两组档位和权限页那三档共用
+export function renderGroup(host, kind, choices, current, onPick) {
   const buttons = choices.map((one) => {
     const button = document.createElement('button')
     button.type = 'button'
@@ -65,36 +65,69 @@ export function renderDisplay(view, onPick) {
 
 // 快捷键那一行（0.5.1 app/main/hotkey.mjs）：钮上写现在的组合键，点了进录制（钮上写「按住 Ctrl 或 Alt…」），
 // 按下去的那一下原样交给主进程换算、注册；Esc 取消。被占了、按得不像样，标题下面冒一行红字；没事不写字。
-// state：主进程给的 { on, text, taken, bad, defaultText }；api：{ set(input) }，input 是按下去那一下 / '' 关掉 / null 用回默认
+// 录制最多 5 秒：没按完、或者切到别的页、或者窗口失焦，都退出录制。
+// state：主进程给的 { on, text, taken, bad, problem, suggest, defaultText }；api：{ set(input) }，input 是按下去那一下 / '' 关掉 / null 用回默认
+const RECORD_MS = 5000
+
 export function renderHotkey(state, api) {
   const btn = document.querySelector('#hotkey-btn')
   const off = document.querySelector('#hotkey-off')
   const note = document.querySelector('#hotkey-note')
   if (!btn || !off || !note) return
+  let current = state
+  let timer = 0
+  let onKey = null
+  // 退出录制：撤掉监听、停掉计时器
+  function stop() {
+    if (timer) { clearTimeout(timer); timer = 0 }
+    if (onKey) { window.removeEventListener('keydown', onKey, true); onKey = null }
+    document.removeEventListener('visibilitychange', onVisibility)
+    window.removeEventListener('blur', onBlur)
+  }
   const paint = (s) => {
-    if (!s) { document.querySelector('#hotkey-row').hidden = true; return }
+    const next = s || current
+    current = next
+    stop()
+    if (!next) { document.querySelector('#hotkey-row').hidden = true; return }
     btn.classList.remove('recording')
-    btn.textContent = s.on ? s.text : t('display.hotkeyNone')
-    off.textContent = s.on ? t('display.hotkeyOff') : t('display.hotkeyDefault')
-    const warn = s.bad ? t('display.hotkeyBad') : s.taken ? t('display.hotkeyTaken') : ''
+    btn.textContent = next.on ? next.text : t('display.hotkeyNone')
+    off.textContent = next.on ? t('display.hotkeyOff') : t('display.hotkeyDefault')
+    // 两句可能同时成立：刚录的那个被拦下不让用、现在用的那组又被别的程序占着——两句都要说，别互相盖掉
+    const rejected = next.bad
+      ? (next.problem === 'system' ? t('display.hotkeySystem') : next.problem === 'edit' ? t('display.hotkeyEdit') : t('display.hotkeyBad'))
+      : ''
+    const occupied = next.taken
+      ? (next.suggest ? `${t('display.hotkeyTaken')} ${t('display.hotkeyTry', { key: next.suggest })}` : t('display.hotkeyTaken'))
+      : ''
+    const warn = [rejected, occupied].filter(Boolean).join('；')
     note.textContent = warn
     note.hidden = !warn
     note.classList.toggle('warn', Boolean(warn))
-    btn.onclick = () => {
-      btn.classList.add('recording')
-      btn.textContent = t('display.hotkeyRecord')
-      const onKey = (event) => {
-        event.preventDefault()
-        event.stopPropagation()
-        if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return
-        window.removeEventListener('keydown', onKey, true)
-        if (event.key === 'Escape' && !event.ctrlKey && !event.altKey) { paint(s); return }
-        const { key, code, ctrlKey, altKey, shiftKey, metaKey } = event
-        void api.set({ key, code, ctrlKey, altKey, shiftKey, metaKey }).then(paint)
-      }
-      window.addEventListener('keydown', onKey, true)
+    btn.onclick = startRecord
+    off.onclick = () => { void api.set(current.on ? '' : null).then(paint) }
+  }
+  // 切到别的页、或者窗口失焦：一样退出录制
+  function onVisibility() { if (document.visibilityState === 'hidden') paint(current) }
+  function onBlur() { paint(current) }
+  function startRecord() {
+    stop()
+    btn.classList.add('recording')
+    btn.textContent = t('display.hotkeyRecord')
+    onKey = (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return
+      window.removeEventListener('keydown', onKey, true)
+      onKey = null
+      if (event.key === 'Escape' && !event.ctrlKey && !event.altKey) { paint(current); return }
+      const { key, code, ctrlKey, altKey, shiftKey, metaKey } = event
+      void api.set({ key, code, ctrlKey, altKey, shiftKey, metaKey }).then(paint)
     }
-    off.onclick = () => { void api.set(s.on ? '' : null).then(paint) }
+    window.addEventListener('keydown', onKey, true)
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('blur', onBlur)
+    // 5 秒还没按完就退出录制
+    timer = setTimeout(() => paint(current), RECORD_MS)
   }
   paint(state)
 }

@@ -24,6 +24,33 @@ test('认不清的字要标出来，不猜一个抄进表里', () => {
   }
 })
 
+test('外部事实：没搜过就别说查不到', () => {
+  for (const word of ['外部事实', '没搜过就别说「查不到」', '搜了没找到', '照材料写，不用搜']) {
+    assert.ok(skill.includes(word), `交付前自查技能里少了：${word}`)
+  }
+})
+
+test('外部事实：出处链接原样复制，交付前再打开一次', () => {
+  for (const word of ['原样复制，不凭记忆敲', '每个链接用读网页工具再打开一次', '只写文件名和文号、不写链接']) {
+    assert.ok(skill.includes(word), `交付前自查技能里少了：${word}`)
+  }
+})
+
+test('趋势词要拿逐期数据核；建议不假设数据里没有的原因', () => {
+  for (const word of [
+    '一路', '持续', '连续', '逐月', '始终', '每个月都', '逐期数据过一遍',
+    '建议核实 12 月冲高的原因', '不写「复制 12 月排班与促销节奏」',
+  ]) {
+    assert.ok(skill.includes(word), `交付前自查技能里少了：${word}`)
+  }
+})
+
+test('中文字体只用这台电脑装了的', () => {
+  for (const word of ['这台电脑装了的', 'sidemate-writing「公文里的时间和格式」']) {
+    assert.ok(skill.includes(word), `交付前自查技能里少了：${word}`)
+  }
+})
+
 test('识别扫描件的工具说明里也写了认不清要标出来', () => {
   const text = t('deskTools.scanDescription')
   assert.match(text, /认不清的字和数字不要猜/)

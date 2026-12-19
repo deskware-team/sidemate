@@ -12,13 +12,13 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRetryWatcher } from './retry-log.mjs'
 import { createStreamWatcher } from './stream-plugin.mjs'
 import { isCrashLoop, TAIL_LINES, writeCrashLog } from './crash-log.mjs'
-import { appPaths } from '../paths.mjs'
+import { appPaths, dataPaths } from '../paths.mjs'
 
 // 桌伴的 package.json（开发时在仓库根，装好后在 resources\app 下）
 const APP_PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json')
@@ -86,11 +86,6 @@ export function stopAllDaemons() {
   // 桌伴退出：收掉就完了，不再补新的
   for (const daemon of [...daemons.values()]) daemon.stop('', { respawn: false })
   daemons.clear()
-}
-
-// 现在有几个常驻进程（测试里看这个）
-export function daemonCount() {
-  return daemons.size
 }
 
 // 额外的环境变量：各家的模型钥匙都放进来，一个进程里几条线路都能用。
@@ -252,6 +247,8 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
       appVersion: versionAt(APP_PACKAGE),
       dshVersion: dshVersionOf(launch),
     })
+    // 崩了记一行到 task.log：退出码、信号（导出诊断信息时带着，排查看得到）
+    logCrash({ exitCode, signal })
     for (const { reject } of pending.values()) reject(new Error(`dsh stopped: ${detail.detail || 'exit'}`))
     pending.clear()
     watcher?.stop()
@@ -277,6 +274,19 @@ export function createDaemon({ build, onLog, keepAlive: keep = false, key = '' }
   const crashDir = () => {
     const home = launch?.home || ''
     return home ? join(appPaths(home).data, 'crash') : ''
+  }
+
+  // 崩了记一行到 task.log（跟别的日志一个写法：一行一个 JSON）
+  const logCrash = (detail = {}) => {
+    const home = launch?.home || ''
+    if (!home) return
+    try {
+      const file = dataPaths(home).taskLog
+      mkdirSync(dirname(file), { recursive: true })
+      appendFileSync(file, `${JSON.stringify({ t: Date.now(), event: 'dsh-crash', exitCode: detail.exitCode ?? null, signal: detail.signal ?? null })}\n`)
+    } catch {
+      // 日志坏了不能误事
+    }
   }
 
   // 自动重起：不等下一个任务来。桌伴自己收掉的进程不算崩，也不会走到这里

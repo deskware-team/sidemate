@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { bubbleOf, elapsedText } from '../../app/pet/bubble.mjs'
-import { t } from '../../app/copy/copy.mjs'
+import { has, t } from '../../app/copy/copy.mjs'
 import { clearHeld, createState, reduce } from '../../app/pet/state.mjs'
 
 test('待命：几句轮换（页面每次张开换一句），没有能点的；当前模型能看图才加「拖个图片试试？」', () => {
@@ -49,16 +49,17 @@ test('干活中在等重试：模型忙，N 秒后重试；倒数到 0 是重新
   assert.equal(bubbleOf({ mode: 'work', wait: now - 1, elapsed: '2 分' }, now).text, '模型忙，重新连接中')
 })
 
-test('等重试时照错的种类说：断网说「模型连接中断」，服务出错说「模型服务出错」，跟任务窗那行一样', () => {
+test('等重试时照错的种类说：断网、服务出错都说「模型服务暂不可用」（12-15 审），模型忙说「模型忙」，跟任务窗那行一样', () => {
   const now = 1_000_000
-  assert.equal(bubbleOf({ mode: 'work', wait: now + 37_000, waitKind: 'network' }, now).text, '模型连接中断，37 秒后重试')
-  assert.equal(bubbleOf({ mode: 'work', wait: now + 37_000, waitKind: 'server' }, now).text, '模型服务出错，37 秒后重试')
+  assert.equal(bubbleOf({ mode: 'work', wait: now + 37_000, waitKind: 'network' }, now).text, '模型服务暂不可用，37 秒后重试')
+  assert.equal(bubbleOf({ mode: 'work', wait: now + 37_000, waitKind: 'server' }, now).text, '模型服务暂不可用，37 秒后重试')
+  assert.equal(bubbleOf({ mode: 'work', wait: now - 1, waitKind: 'server' }, now).text, '模型服务暂不可用，重新连接中')
   assert.equal(bubbleOf({ mode: 'work', wait: now + 37_000, waitKind: 'busy' }, now).text, '模型忙，37 秒后重试')
-  assert.equal(bubbleOf({ mode: 'work', wait: now - 1, waitKind: 'network' }, now).text, '模型连接中断，重新连接中')
+  assert.equal(bubbleOf({ mode: 'work', wait: now - 1, waitKind: 'network' }, now).text, '模型服务暂不可用，重新连接中')
   // 小岛记着种类：任务窗那头的进度事件带过来
   let s = reduce(createState(), { type: 'progress', taskId: 't1', text: '', wait: now + 5_000, waitKind: 'network' }).state
   assert.equal(s.waitKind, 'network')
-  assert.equal(bubbleOf(s, now).text, '模型连接中断，5 秒后重试')
+  assert.equal(bubbleOf(s, now).text, '模型服务暂不可用，5 秒后重试')
   s = reduce(s, { type: 'progress', taskId: 't1', text: '' }).state
   assert.equal(s.wait, undefined)
   assert.equal(s.waitKind, undefined)
@@ -75,32 +76,40 @@ test('回完了（12-11）：小岛说「有新消息」，交了文件也不给
   // 系统通知知道是哪个伙伴就说是谁回的；不知道就说有新消息
   assert.equal(reduce(createState(), { type: 'end', taskId: 'c', status: 'done', who: '小周' }).state.notice, '小周 回你了')
   assert.equal(reduce(createState(), { type: 'end', taskId: 'c', status: 'done' }).state.notice, '有新消息')
+  // 定时任务来信那一轮做完（12-17 晚）：通知写定时任务的名字，看得出提醒的是什么
+  assert.equal(reduce(createState(), { type: 'end', taskId: 'c', status: 'done', who: '桌伴', routine: '提醒喝水' }).state.notice, '⏰ 提醒喝水')
   // 壳里也没有「打开文件夹」那条路了
   assert.doesNotMatch(readFileSync(new URL('../../app/pet/shell.mjs', import.meta.url), 'utf8'), /showItemInFolder/)
 })
 
-test('要你看一眼、回完了、没干成：定稿的几句，能点的照旧', () => {
-  assert.equal(bubbleOf({ mode: 'look', message: '第三节要不要再短一点？' }).text, '在等你回一句')
+test('在问你（look）不再单说「在等你回一句」（12-15 审），照平时那几句；回完了、没干成：定稿的几句，能点的照旧', () => {
+  const look = bubbleOf({ mode: 'look', message: '第三节要不要再短一点？' })
+  assert.deepEqual(look, bubbleOf({ mode: 'idle' }))
+  assert.equal(look.text, t('St707'))
+  assert.deepEqual(bubbleOf({ mode: 'look', sees: true }).tips, bubbleOf({ mode: 'idle', sees: true }).tips)
+  assert.equal(has('St704'), false, '那句字删了')
   const done = bubbleOf({ mode: 'done', artifact: '综述.docx' })
   assert.equal(done.text, '有新消息')
   assert.deepEqual(done.actions, [])
-  const fail = bubbleOf({ mode: 'fail', message: 'DeepSeek 余额不够' })
+  const fail = bubbleOf({ mode: 'fail', message: t('stops.balance') })
   assert.equal(fail.text, '出错了！')
   assert.deepEqual(fail.actions, [], '不是配置类的错：去设置也改不了，不给按钮')
 })
 
-test('没干成：只有配置类的错给「去设置」，开的是模型页；干活的程序崩了这类不叫人去设置（原来一律「去设置」、进去是用量页）', () => {
-  // 配置类（密钥不对、没配模型、自定义线路连不上）：任务窗横幅上有「去设置」，事件带 go: 'models'
-  const config = reduce(createState(), { type: 'error', taskId: 't1', message: '密钥无效', go: 'models' }).state
+test('没干成：只有配置类的错给「设置」，开的是模型页；任务进程错误这类不叫人去设置（原来一律「去设置」、进去是用量页）', () => {
+  // 配置类（密钥无效、没配模型、自定义线路连不上）：任务窗横幅上有「设置」，事件带 go: 'models'
+  const config = reduce(createState(), { type: 'error', taskId: 't1', message: t('stops.keyBroken'), go: 'models' }).state
   assert.equal(config.go, 'models')
-  assert.deepEqual(bubbleOf(config), { text: '出错了！', actions: [{ id: 'settings', label: '去设置' }] })
-  // 干活的程序崩了（Si301）、模型回的话坏了这些：横幅上没有「去设置」，事件不带 go
-  const crash = reduce(createState(), { type: 'error', taskId: 't2', message: '干活的程序意外退出了' }).state
+  assert.deepEqual(bubbleOf(config), { text: '出错了！', actions: [{ id: 'settings', label: t('desk.goSettings') }] })
+  assert.equal(t('desk.goSettings'), '设置')
+  // 任务进程错误（崩了、工具调用对不上……）、模型回的话坏了这些：横幅上没有「设置」，事件不带 go
+  const crash = reduce(createState(), { type: 'error', taskId: 't2', message: t('stops.crash') }).state
+  assert.equal(t('stops.crash'), '任务进程错误')
   assert.equal(crash.go, undefined)
   assert.deepEqual(bubbleOf(crash), { text: '出错了！', actions: [] })
   // 认不得的 go 不收
   assert.equal(reduce(createState(), { type: 'error', taskId: 't3', message: 'x', go: 'usage' }).state.go, undefined)
-  // 壳那头：「去设置」开模型页，「重新登录」开通行证页，不再落到默认的用量页
+  // 壳那头：「设置」开模型页，「重新登录」开通行证页，不再落到默认的用量页
   const shell = readFileSync(new URL('../../app/pet/shell.mjs', import.meta.url), 'utf8')
   assert.match(shell, /openSettings\(id === 'pass' \? 'user' : 'models'\)/)
 })
@@ -134,8 +143,8 @@ test('有任务在等确认：小岛冒的那一行是「等你确认」', () =>
   assert.equal(bubbleOf({ mode: 'confirm' }).text, '等你确认')
 })
 
-test('在等用户做事的两句不能被新闻盖掉：要你看一眼、等确认排在新闻前面', () => {
-  assert.equal(bubbleOf({ mode: 'look', news: true }).text, '在等你回一句')
+test('等你确认不能被新闻盖掉（排在新闻前面）；在问你（look）不再单说，红点亮着就说新闻那句', () => {
+  assert.equal(bubbleOf({ mode: 'look', news: true }).text, '新闻好了！')
   assert.equal(bubbleOf({ mode: 'confirm', news: true, message: 'x' }).text, 'x')
   assert.equal(bubbleOf({ mode: 'confirm', news: true }).text, '等你确认')
 })

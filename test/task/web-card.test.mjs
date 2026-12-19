@@ -112,6 +112,38 @@ test('这一轮页面没变：不挂卡', async () => {
   }
 })
 
+test('浏览器刚起、只有 about:blank：不挂网页卡', async () => {
+  const w = world()
+  try {
+    const runner = w.make()
+    runner.act({ type: 'send', text: '去查一下' })
+    await started(w, runner)
+    // 浏览器刚起，还没打开任何页：只有 about:blank
+    w.pages(runner, [{ id: 1, url: 'about:blank', title: '', active: true }])
+    w.end()
+    await settle(runner)
+    assert.equal(webOf(runner.view()), null, 'about:blank 不算用过浏览器，不挂卡')
+  } finally {
+    rmSync(w.root, { recursive: true, force: true })
+  }
+})
+
+test('原来开着的页关掉了、只剩 about:blank：也不挂空卡', async () => {
+  const w = world()
+  try {
+    const runner = w.make()
+    w.pages(runner, [{ id: 1, url: 'https://a.example.com/one', title: '第一个页', active: true }])
+    runner.act({ type: 'send', text: '去查一下' })
+    await started(w, runner)
+    w.pages(runner, [{ id: 1, url: 'about:blank', title: '', active: true }])
+    w.end()
+    await settle(runner)
+    assert.equal(webOf(runner.view()), null, '剩下没有能挂的页：不挂')
+  } finally {
+    rmSync(w.root, { recursive: true, force: true })
+  }
+})
+
 test('show_page：模型给的那一页优先（自动的那张不挂），note 在标题上面', async () => {
   const w = world()
   try {

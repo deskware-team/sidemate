@@ -196,9 +196,9 @@ test('fail：平的细缝，整岛左右晃 2px 两次、共 240ms', () => {
   assert.equal(done.live, false)
 })
 
-test('look：两眼睁大到半径 7，不动', () => {
+test('look：眼睛就是平时的大小、不动（12-15 起不再睁大到半径 7，只靠红点）', () => {
   const g = poseAt('look', 0.3)
-  near(g.wL, 14); near(g.hL, 14); near(g.wR, 14); near(g.hR, 14)
+  near(g.wL, REST); near(g.hL, REST); near(g.wR, REST); near(g.hR, REST)
   near(g.xL, 0); near(g.xR, 0)
   assert.equal(g.live, false)
 })

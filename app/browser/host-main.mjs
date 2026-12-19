@@ -8,7 +8,7 @@
 //
 // 这个文件只在 Electron 主进程里跑，可以引 electron 和 node:。
 // 导入时不做事：调用 runBrowserHost() 才起。
-import { app, BrowserWindow, session } from 'electron'
+import { app, BrowserWindow, screen, session } from 'electron'
 import { existsSync, mkdirSync } from 'node:fs'
 import net from 'node:net'
 import { join } from 'node:path'
@@ -16,7 +16,7 @@ import { createReader, encodeFrame, encodeJson } from './frames.mjs'
 import { loadableUrl } from './address.mjs'
 import {
   parseHostArgs, toPageXY, frameDelayMs,
-  buildPageList, createPagesSender, uniqueFileName,
+  buildPageList, createPagesSender, uniqueFileName, pageSizeFor, loadErrorText, nextAfterClose,
   MAX_PAGES, DOWNLOAD_MAX_BYTES,
 } from './host-args.mjs'
 
@@ -24,15 +24,30 @@ import {
 const PARTITION = 'persist:bot'
 const WIDTH = 1280
 const HEIGHT = 800
-// 面板最多 15 帧/秒：同一页两帧之间不少于 66 毫秒
+// 页面窗口现在多大：浏览器窗口那边说了画面区的比例和网页按多宽排就跟着改（pageSizeFor），新开的页也照这个大小
+let pageSize = { width: WIDTH, height: HEIGHT }
+// 帧数（12-16 「浏览器卡卡的」）：只看着时最多 15 帧/秒（同一页两帧之间不少于 66 毫秒），省电脑；
+// 人在操作（接管）时 30 帧/秒（33 毫秒），滚动、鼠标划过跟得上
 const FRAME_INTERVAL = 66
-// 画面质量：面板上的画面不用太清楚
-const JPEG_QUALITY = 55
+const FRAME_INTERVAL_TAKEOVER = 33
+// 画面质量（12-16 「那么不清楚」：原来 55，字边发糊）
+const JPEG_QUALITY = 70
+
+// 网页按几倍画（12-16 「不清楚」）：Electron 的离屏渲染默认 1 倍，200% 的屏上画面被放大两倍显示、发虚。
+// 照所有屏幕里最大的缩放画（最多 2 倍）；1 倍屏上宿主送画面前会缩回画面区那么宽。要等 app ready 才问得到屏幕
+let renderScale = 1
+function pickRenderScale() {
+  try {
+    const most = Math.max(1, ...screen.getAllDisplays().map((one) => Number(one.scaleFactor) || 1))
+    renderScale = Math.min(2, most)
+  } catch { renderScale = 1 }
+}
 
 function windowOptions(extra = {}) {
   return {
-    width: WIDTH,
-    height: HEIGHT,
+    width: pageSize.width,
+    height: pageSize.height,
+    useContentSize: true,
     show: false,
     webPreferences: {
       partition: PARTITION,
@@ -40,7 +55,7 @@ function windowOptions(extra = {}) {
       contextIsolation: true,
       sandbox: true,
       backgroundThrottling: false,
-      offscreen: true,
+      offscreen: { deviceScaleFactor: renderScale },
       spellcheck: false,
       // 网页的 alert/confirm/prompt 一律不弹：不让网页借桌伴的名字在桌面上钓鱼
       disableDialogs: true,
@@ -76,6 +91,9 @@ export async function runBrowserHost({ argv = process.argv, env = process.env } 
   app.setPath('userData', args.profile)
   // 调试走管道，不开 TCP 调试端口
   app.commandLine.appendSwitch('remote-debugging-pipe')
+  // 不起 WebRTC 的 mDNS（12-16 x17 P1）：开着时打开 qq.com 这类页，网络进程会去占 UDP 5353，
+  // Windows 弹「是否允许桌伴访问公共网络和专用网络」。实测关掉后 6 次 0 次占；内网 IP 由每页的 WebRTC 策略挡（registerPage）
+  app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns')
   // 同一个 userData 只能起一个宿主
   if (!app.requestSingleInstanceLock()) {
     console.error('[browser-host] 另一个宿主占着这个 profile')
@@ -134,6 +152,11 @@ export async function runBrowserHost({ argv = process.argv, env = process.env } 
   function setActive(wc) {
     const nextId = wc ? wc.id : null
     const changedPage = nextId !== activeId
+    // 换页：旧的当前页回到 15 帧，新的当前页照接管不接管定 30 / 15
+    if (changedPage) {
+      try { activePage()?.wc.setFrameRate?.(15) } catch { /* 旧页正在关 */ }
+      try { wc?.setFrameRate?.(takeoverOn ? 30 : 15) } catch { /* 新页还没好：下回再说 */ }
+    }
     activeId = nextId
     if (viewOn) {
       setPaintTarget(wc)
@@ -150,9 +173,10 @@ export async function runBrowserHost({ argv = process.argv, env = process.env } 
     setActive(wc)
   }
 
-  function pickActive() {
-    const left = [...pages.values()].sort((a, b) => b.order - a.order)
-    const next = left[0] || null
+  function pickActive(closed = Infinity) {
+    const left = [...pages.values()]
+    const order = nextAfterClose(left.map((one) => one.order), closed)
+    const next = left.find((one) => one.order === order) || null
     setActive(next ? next.wc : null)
   }
 
@@ -177,7 +201,7 @@ export async function runBrowserHost({ argv = process.argv, env = process.env } 
     if (!viewOn || !pendingFrame) return
     // 换了页就把旧页的待发帧丢掉：面板要的是当前这一页的画面
     if (pendingFrame.id !== activeId) { pendingFrame = null; return }
-    const wait = frameDelayMs(Date.now(), lastSendAt, FRAME_INTERVAL)
+    const wait = frameDelayMs(Date.now(), lastSendAt, takeoverOn ? FRAME_INTERVAL_TAKEOVER : FRAME_INTERVAL)
     if (wait > 0) {
       if (!sendTimer) {
         sendTimer = setTimeout(() => { sendTimer = null; flushFrame() }, wait)
@@ -219,11 +243,26 @@ export async function runBrowserHost({ argv = process.argv, env = process.env } 
     setActive(win.webContents)
   }
 
+  // 所有页面窗口改成同一个大小：拉大拉小浏览器窗口、点缩放才改，没变不动
+  function fitPages(size) {
+    if (!size || (size.width === pageSize.width && size.height === pageSize.height)) return
+    pageSize = size
+    for (const entry of pages.values()) {
+      const win = BrowserWindow.fromWebContents(entry.wc)
+      if (!win || win.isDestroyed()) continue
+      const [w, h] = win.getContentSize()
+      if (w !== size.width || h !== size.height) win.setContentSize(size.width, size.height)
+    }
+    // 当前页马上按新尺寸重画一帧
+    activePage()?.wc.invalidate?.()
+  }
+
   function handleMessage(message) {
     if (!message || typeof message !== 'object') return
     if (message.type === 'view') {
       viewOn = !!message.on
       if (Number(message.maxWidth) > 0) maxWidth = Number(message.maxWidth)
+      if (viewOn) fitPages(pageSizeFor(message.aspect, message.pageWidth))
       if (viewOn) {
         const page = activePage()
         setPaintTarget(page ? page.wc : null)
@@ -249,6 +288,8 @@ export async function runBrowserHost({ argv = process.argv, env = process.env } 
     if (message.type === 'takeover') {
       // 人在接管：当前页锁住
       takeoverOn = !!message.on
+      // 人在操作时当前页出 30 帧，交还了回到 15 帧
+      activePage()?.wc.setFrameRate?.(takeoverOn ? 30 : 15)
       return
     }
     // 人自己点的页签：切过去（接管时也切：这是人主动切的，不是后台抢页）
@@ -259,6 +300,14 @@ export async function runBrowserHost({ argv = process.argv, env = process.env } 
     }
     if (message.type === 'open') {
       openFromPanel(String(message.url ?? 'about:blank'))
+      return
+    }
+    // 人点了页签上的「×」（12-16 P0：页签关不掉）：关掉那一页。destroy 不 close——网页挂了「确定离开吗」也照关。
+    // 关的是当前页：destroyed 里切到最近的一页；关的是最后一页：watchWindow 补一个空白页，模型的浏览器不会断
+    if (message.type === 'closePage') {
+      const page = pages.get(Number(message.id))
+      const win = page ? BrowserWindow.fromWebContents(page.wc) : null
+      if (win && !win.isDestroyed()) win.destroy()
       return
     }
     // 地址栏回车：在当前页打开（loadURL 失败就是网页自己那个报错页，不往上抛）
@@ -276,6 +325,8 @@ export async function runBrowserHost({ argv = process.argv, env = process.env } 
   function registerPage(wc) {
     // 离屏渲染的帧率上限 15：页面一直在动时 CPU 跟着它走，面板 10–15 帧就够
     wc.setFrameRate?.(15)
+    // WebRTC 只用对外那块网卡：Electron 默认把本机内网 IP 直接给网页看（12-16 实测 qq.com 拿到 10.x / 172.x）
+    try { wc.setWebRTCIPHandlingPolicy?.('default_public_interface_only') } catch {}
     // target=_blank / window.open：弹窗跟原来一样（离屏、隐藏、同一个 partition），
     // 但同时最多 5 个页面，超了不开新的
     wc.setWindowOpenHandler(() => {
@@ -293,10 +344,25 @@ export async function runBrowserHost({ argv = process.argv, env = process.env } 
       sendPages()
     })
     wc.on('page-title-updated', (_event, title) => { entry.title = title; sendPages() })
+    // 正在加载：开始、停下各发一次（页签上的小点、地址栏底下的细线跟着）；一开始加载就把上回「打不开」那句清掉
+    wc.on('did-start-loading', () => { entry.loading = true; entry.error = ''; sendPages() })
+    wc.on('did-stop-loading', () => { entry.loading = false; sendPages() })
+    // 打不开（12-16 用户：地址栏回车「没反应、还是 about:blank」）：Electron 打不开时只留一页空白、网址也不变，
+    // 记下原因和打不开的那个网址，浏览器窗口画面上写出来，地址栏留着它
+    wc.on('did-fail-load', (_event, code, _desc, url, isMainFrame) => {
+      if (!isMainFrame) return
+      const text = loadErrorText(code, url)
+      if (!text) return
+      entry.error = text
+      if (url) entry.url = url
+      entry.loading = false
+      sendPages()
+    })
     wc.on('destroyed', () => {
+      const closed = pages.get(wc.id)?.order ?? Infinity
       pages.delete(wc.id)
       lastShot.delete(wc.id)
-      if (activeId === wc.id) { activeId = null; pickActive() }
+      if (activeId === wc.id) { activeId = null; pickActive(closed) }
       sendPages()
     })
     sendPages()
@@ -365,6 +431,8 @@ export async function runBrowserHost({ argv = process.argv, env = process.env } 
   app.on('window-all-closed', () => {})
 
   await app.whenReady()
+  // 屏幕要 ready 以后才问得到：网页按几倍画（第一个页面开出来之前定好）
+  pickRenderScale()
 
   wireSession(session.fromPartition(PARTITION))
   openWindow('about:blank')

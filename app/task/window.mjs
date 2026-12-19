@@ -1,7 +1,8 @@
-// 任务窗的窗子：透明窗，底色、圆角、阴影都在页面里画。
+// 任务窗的窗子：透明窗，底色、圆角都在页面里画。
 // 透明窗在 Windows 上的坑：不能拉伸、系统阴影画不出来、全透明的地方收不到拖放。
 // 所以 resizable: false、hasShadow: false，页面根节点留一层几乎看不见的底接着拖放，
-// 四周再留一圈余量给阴影（页面最外层容器的 padding，见 task.css）。
+// 四周留的那圈余量原来给阴影用（页面最外层容器的 padding，见 task.css）。
+// 12-15 定窗外不画阴影：阴影去了，余量先留着（改了要重对五档缩放下跟小岛的缝），0.5.3 再收。
 // 高度固定，不跟内容走：默认 520，拖底边把手改（./height.mjs），宽度不动。
 
 import { t } from '../copy/copy.mjs'
@@ -41,6 +42,16 @@ export function taskMetrics(scale = 1) {
   }
 }
 
+// 任务窗的顶边（= 看得见的面板顶边）在屏上的 y：小条底边往下 GAP（缝 0）。
+// 位置在物理像素上算：Windows 摆窗按物理像素凑（缩放 125%/175% 时一个 DIP 不是一个物理像素），
+// 在 DIP 里取整会差半个像素，面板顶边就压到小条上（或留一道缝）。
+// stripBottomPx：小条底边在屏上的物理像素（那截墨画到哪儿）；displayScale：那块屏的缩放比
+export function taskWindowY({ stripBottomPx, gap = GAP, displayScale = 1 }) {
+  const scale = Number(displayScale) || 1
+  // 缝在物理像素上加（缝是 0），再换回 DIP 给 setBounds
+  return Math.round((Math.round(Number(stripBottomPx)) + Math.round(gap * scale)) / scale)
+}
+
 // 摆窗（纯计算）：水平跟小岛居中、左右不出工作区；面板顶边紧贴小岛底边（缝 GAP = 0）。
 // 窗顶上面有 SHADOW_TOP 的透明余量（现在是 0），y 得先扣掉它，看得见的缝才是 GAP——
 // 不扣的话小条和面板之间看得见的缝是 GAP + SHADOW_TOP；余量跟着字号档位放大
@@ -50,13 +61,17 @@ export function taskMetrics(scale = 1) {
 // 不碰 Electron，node --test 直接测。
 // side：右边那块侧栏开着没有（true = SIDE_W；'preview' = 在侧栏那个位置预览，PREVIEW_W）。
 // 开着时对话那块还是跟小岛居中、窗子往右长出那么宽；右边放不下就整体往左挪
-export function placeTaskWindow({ island, workArea, panel, maxPanel, clamp, scale = 1, minPanel = MIN_PANEL, side = false }) {
+export function placeTaskWindow({ island, workArea, panel, maxPanel, clamp, scale = 1, minPanel = MIN_PANEL, side = false, displayScale = 1 }) {
   const { winW: chatW, shadowTop, shadowBottom } = taskMetrics(scale)
   // 最宽到工作区那么宽：字号「特大」时开预览会比屏还宽、右上角 × 被切（12-10 李老师）；压掉的是右边预览那块（它照窗宽摆）
   const winW = Math.min(chatW + (side ? Math.round((side === 'preview' ? PREVIEW_W : SIDE_W) * scale) : 0), workArea.width)
   let x = Math.round(island.x + island.width / 2 - chatW / 2)
   x = Math.max(workArea.x, Math.min(x, workArea.x + workArea.width - winW))
-  const y = Math.round(island.y + island.height + GAP - shadowTop)
+  // 窗顶：面板顶边落在小条底边（缝 GAP）。位置算在物理像素上（见 taskWindowY）：
+  // 小条底边在哪一个物理像素上，窗顶就摆在同一个像素上，缩放不是整数时也不差那一格
+  const dp = Number(displayScale) || 1
+  const stripBottomPx = Math.round((island.y + island.height) * dp)
+  const y = taskWindowY({ stripBottomPx, gap: GAP, displayScale: dp }) - shadowTop
   // 工作区里还装得下多高的面板：y 是窗顶，上下的阴影余量都不算面板
   const room = workArea.y + workArea.height - y - shadowTop - shadowBottom
   const panelHeight = clamp(panel, Math.min(maxPanel, room), minPanel)

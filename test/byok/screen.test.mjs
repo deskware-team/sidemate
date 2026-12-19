@@ -316,7 +316,7 @@ test('first run: welcome, pick a model, pass terms, quick start, begin; settings
     assert.equal(how.demo, true, '小动画那块没摆出来')
     assert.deepEqual(how.dots, STEPS.map((_, i) => t('firstRun.howDot', { n: i + 1 })))
     assert.equal(how.prev, t('firstRun.prev'))
-    assert.equal(how.skip, t('tour.skip'))
+    assert.equal(how.skip, t('firstRun.skip'))
     assert.equal(how.begin, t('firstRun.begin'))
     assert.ok(how.beginBottom <= how.height, `「开始用」掉出窗口了：${how.beginBottom} > ${how.height}`)
     assert.deepEqual(await intro(), { line: STEPS[0], current: 0, next: t('firstRun.start'), done: true })

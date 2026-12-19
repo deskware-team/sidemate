@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanInput, wireSideBrowser } from '../../app/task/side-browser-ipc.mjs'
+import { ZOOMS, pageWidthFor, zoomStep } from '../../app/task/side-browser.js'
 
 function fakeIpc() {
   const handlers = new Map()
@@ -15,14 +16,15 @@ function fakeIpc() {
 function fakeHosts() {
   const running = new Set()
   const events = []
-  const seen = { view: [], input: [], text: [], takeover: [], activate: [], open: [], navigate: [], ensure: [] }
+  const seen = { view: [], input: [], text: [], takeover: [], activate: [], open: [], navigate: [], ensure: [], close: [], aspect: [] }
   const panels = new Map()
   const panelOf = (botId) => {
     if (!panels.has(botId)) {
       const cbs = { frame: [], pages: [] }
       panels.set(botId, {
         cbs,
-        view: (on, width) => seen.view.push([botId, on, width]),
+        view: (on, width, aspect) => { seen.view.push([botId, on, width]); seen.aspect.push(aspect) },
+        closePage: (id) => seen.close.push([botId, id]),
         input: (event) => seen.input.push([botId, event]),
         text: (text) => seen.text.push([botId, text]),
         takeover: (on) => seen.takeover.push([botId, on]),
@@ -133,6 +135,33 @@ test('隐式接管：画面上第一下输入（按下、滚轮、按键、打�
     hosts.running.delete('desk')
     ipc.emit('task:browser-input', { event: { type: 'mouseDown', x: 1, y: 1 } })
     assert.equal(hosts.seen.input.length, 2, '宿主没起：那一按下不转')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('人回对话里跟这个伙伴说话（12-16 夜自测 P1）：它的浏览器接管着就算交还，不替人说「登好了」；别的伙伴的不动', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sidemate-take-'))
+  try {
+    const ipc = fakeIpc()
+    const hosts = fakeHosts()
+    const back = []
+    hosts.running.add('desk')
+    const side = wireSideBrowser({
+      ipcMain: ipc, mine: (event) => event.sender === 'task', send: () => {},
+      hosts, currentBot: () => 'desk', flagOf: (botId) => join(dir, 'takeover', botId), onHandBack: (id) => back.push(id),
+    })
+    ipc.emit('task:browser-view', { on: true })
+    ipc.emit('task:browser-input', { event: { type: 'keyDown', keyCode: 'A' } })
+    assert.ok(existsSync(join(dir, 'takeover', 'desk')), '打了字：接管')
+    side.free('news')
+    assert.ok(existsSync(join(dir, 'takeover', 'desk')), '别的伙伴说话：不动')
+    side.free('desk')
+    assert.ok(!existsSync(join(dir, 'takeover', 'desk')), '跟它说话：交还，它的浏览器工具不再等')
+    assert.deepEqual(hosts.seen.takeover, [['desk', true], ['desk', false]])
+    assert.deepEqual(back, [], '不替人说「登好了」')
+    side.free('desk')
+    assert.deepEqual(hosts.seen.takeover.length, 2, '没在接管：什么都不做')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -259,6 +288,17 @@ test('地址栏回车：先进入再导航；不像网址的当搜索词；拦�
   }
 })
 
+test('地址栏回车先吞掉默认动作、再把焦点挪到画面（12-16 x17 P0：不吞的话换行落进输入格当打字发给页面，把刚打开的网址打断）', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('../../app/task/side-browser.js', import.meta.url), 'utf8')
+  const at = src.indexOf("url.addEventListener('keydown'")
+  assert.ok(at > 0)
+  const body = src.slice(at, src.indexOf('\n  })', at))
+  const stop = body.indexOf('event.preventDefault()')
+  const focus = body.indexOf('ime.focus(')
+  assert.ok(stop > 0 && focus > 0 && stop < focus, '回车先 preventDefault，再 ime.focus')
+})
+
 test('页签：只认现有页面里的 id；「＋」开一页空白页', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sidemate-take-'))
   try {
@@ -285,6 +325,89 @@ test('页签：只认现有页面里的 id；「＋」开一页空白页', () =>
     // 「＋」：新开一页空白页（about:blank 只许这里用）
     ipc.emit('task:browser-newtab', {})
     assert.deepEqual(hosts.seen.open, [['desk', 'about:blank']])
+    // 页签上的「×」（12-16 P0：页签关不掉）：关掉那一页；只认现有页面里的 id、只认这个窗口发来的
+    ipc.emit('task:browser-close-tab', { id: 1 })
+    assert.deepEqual(hosts.seen.close, [['desk', 1]])
+    ipc.emit('task:browser-close-tab', { id: 99 })
+    ipc.emit('task:browser-close-tab', { id: 'b.com' })
+    ipc.emit('task:browser-close-tab', {})
+    ipc.emit('task:browser-close-tab', { id: 2 }, '别的窗口')
+    assert.equal(hosts.seen.close.length, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('缩放几档（12-16 用户：网页能缩放）：一档一档走、到头停住；不在档上的先落到档上；网页宽 = 画面区宽 ÷ 缩放', () => {
+  assert.equal(zoomStep(1, 1), 1.1)
+  assert.equal(zoomStep(1, -1), 0.9)
+  assert.equal(zoomStep(2, 1), 2, '最大一档停住')
+  assert.equal(zoomStep(0.5, -1), 0.5, '最小一档停住')
+  assert.equal(zoomStep(0.95, 1), 1)
+  assert.equal(zoomStep(0.95, -1), 0.9)
+  assert.equal(zoomStep(3, -1), 2, '比最大还大：往小走落到最大那一档')
+  assert.equal(zoomStep(3, 1), 2)
+  assert.equal(zoomStep(0.1, 1), 0.5)
+  assert.deepEqual([ZOOMS[0], ZOOMS.at(-1), ZOOMS.includes(1)], [0.5, 2, true])
+  assert.equal(pageWidthFor(1084, 1), 1084, '100%：按画面区的宽排（实际大小）')
+  assert.equal(pageWidthFor(1084, 1.25), 867)
+  assert.equal(pageWidthFor(1084, 0.5), 2168)
+  assert.equal(pageWidthFor(0, 1), 560, '量不到画面区：按 560 算')
+})
+
+test('画面填满（12-16 P0）：页面说的画面区高宽比、网页按多宽排带给宿主；起来时也带；不像样的夹住，没说就不带', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sidemate-take-'))
+  try {
+    const ipc = fakeIpc()
+    const hosts = fakeHosts()
+    hosts.running.add('desk')
+    wireSideBrowser({
+      ipcMain: ipc, mine: (event) => event.sender === 'task', send: () => {},
+      hosts, currentBot: () => 'desk', flagOf: (botId) => join(dir, 'takeover', botId),
+    })
+    ipc.emit('task:browser-view', { on: true, maxWidth: 1000 })
+    assert.deepEqual(hosts.seen.aspect, [{}], '页面没说：不带（宿主保持原样）')
+    ipc.emit('task:browser-view', { on: true, maxWidth: 1000, aspect: 0.55, pageWidth: 867 })
+    assert.deepEqual(hosts.seen.aspect.at(-1), { aspect: 0.55, pageWidth: 867 })
+    ipc.emit('task:browser-view', { on: true, maxWidth: 1000, aspect: 40, pageWidth: 99999 })
+    assert.deepEqual(hosts.seen.aspect.at(-1), { aspect: 3, pageWidth: 2560 }, '太长、太宽的夹住')
+    ipc.emit('task:browser-view', { on: true, maxWidth: 1000, aspect: 0.01, pageWidth: 3 })
+    assert.deepEqual(hosts.seen.aspect.at(-1), { aspect: 0.25, pageWidth: 400 }, '太扁、太窄的夹住')
+    ipc.emit('task:browser-view', { on: true, maxWidth: 1000, aspect: 'abc', pageWidth: 'x' })
+    assert.deepEqual(hosts.seen.aspect.at(-1), { aspect: 0.25, pageWidth: 400 }, '不像样的不改上一次的')
+    ipc.emit('task:browser-view', { on: true, maxWidth: 1000, aspect: 0.6, pageWidth: 900 }, '别的窗口')
+    assert.deepEqual(hosts.seen.aspect.at(-1), { aspect: 0.25, pageWidth: 400 }, '别的窗口说的不算')
+    // 宿主重起（闲收了又起来）：照上一次的要画面
+    hosts.fire({ type: 'started', botId: 'desk' })
+    assert.deepEqual(hosts.seen.aspect.at(-1), { aspect: 0.25, pageWidth: 400 })
+    // 画面最宽 2560（高分屏）
+    ipc.emit('task:browser-view', { on: true, maxWidth: 4000 })
+    assert.equal(hosts.seen.view.at(-1)[2], 2560)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('窗口最小化（12-16 「最小化再点开就卡死」）：只停画面，看的哪个 bot、接管都不动；还原了照上次的大小再要', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sidemate-take-'))
+  try {
+    const ipc = fakeIpc()
+    const hosts = fakeHosts()
+    hosts.running.add('desk')
+    const side = wireSideBrowser({
+      ipcMain: ipc, mine: (event) => event.sender === 'task', send: () => {},
+      hosts, currentBot: () => 'desk', flagOf: (botId) => join(dir, 'takeover', botId),
+    })
+    ipc.emit('task:browser-view', { on: true, maxWidth: 1000, aspect: 0.6, pageWidth: 900 })
+    ipc.emit('task:browser-takeover', { on: true })
+    side.pause(true)
+    assert.deepEqual(hosts.seen.view.at(-1), ['desk', false, 1000])
+    assert.ok(existsSync(join(dir, 'takeover', 'desk')), '接管还在')
+    side.pause(false)
+    assert.deepEqual(hosts.seen.view.at(-1), ['desk', true, 1000])
+    assert.deepEqual(hosts.seen.aspect.at(-1), { aspect: 0.6, pageWidth: 900 })
+    // 没开浏览器功能（hosts 没给）：pause 什么都不做、不报错
+    wireSideBrowser({ ipcMain: fakeIpc(), mine: () => true, send: () => {}, hosts: null, currentBot: () => 'desk', flagOf: () => '' }).pause(true)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

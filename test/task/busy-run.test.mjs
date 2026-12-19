@@ -1,4 +1,5 @@
-// 任务窗这头：模型忙的时候出一行等待，试够了停在这儿，点「接着干」在同一个会话里接着干。
+// 任务窗这头：模型忙的时候出一行等待，试够了停在这儿（只给「继续」），点「继续」在同一个会话里接着干；
+// 点了「停下」那一行只给「重试」。
 
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
@@ -25,7 +26,6 @@ function harness(over = {}) {
       model: { value: 'zhipu/chat', effort: null },
       vendor: over.vendor || '智谱',
     }),
-    extensions: [],
     copyMaterials: () => ({ copied: [], skipped: [] }),
     recent: [],
     log: () => {},
@@ -94,12 +94,14 @@ test('模型忙：出一行等待，底下倒数', async () => {
   await until(h.runner, 'stopped')
 })
 
-test('试够了停在这儿：点「接着干」在同一个会话里只说一句短话，原话不再发一遍', async () => {
+test('试够了停在这儿：只给「继续」，点了在同一个会话里只说一句短话，原话不再发一遍', async () => {
   let handle = null
   const h = harness({
     runTask: (options) => {
       handle = { options, sessionId: 's1', cancelled: false, cancel() { this.cancelled = true } }
       handle.done = new Promise((done) => { handle.finish = done })
+      // 模型动过了（它说过话），后来太忙
+      options.onEvent({ type: 'reply', taskId: options.taskId, at: 1, text: '我先写着' })
       options.onEvent({ type: 'error', taskId: options.taskId, at: 1, reason: 'busy', message: '没干成：模型那边太忙' })
       handle.done = new Promise((done) => {
         handle.finish = done
@@ -112,8 +114,9 @@ test('试够了停在这儿：点「接着干」在同一个会话里只说一�
   await until(h.runner, 'paused')
   const paused = h.runner.view()
   const buttons = paused.banner.buttons
-  assert.deepEqual(buttons.map((one) => one.action), ['continue', 'settings'])
-  // 停在这儿以后点「接着干」：同一个会话，只发那一句短话（原话 dsh 那边记着）
+  // 不再有「切换模型」：只有「继续」
+  assert.deepEqual(buttons, [{ action: 'continue', label: t('input.continueLabel') }])
+  // 点「继续」：同一个会话，只发那一句短话（原话 dsh 那边记着）
   h.runner.act({ type: 'continue' })
   for (let i = 0; i < 400 && h.seen.run.length < 2; i += 1) await delay(5)
   assert.equal(h.seen.run.length, 2)
@@ -121,9 +124,11 @@ test('试够了停在这儿：点「接着干」在同一个会话里只说一�
   assert.equal(second.sessionId, 's1')
   assert.equal(second.prompt, t('continue'))
   assert.doesNotMatch(second.prompt, /照范本写一份周报/)
+  // 对话里不出「继续」气泡
+  assert.deepEqual(h.runner.view().blocks.filter((one) => one.kind === 'user').map((one) => one.text), ['照范本写一份周报'])
 })
 
-test('按要求停下以后也给「接着干」：同一个会话，接着原来那件事', async () => {
+test('按要求停下以后只给「重试」：同一个会话，重发用户原来那句', async () => {
   let handle = null
   const h = harness({
     runTask: (options) => {
@@ -139,18 +144,20 @@ test('按要求停下以后也给「接着干」：同一个会话，接着原�
   h.runner.act({ type: 'stop' })
   handle.finish({ type: 'end', taskId: handle.options.taskId, at: 4, status: 'cancelled' })
   await until(h.runner, 'stopped')
-  const buttons = h.runner.view().blocks.at(-1).buttons
-  assert.deepEqual(buttons.map((one) => one.action), ['continue', 'retry'])
-  // 点「接着干」：同一个会话，只发那一句短话
-  h.runner.act({ type: 'continue' })
+  const last = h.runner.view().blocks.at(-1)
+  assert.equal(last.text, t('St607'))
+  assert.deepEqual(last.buttons.map((one) => one.action), ['retry'])
+  // 点「重试」：同一个会话，重发用户原来那句
+  h.runner.act({ type: 'retry' })
   for (let i = 0; i < 400 && h.seen.run.length < 2; i += 1) await delay(5)
   assert.equal(h.seen.run.length, 2)
   const second = h.seen.run.at(-1)
   assert.equal(second.sessionId, 's1')
-  assert.equal(second.prompt, t('continue'))
+  // 12-15 x8c：前面带一句「做到一半被打断过」，后面还是用户原来那句
+  assert.equal(second.prompt, `${t('deskHint')}${t('retryCut')}\n照范本写一份周报`)
 })
 
-test('换个模型：选中的模型管下一轮，接着干的时候用新模型', async () => {
+test('选了别的模型（model 事件；横幅上不再有「切换模型」）：选中的模型管下一轮', async () => {
   const h = harness()
   h.runner.act({ type: 'model', entry: 'c-zhipu', model: 'glm-4.7-flash', effort: null })
   assert.equal(h.runner.model().entry, 'c-zhipu')
@@ -173,6 +180,8 @@ test('接着干：材料不再喂一遍——同一个会话里模型已经拿�
     runTask: (options) => {
       const handle = { options, sessionId: 's1', cancelled: false, cancel() { this.cancelled = true } }
       handle.done = new Promise((done) => {
+        // 模型动过了（它说过话，材料它已经拿到过）
+        options.onEvent({ type: 'reply', taskId: options.taskId, at: 1, text: '我先写着' })
         options.onEvent({ type: 'error', taskId: options.taskId, at: 1, reason: 'busy', message: '没干成：模型那边太忙' })
         done({ type: 'end', taskId: options.taskId, at: 2, status: 'error' })
       })
@@ -188,5 +197,6 @@ test('接着干：材料不再喂一遍——同一个会话里模型已经拿�
   assert.equal(h.seen.run.length, 2)
   // 第一轮说过了就够了：接着干这一轮不再贴材料，只说那一句
   assert.equal(h.seen.run.at(-1).prompt, t('continue'))
+  assert.deepEqual((h.seen.run.at(-1).files || []).map((one) => one.name), [], '材料不再喂一遍')
   assert.equal(h.seen.run.at(-1).sessionId, 's1')
 })

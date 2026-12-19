@@ -1,30 +1,37 @@
 // 任务窗里一条对话的纯状态层：事件归约、状态机。只算，不碰窗口和文件。
 // 字都在 app/copy，页面那份视图在 ./view.mjs，路径名字的小工具在 ./paths.mjs。
 
-import { addRecent, baseName, fitName, key } from './paths.mjs'
+import { baseName, key } from './paths.mjs'
 import { waitLine } from './wait.mjs'
 import { t } from '../copy/copy.mjs'
 import { rawText } from '../copy/line.mjs'
-import { codeOf, errorText, stopText } from './codes.mjs'
+import { codeOf, errorText, reasonForError, shownRaw, stopKey, stopText } from './codes.mjs'
+import { stepLine } from './step-line.mjs'
 import { pendingFiles, sentNames } from './pending.mjs'
-import { THINKING } from './status-kind.mjs'
-import { leftLine } from './skipped.mjs'
+import { THINKING, toolStep } from './status-kind.mjs'
+import { outputCard } from './output-card.mjs'
 import { ASK_KIND, answerAsks, askItem, askOf } from './ask-card.mjs'
+import { brokenReason, poisoned } from './broken.mjs'
+import { pendingPerm, permAnswer } from './perm-record.mjs'
 
 export { addRecent, fitName, fitPath } from './paths.mjs'
+export { materialName, stepLine } from './step-line.mjs'
 export { toTaskView } from './view.mjs'
 
 const RETRY = { action: 'retry', label: t('output.retry') }
 const SETTINGS = { action: 'settings', label: t('desk.goSettings') }
 const STOP = { action: 'stop', label: t('input.stop') }
-// 停在这儿以后给的两条路：接着干（同一个会话里往下干）、换模型
+// 模型忙、超时停在这儿：接着干（同一个会话里往下干；12-15 起不给「切换模型」，点了也不在对话里出「继续」气泡）
 const CONTINUE = { action: 'continue', label: t('input.continueLabel') }
-// 停下那一行的两个钮（重开对话时最后一样是停下的那行，./history-open.mjs 补回来）
-export const STOP_BUTTONS = Object.freeze([CONTINUE, RETRY])
-// 换模型：任务窗里不选模型，点了开设置的「模型」页
-const SWAP_MODEL = { action: 'settings', label: t('input.swapModel') }
+// 停下那一行的钮（你让我停下了、设置变了、程序被退出；重开对话时最后一样是停下的那行，./history-open.mjs 补回来）：
+// 12-15 审：只给「重试」
+export const STOP_BUTTONS = Object.freeze([RETRY])
 // 通行证退出了：去设置的通行证页重新登录
 const PASS = { action: 'pass', label: t('pass.login') }
+// 体验码无效：「设置」，开的是设置的通行证页（换个码）
+const PASS_SETTINGS = { action: 'pass', label: t('desk.goSettings') }
+// 通行证额度用完、用户受限、DeepSeek 余额不足：只给「重试」（充好、查好了再点）
+const RETRY_ONLY = new Set(['passLimit', 'passBlocked', 'balance'])
 const SETTLED = new Set(['asking', 'done', 'error', 'stopped', 'paused'])
 
 const entry = (p) => ({ path: p, name: baseName(p) })
@@ -63,98 +70,45 @@ function startRun(state, prompt, runId, round, resume, cards, extra) {
   const more = { ...(extra || {}) }
   const carry = more.carry === true
   delete more.carry
+  const retry = more.retry === true
   const said = typeof more.said === 'string' && more.said ? more.said : prompt
   const flow = state.flow.map((one) => ({ ...one, ask: false, buttons: [] }))
-  // 这一轮带的文件：接着同一个会话说的只摆这一句新带的（发过的模型那边有，session.mjs 也只给新拷进去的）；
-  // 开新会话的（第一句、出错后、重来）全部重发，全摆。先摆名字，工作区里那份拷贝到了再补上（见 chipsOf）
-  const going = resume ? pendingFiles(state) : state.files
+  // 这一轮带的文件：重试只带上一轮自己带的那几份（不把以前各轮的重发，用户后来去掉的那几份也不带）；接着同一个会话说的只摆这一句
+  // 新带的（发过的模型那边有，session.mjs 也只给新拷进去的）；开新会话的（第一句、会话废了的重来）全部重发，全摆。先摆名字，拷贝到了再补上
+  // 用户那句太长、那张图不行那种：旧材料发过去照样错，只带还没发出去的那几份
+  const still = new Set(state.files.map((one) => key(one.path)))
+  const going = resume
+    ? retry ? (state.roundFiles || []).filter((one) => one && still.has(key(one.path))) : pendingFiles(state)
+    : poisoned(more.recover) ? pendingFiles(state) : state.files
   const files = going.map((one) => ({ name: one.name, path: '', kind: '' }))
   // 别的 bot 的来信：那一条标上是谁来的（界面上写「来自 某某」，不算用户说的）
   // at：哪天说的（对话流按天分隔用；对话记录里每句也记着）。hidden：桌伴替伙伴开的那一轮（./greet.mjs），这句不进气泡
-  if (!more.hidden) flow.push(item('user', said, round, [], { files, at: Date.now(), ...(typeof more.from === 'string' && more.from ? { from: more.from } : {}) }))
+  if (retry) {
+    // 重试不叠新的气泡：上一轮那个用户气泡挪到这一轮，文件换成这一轮带的
+    const idx = flow.map((one) => one.kind === 'user' && one.round === state.round).lastIndexOf(true)
+    if (idx >= 0) flow[idx] = { ...flow[idx], round, files }
+  } else if (!more.hidden && !more.steered) {
+    // 排队的那几句已经画成插话气泡了：发成新一轮时不再画一遍用户气泡（不然多一个一样的气泡）
+    flow.push(item('user', said, round, [], { files, at: Date.now(), ...(typeof more.from === 'string' && more.from ? { from: more.from } : {}), ...(more.routine ? { routine: true } : {}) }))
+  }
   // 发下一句：输入框上方那行提示收起；挂着的都算发出去了（小签上不再摆）
   const sent = state.files.map((one) => (one.sent === true ? one : { ...one, sent: true }))
-  const next = { ...state, phase: 'working', runId, prompt: carry ? state.prompt : prompt, round, flow, files: sent, look: false, cards, startedAt: Date.now(), step: '', stepAt: 0, pulse: '', quietSince: 0, notice: null }
+  const next = { ...state, phase: 'working', runId, prompt: carry ? state.prompt : prompt, round, flow, files: sent, look: false, cards, startedAt: Date.now(), step: '', stepAt: 0, pulse: '', quietSince: 0, notice: null, roundFiles: going, interrupted: false, runs: { ...(state.runs || {}), [runId]: round } } // 「被打断」只用一次：这一轮接着做（或者重做）以后就不再是那一轮了。runs：任务号 → 那一轮的号（产出晚到时照它挂回那一轮）
   // 留着的那句（点「重来」再发的）是不是不进气泡的那种：重来照样不进
   next.hiddenPrompt = carry ? state.hiddenPrompt === true : more.hidden === true
   // utterance：用户要的那句。接着干的那句不算，用用户原来那句（用量的任务名看它）
   const utterance = carry && state.prompt ? state.prompt : prompt
   // files：挂过的全部（工作区副本照这份对，小签上去掉的才删）；shown：这一句气泡里摆哪几份
   const start = { runId, round, prompt, utterance, resume, place: { kind: state.place.kind, dir: state.place.dir }, files: state.files.map((one) => one.path), shown: going.map((one) => one.path), model: state.model ?? null, ...more }
+  // 图不行、太长那种悄悄重来：上一轮带的那几份不再当附件发（发了照样错），但要告诉模型是哪几份，
+  // 不然它拿对话里以前的图来答（12-15 x8e P1）
+  if (retry && poisoned(more.recover)) start.recoverFiles = (state.roundFiles || []).filter((one) => one && one.path).map((one) => one.path)
 
   return result(next, 'work', '', { start })
 }
 
-// 干活时那一句：把壳自己的步骤、模型调工具的过程（dsh 那头报的 search / web / prepare /
-// read 名字 / write 名字 / tool 名字 / work，见 app/dsh/index.mjs 的 progressText）翻成状态行上的状态码 St2xx。
-// 规矩：不露工具名、路径、命令；只有读用户给的文件念文件名；翻不出来的就空串。
-// 纯函数，主进程和页面都能用。
-
-// 工具名、命令行：看见就当翻不出来（宁可只显示计时，也不把命令露出去）
-const TOOL_WORD = /(^|[\s"'`(])(python3?|node|npm|npx|bash|sh|powershell|cmd|curl|wget|git|pip|dsh|libreoffice|soffice)\b/i
-
-// 图片的后缀：看图说「查看图片中」，不念文件名
-const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tif', 'tiff'])
-
-// 脚本、代码、配置：不念名字（那是干活的东西，不是给人看的）
-const CODE_EXT = new Set(['py', 'js', 'mjs', 'cjs', 'ts', 'sh', 'ps1', 'bat', 'cmd', 'json', 'yml', 'yaml', 'xml', 'html', 'css', 'sql', 'ini', 'toml'])
-
-// 文件只写文件名：目录、盘符都去掉
-function fileName(text) {
-  const one = String(text || '').trim().replace(/^["'「『]|["'」』]$/g, '')
-  const cut = one.split(/[\\/]/).pop() || one
-  return cut.replace(/[。.…、，]+$/, '').trim()
-}
-
-// 文件后缀
-function extOf(name) {
-  const hit = String(name || '').match(/\.([A-Za-z0-9]+)$/)
-  return hit ? hit[1].toLowerCase() : ''
-}
-
-// 该不该念这个文件名：没有后缀的（多半是工具名、技能名）和脚本、代码都不念
-function sayableName(name) {
-  const ext = extOf(name)
-  if (!ext) return ''
-  if (CODE_EXT.has(ext)) return ''
-  return name
-}
-
-// 过程里提到的文件念给用户听的名字：去掉两头的引号，只留文件名
-export function materialName(raw) {
-  const one = String(raw || '').trim().replace(/^["'「『]|["'」』]$/g, '')
-  if (!one) return ''
-  return fileName(one)
-}
-
 // 壳自己的那一步：拷文件
 const SHELL_STEP = { copy: 'St201' }
-
-// 读《文件名》中：名字太长中间用…（按宽度算，一个汉字算 2）
-const NAME_FIT = 24
-
-// dsh 那头报的过程 → 状态码：不带名字的几种
-const PLAIN_STEP = { search: 'St204', web: 'St205', prepare: 'St206', write: 'St208', tool: 'St211', work: 'St103', convert: 'St213', render: 'St214', recalc: 'St215', present: 'St216' }
-
-// 这一句在干什么：把过程翻成状态码那句。翻不出来返回空串（状态行照旧是上一句）。
-export function stepLine(text) {
-  const raw = typeof text === 'string' ? text.trim() : ''
-  if (!raw) return ''
-  if (TOOL_WORD.test(raw)) return ''
-  const at = raw.indexOf(' ')
-  const verb = at < 0 ? raw : raw.slice(0, at)
-  const arg = at < 0 ? '' : raw.slice(at + 1).trim()
-  // 读：只有读念文件名，写、处理都不念
-  if (verb === 'read') {
-    if (!arg) return t('St209')
-    const mapped = materialName(arg)
-    if (!mapped) return t('St210')
-    const name = sayableName(mapped)
-    if (!name) return t('St209')
-    return IMAGE_EXT.has(extOf(name)) ? t('St212') : t('St207', { name: fitName(name, NAME_FIT) })
-  }
-  return PLAIN_STEP[verb] ? t(PLAIN_STEP[verb]) : ''
-}
 
 // 换得太快会闪：上一句还没站够 1.5 秒就不换
 const STEP_HOLD_MS = 1500
@@ -215,12 +169,9 @@ function freshTask(state) {
   return { ...createTask(), foreground: state.foreground }
 }
 
-// 拖进来的文件夹里收不下的那几份（类型不认、子文件夹，./drop.mjs）没挂小签：输入框上方一行提示说清，
-// 不然以为都带上了（跟发出去以后那行灰字同一个说法）
+// 拖进来的：什么都收（12-15 起不再拦类型、大小、子文件夹，也不再在输入框上方说「这几份没收下」）
 function onDrop(state, event) {
-  const out = dropIn(state, event)
-  const line = leftLine(event.skip, event.files)
-  return line ? { ...out, state: withNotice(out.state, { text: line, bare: true }) } : out
+  return dropIn(state, event)
 }
 
 function dropIn(state, event) {
@@ -261,8 +212,8 @@ function onPaste(state, event) {
       kind: one.kind === 'image' || one.kind === 'text' ? one.kind : '',
       sub: typeof one.sub === 'string' ? one.sub : '',
     }))
-  // 没贴上：输入框上方一行提示（Si702 / Si704）
-  if (!files.length) return event.code ? result(withNotice(state, { code: event.code }), null) : same(state)
+  // 没贴上：什么都不说（12-15 起不再提示「图片格式不支持」「粘贴失败」）
+  if (!files.length) return same(state)
   const loaded = attach(state, files)
   return loaded ? result(loaded, null) : same(state)
 }
@@ -305,11 +256,15 @@ function onSend(state, event) {
   if (!hidden) state = { ...state, flow: answerAsks(state.flow, event.pick, text) }
   if (state.phase === 'empty' || state.phase === 'ready') return startRun(state, text, event.runId, 1, false, state.cards, hidden)
   // 停在这儿、问一句、做完了、点了「停止」：这几种都在同一个会话里接着说（模型记得前面聊过什么）。
-  // 出错的那几种（比如会话坏了）照旧开新会话
   if (state.phase === 'done' || state.phase === 'asking' || state.phase === 'paused' || state.phase === 'stopped') {
     // tail：排队的插话带过的文件那一行，只发给模型，不进气泡
     const extra = { noted: event.noted === true, steered: event.steered === true, tail: typeof event.tail === 'string' ? event.tail : '', ...hidden }
     return startRun(state, text, event.runId, state.round + 1, true, state.cards, extra)
+  }
+  // 出错以后没点「重试」、直接说下一句：会话没坏就接着原来的会话（前面约好的规矩、暗号、压缩摘要都还在），会话真废了才开新的
+  if (state.phase === 'error') {
+    const broken = brokenRound(state)
+    return startRun(state, text, event.runId, state.round + 1, !broken, ageCards(state.cards), { ...hidden, ...(broken ? { recover: broken } : {}) })
   }
   return startRun(state, text, event.runId, state.round + 1, false, ageCards(state.cards), hidden)
 }
@@ -358,21 +313,32 @@ function finish(state, phase, flow, notifyText, petText) {
   return result({ ...state, phase, flow, look: true }, kind, notifyText, { petText })
 }
 
+// 会话废了的错（这一句太长、那张图不行、工具调用对不上、dsh 说会话没了/坏了/不存在）：那个会话接不下去了，开新的；
+// 别的错（网络、密钥、额度、忙、程序重启）跟用户那句无关：会话都还在，下一句接着原来的会话
+const brokenRound = (state) => brokenReason((state.flow || []).findLast((one) => one.kind === 'error' && one.round === state.round))
+
+// 这一轮模型动过没有：说过话、调过工具（权限卡、提问卡、技能卡）、交过成品、用过浏览器。
+// 动过了：模型知道用户说的是哪件事，接着干就行；一点没动：这一句压根没到模型那儿，得重发用户原来那句
+const MOVED = new Set(['reply', 'permission', 'install', ASK_KIND])
+function movedRound(state) {
+  if (state.cards.some((one) => one.round === state.round)) return true
+  if (state.webCards && state.webCards[state.round]) return true
+  if (state.pulse && state.pulse !== 'wait') return true
+  return state.flow.some((one) => one.round === state.round && MOVED.has(one.kind))
+}
+
 // 停工那一行：停工那句（服务商回的人话原话接在后面那截灰字里，截到 80 个字）。
 // 记在对话流里；页面不在流里画，画成输入框上方的红色横幅（见 ./view.mjs 的 bannerOf）
-const errorItem = (state, text, buttons, code, raw) => item('error', text, state.round, buttons, { code: code || '', raw: rawText(raw) })
-const enterError = (state, text, buttons, code, raw) => finish(state, 'error', [...settleWait(state.flow), errorItem(state, text, buttons, code, raw)], text, text)
-
-// 自动重试都用完、这一轮停下来了：那行等待（「重新连接中（第 5 次，最多 5 次）」）换成最后的状态，
-// 原来收场以后还停在那句上，像是还在连
-function settleWait(flow) {
-  return flow.map((one) => (one.kind === 'wait' ? item('note', t('St307', { nth: one.retry || one.max || 1 }), one.round) : one))
-}
+// raw 整段留着（会话没了这类判断要看它，./broken.mjs）；more.hideRaw：横幅上不摆原话（./codes.mjs 的 shownRaw：只接 DeepSeek 的）
+const errorItem = (state, text, buttons, code, raw, reason = '', more = {}) => item('error', text, state.round, buttons, { code: code || '', raw: rawText(raw), ...(reason ? { reason } : {}), ...more })
+// 自动重试都用完、这一轮停下来了：那行等待（「重新连接中（第 5 次，最多 5 次）」）直接收掉，为什么停只在横幅上说一次。
+// 12-15 断网实测：原来换成一行「自动重试了 5 次，没有成功」留在流里，跟红色横幅说的是同一件事，两句摆在一起像两个错
+const enterError = (state, text, buttons, code, raw, reason = '', more = {}) => finish(state, 'error', [...skipPerms(dropWait(state.flow)), errorItem(state, text, buttons, code, raw, reason, more)], text, text)
 
 // 模型那边一直忙：不算没干成，算「停在这儿」。小岛照「等你回话」的样子。
 // 挂死不回也走这里：等够了就停在这儿，做完的都留着。
-function enterPaused(state, text, code, raw) {
-  const flow = [...settleWait(state.flow), errorItem(state, text, [CONTINUE, SWAP_MODEL], code, raw)]
+function enterPaused(state, text, code, raw, reason = '', more = {}) {
+  const flow = [...skipPerms(dropWait(state.flow)), errorItem(state, text, [CONTINUE], code, raw, reason, more)]
   if (state.foreground) return result({ ...state, phase: 'paused', flow, look: true }, 'look', '', { petText: text, quiet: true })
   return result({ ...state, phase: 'paused', flow, look: true }, 'look', text, { petText: text })
 }
@@ -395,19 +361,25 @@ function onPermission(state, event) {
     grant: event.grant && typeof event.grant === 'object' ? event.grant : null,
   }
   const card = item('permission', '', state.round, [], { permission: one })
-  const flow = state.flow.filter((it) => !(it.kind === 'permission' && it.permission && it.permission.id === id))
+  // 同一张卡又报了一遍才顶掉：只换还没回答的那张。点过的、跳过的留在原处（12-15 x7c：原来连点过的一起删，下一轮一弹卡前面的全没了）
+  const flow = state.flow.filter((it) => !(pendingPerm(it) && it.permission.id === id))
   const next = { ...state, flow: [...flow, card] }
   // 任务窗在前台：小岛照样说「等你确认」，只是不弹系统通知（用户正看着这条对话，用不着再喊一声）
   return result(next, 'confirm', '', { petText: t('perm.wait'), quiet: state.foreground })
 }
 
-// 用户点了：这张卡收掉
+// 用户点了：卡留在原处，记着点了什么（./perm-record.mjs；12-15 起不再收掉，照 Grok Bot 卡都留在聊天里）
 function onPermissionAnswered(state, event) {
   const id = typeof event.id === 'string' ? event.id : ''
   if (!id) return same(state)
-  const flow = state.flow.filter((it) => !(it.kind === 'permission' && it.permission && it.permission.id === id))
-  if (flow.length === state.flow.length) return same(state)
-  return result({ ...state, flow }, null)
+  const answer = permAnswer(event.decision) || 'once'
+  let hit = false
+  const flow = state.flow.map((it) => {
+    if (it.kind !== 'permission' || it.permission?.id !== id || it.permission.answer) return it
+    hit = true
+    return { ...it, permission: { ...it.permission, answer } }
+  })
+  return hit ? result({ ...state, flow }, null) : same(state)
 }
 
 // 等待行：模型忙、桌伴自己要重试。同一时刻只留一行。
@@ -500,9 +472,9 @@ function onReply(state, text) {
   return result({ ...state, flow: [...next, item('reply', rest.slice(lead), state.round, [], { prefix: text.slice(0, cut + lead) })] }, work)
 }
 
-// 还没点的权限卡：这一轮收场了就收掉
-function dropPerms(flow) {
-  return flow.some((one) => one.kind === 'permission') ? flow.filter((one) => one.kind !== 'permission') : flow
+// 还没点的权限卡：这一轮收场了（做完、停下、出错）就标「没有回答，已跳过」，卡留着
+function skipPerms(flow) {
+  return flow.some(pendingPerm) ? flow.map((one) => (pendingPerm(one) ? { ...one, permission: { ...one.permission, answer: 'skip' } } : one)) : flow
 }
 
 // 说一句就装技能：收尾时在工作区里找到 pending-skills，对话流里出一张确认卡。
@@ -562,17 +534,17 @@ function asksUser(tail) {
 
 function onEnd(state, event) {
   if (foreign(state, event) || state.phase !== 'working') return same(state)
-  // 这一轮收场了：还没点的权限卡收掉
-  const done = { ...state, flow: dropPerms(state.flow) }
+  // 这一轮收场了：还没点的权限卡标「已跳过」
+  const done = { ...state, flow: skipPerms(state.flow) }
   // 停下的那一行（你让我停下了 / 程序意外停止 / 改了模型设置）记进对话记录，重开还在原处（lasting；按钮不记）
   if (event.status === 'cancelled') {
     // 设置变化（删模型、改钥匙）把这一轮中断的：不是用户点的停下，说另一句
     const said = event.note === 'settings' ? t('St609') : t('St607')
-    return result({ ...done, phase: 'stopped', flow: [...dropWait(done.flow), item('note', said, done.round, [CONTINUE, RETRY], { lasting: true })], look: false }, 'idle')
+    return result({ ...done, phase: 'stopped', flow: [...dropWait(done.flow), item('note', said, done.round, [...STOP_BUTTONS], { lasting: true, stop: true })], look: false }, 'idle')
   }
-  // dsh 意外退出：这一轮标成「已中断」（不报错），跟用户点停下一样能点「继续」接着做
+  // dsh 意外退出：这一轮标成「已中断」（不报错），跟用户点停下一样能点「重试」
   if (event.status === 'interrupted') {
-    return result({ ...done, phase: 'stopped', flow: [...dropWait(done.flow), item('note', t('St608'), done.round, [CONTINUE, RETRY], { lasting: true })], look: false }, 'idle')
+    return result({ ...done, phase: 'stopped', flow: [...dropWait(done.flow), item('note', t('St608'), done.round, [...STOP_BUTTONS], { lasting: true, stop: true })], look: false }, 'idle')
   }
   // 没带报错就收场了：没归上类的（Si901）
   if (event.status === 'error') return enterError(done, stopText({ reason: 'other' }), [RETRY], 'Si901')
@@ -600,7 +572,7 @@ function onEnd(state, event) {
 
 export function createTask() {
   return {
-    phase: 'empty', place: { kind: 'files', dir: '' }, files: [],
+    phase: 'empty', place: { kind: 'files', dir: '' }, files: [], roundFiles: [],
     flow: [], cards: [], usages: [], round: 0, runId: null, prompt: '', model: null,
     foreground: false, look: false, seq: 0, startedAt: 0, step: '', stepAt: 0, pulse: '', quietSince: 0, notice: null,
     // 每一轮做完挂的网页卡：轮次 → { url, title, domain, note, more }（不进对话记录）
@@ -627,7 +599,7 @@ export function reduceTask(state, event) {
     // 对话流里那一句写成「来自 某某 的信」，不算用户说的。在干活时不收（信箱自己排队，等这轮做完再送）
     case 'mail':
       if (state.phase === 'working' || !event.runId || typeof event.text !== 'string') return same(state)
-      return startRun(state, event.text, event.runId, state.round + 1, true, ageCards(state.cards), { said: event.said || event.text, mail: true, mailId: event.mailId || '', from: event.from || '' })
+      return startRun(state, event.text, event.runId, state.round + 1, true, ageCards(state.cards), { said: event.said || event.text, mail: true, mailId: event.mailId || '', from: event.from || '', quiet: event.quiet === true, ...(event.mute === true ? { mute: true } : {}), ...(typeof event.routine === 'string' && event.routine.trim() ? { routine: event.routine.trim() } : {}) })
     // bot 这一轮问了哪些同事、记下了什么（回答下面那行灰字右边的两个小图标）
     case 'round-note': {
       if (foreign(state, event)) return same(state)
@@ -670,12 +642,24 @@ export function reduceTask(state, event) {
     }
     case 'retry':
       if (!SETTLED.has(state.phase) || !state.prompt || !event.runId) return same(state)
-      return startRun(state, state.prompt, event.runId, state.round + 1, false, ageCards(state.cards), { carry: true, ...(state.hiddenPrompt ? { hidden: true } : {}) })
+      // 会话废了的错（工具调用对不上、会话没了）：那个会话接不下去了，重开一轮；别的错接着原来的会话重发这一句
+      const broken = brokenRound(state)
+      // auto：会话那头悄悄重来的那一次（这一句太长、图不行，./session.mjs）；再不行就不再自己重来
+      // cut：上一轮是被停下、被关掉的（12-15 起这种只给「重试」）：给模型的话前面说一句被打断过（12-15 x8c）
+      return startRun(state, state.prompt, event.runId, state.round + 1, !broken, ageCards(state.cards), { carry: true, retry: true, ...(broken ? { recover: broken } : {}), ...(state.hiddenPrompt ? { hidden: true } : {}), ...(event.auto === true ? { autoRecover: true } : {}), ...(state.phase === 'stopped' || state.interrupted ? { cut: true } : {}) })
     // 停在这儿、或者按要求停下以后点「接着干」：同一个会话里只说一句短话。
     // 原来那句要求和文件 dsh 那边都记着，不再发一遍。那句短话只给模型：气泡上、对话记录里写按钮上的「继续」
     case 'continue':
       if ((state.phase !== 'paused' && state.phase !== 'stopped') || !event.runId) return same(state)
-      return startRun(state, t('continue'), event.runId, state.round + 1, true, state.cards, { carry: true, said: t('input.continueLabel') })
+      // 这一轮模型一点没动过（这一句压根没到模型那儿：服务端拒了、网断了）：照「重试」走，
+      // 重发用户原来那句和这一轮带的文件，不然模型不知道说的是哪件事
+      if (state.prompt && !movedRound(state)) {
+        return startRun(state, state.prompt, event.runId, state.round + 1, !brokenRound(state), ageCards(state.cards), { carry: true, retry: true, ...(state.hiddenPrompt ? { hidden: true } : {}) })
+      }
+      // 上次做到一半程序被关了：给模型说一句新的话，让它知道自己被打断过
+      const resumeText = state.interrupted ? t('resume') : t('continue')
+      // 12-15 用户：点了「继续」对话里不出一个「继续」气泡（hidden：这句只发给模型）
+      return startRun(state, resumeText, event.runId, state.round + 1, true, state.cards, { carry: true, hidden: true })
     case 'stop':
       return state.phase === 'working' ? result(state, null, '', { cancel: true }) : same(state)
     case 'accept':
@@ -713,7 +697,7 @@ export function reduceTask(state, event) {
       // 页面上没有过程行：只把小岛留在「干活中」，原话进日志。
       if (foreign(state, event) || typeof event.text !== 'string' || !event.text.trim()) return same(state)
       // 过程话翻成状态行上的「xxx中」，翻不出来就照旧
-      const line = stepLine(event.text)
+      const line = stepLine(toolStep(event.text, event.tool))
       if (!line || state.phase !== 'working') return result(state, state.phase === 'working' ? 'work' : null)
       return result(setStep(state, line, event.at), 'work')
     }
@@ -759,6 +743,10 @@ export function reduceTask(state, event) {
     case 'reply':
       if (foreign(state, event) || typeof event.text !== 'string' || !event.text.trim()) return same(state)
       return onReply(state, event.text)
+    // 输入框上方那行灰字（提示条）：说一声，不停工（比如干活中用户换了默认模型）
+    case 'notice':
+      if (foreign(state, event) || typeof event.text !== 'string' || !event.text.trim()) return same(state)
+      return result(withNotice(state, { text: event.text.trim(), bare: true }), null)
     // 用户点了提示那行的 ×
     case 'dismiss':
       return state.notice ? result({ ...state, notice: null }, null) : same(state)
@@ -769,11 +757,8 @@ export function reduceTask(state, event) {
       return result({ ...state, usages: [...state.usages, { round: state.round, tokens, searches: Number(event.searches) || 0 }] }, null)
     }
     case 'output': {
-      if (foreign(state, event) || typeof event.name !== 'string' || !event.name.trim()) return same(state)
-      const kind = event.kind === 'changed' || event.kind === 'partial' ? event.kind : 'made'
-      // keep：这一版拷下的那份（同名的以后被覆盖了，这张卡指着它）
-      const keep = typeof event.keep === 'string' ? event.keep : ''
-      const card = { id: String(state.seq + 1), name: event.name, to: event.to, pages: event.pages == null ? null : event.pages, round: state.round, old: false, kind, ...(keep ? { keep } : {}) }
+      const card = outputCard(state, event)
+      if (!card) return same(state)
       return result({ ...state, seq: state.seq + 1, cards: [card, ...state.cards] }, state.phase === 'working' ? 'work' : null)
     }
     case 'error': {
@@ -781,16 +766,31 @@ export function reduceTask(state, event) {
       // 停工那句、码、原文：码表和那几句在 app/copy/errors.mjs，哪种停工说哪句在 ./codes.mjs
       const code = codeOf(event)
       const text = stopText(event, code)
+      const key = stopKey(code, event)
+      // 服务商原话整段留着（会话没了这类判断要看它）；横幅上只接 DeepSeek 的，别家、钥匙类的只有那一句（./codes.mjs 的 shownRaw）
       const raw = event.raw || ''
-      // 「忙」「服务出错」「一直没回」不是没干成：停在这儿，做完的都留着
-      if (event.reason === 'busy' || event.reason === 'server' || event.reason === 'noreply') return enterPaused(state, text, code, raw)
-      // 回的话是坏的：点重来，老这样就换模型
-      if (event.reason === 'badreply') return enterError(state, text, [RETRY, SWAP_MODEL], code, raw)
+      const more = shownRaw(event, key) ? {} : { hideRaw: true }
+      const reason = reasonForError(event)
+      // 这一句太长、图模型看不了：12-15 审，不当报错（照 dsh / OpenClaw 交给模型）。
+      // 会话那头马上开新会话悄悄重来一次（长的存成文件、图留在资料里让模型自己读，./session.mjs）：
+      // 这里只记下这一轮错在哪（下一轮照它开新会话），不出横幅、小岛不变、不弹通知
+      if (event.recovering === true) return result({ ...state, phase: 'error', flow: [...skipPerms(dropWait(state.flow)), errorItem(state, text, [], code, event.raw || '', reason, { recovering: true, hideRaw: true })] }, null)
+      // 悄悄重来过一次还是不行：说「模型请求失败」，给「重试」（点了照样开新会话）
+      if (reason === 'tooLong' || reason === 'badImage') return enterError(state, t('stops.fail'), [RETRY], code, raw, reason, more)
+      // 「忙」「服务出错」「一直没回」不是没干成：停在这儿，做完的都留着，点「继续」接着干
+      if (reason === 'busy' || reason === 'server' || reason === 'noreply') return enterPaused(state, text, code, raw, reason, more)
+      // 回的话是坏的：点重试
+      if (reason === 'badreply') return enterError(state, text, [RETRY], code, raw, reason, more)
       // 通行证退出了（默认被换回没填密钥的 DeepSeek）：去通行证页重新登录，重试没用不给
-      if (event.reason === 'pass') return enterError(state, t('pass.out'), [PASS], code, raw)
-      // 配置类的错给「去设置」：密钥不对、模型不在了，还有自定义线路连不上（接口地址多半写错了）
-      const config = MODEL_SETTINGS.has(event.reason) || (event.reason === 'network' && event.route === 'custom')
-      return enterError(state, text, config ? [SETTINGS, RETRY] : [RETRY], code, raw)
+      if (reason === 'pass') return enterError(state, t('pass.out'), [PASS], code, raw, reason, more)
+      // 体验码无效：「设置」开通行证页换个码；额度用完、用户受限、余额不足：只给「重试」（12-15 审）
+      if (key === 'passInvalid') return enterError(state, text, [PASS_SETTINGS], code, raw, reason, more)
+      if (RETRY_ONLY.has(key)) return enterError(state, text, [RETRY], code, raw, reason, more)
+      // 配置类的错只给「设置」：密钥无效、模型不在了
+      if (MODEL_SETTINGS.has(reason)) return enterError(state, text, [SETTINGS], code, raw, reason, more)
+      // 自定义线路连不上：「设置」（地址多半写错了）、「重试」
+      if (reason === 'network' && event.route === 'custom') return enterError(state, text, [SETTINGS, RETRY], code, raw, reason, more)
+      return enterError(state, text, [RETRY], code, raw, reason, more)
     }
     case 'permission':
       return onPermission(state, event)

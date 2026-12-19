@@ -168,6 +168,43 @@ test('收住以后才读到的字（文件比话慢）不另开新段', async ()
   assert.deepEqual(replies.map((one) => one.text), ['话A'])
 })
 
+//（12-16 Codex）：发出去 150 ms 内又插两句，模型同一段里回了两条消息（中间没调工具）：
+// 第一条是清单 C，第二条是带 A/B 的清单 C2。原来两条结算的字拼成一段，前一条又被当成后一条的前缀，对话里留下三份清单。
+// 现在换了 messageId 就 next()：前一条定格，后一条另起；后一条以前一条开头的，只留后一条（一个气泡长出来）。
+// 两条线（插件写的逐字流、ACP 结算的整段）谁先到不一定，几种交错都要对
+test('同一段里模型回了两条消息：每条一个气泡，不拼、不重复；几种交错都一样', async () => {
+  const { reduceTask } = await import('../../app/task/state.mjs')
+  const C = '1. 核对日期\n2. 核对人名\n3. 核对单位'
+  const C2 = `${C}\n\nA. 已加\nB. 已加`
+  const D = '1. 核对日期\n2. 另一份\n'
+  const run = (a, b, order) => {
+    let state = { phase: 'working', runId: 'r', round: 1, flow: [] }
+    const live = createLiveReplies({ redact: (x) => x, waitMs: 0, emit: (event) => { state = reduceTask(state, { ...event, taskId: 'r' }).state } })
+    let replyText = ''
+    let mid = ''
+    const chunk = (id, text) => { if (mid && id !== mid) { live.next(replyText); replyText = '' } mid = id; replyText += text; live.settle(text) }
+    const d = (id, t) => live.frame({ kind: 'delta', attemptId: id, text: t })
+    const e = (id) => live.frame({ kind: 'end', attemptId: id, committed: true })
+    const steps = {
+      d1s1d2s2: () => { d('a1', a); chunk('m1', a); d('a2', b); chunk('m2', b) },
+      d1e1s1d2e2s2: () => { d('a1', a); e('a1'); chunk('m1', a); d('a2', b); e('a2'); chunk('m2', b) },
+      d1s1s2d2: () => { d('a1', a); chunk('m1', a); chunk('m2', b); d('a2', b) },
+      d1d2s1s2: () => { d('a1', a); d('a2', b); chunk('m1', a); chunk('m2', b) },
+      s1s2: () => { chunk('m1', a); chunk('m2', b) },
+    }
+    steps[order]()
+    if (replyText.trim() && !live.already(replyText)) state = reduceTask(state, { type: 'reply', text: replyText, taskId: 'r' }).state
+    live.stop()
+    return state.flow.filter((x) => x.kind === 'reply').map((x) => (x.prefix || '') + x.text)
+  }
+  for (const order of ['d1s1d2s2', 'd1e1s1d2e2s2', 'd1s1s2d2', 'd1d2s1s2', 's1s2']) {
+    assert.deepEqual(run(C, C2, order), [C2], `后一条接着前一条长（${order}）：一个气泡`)
+    assert.deepEqual(run(C, D, order), [C, D], `两条不相干（${order}）：两个气泡，各一份`)
+    const same = run(C2, C2, order)
+    assert.ok(same.length >= 1 && same.length <= 2 && same.every((one) => one === C2), `模型真的说了两遍一样的（${order}）：最多照实两个，不拼成一段、不多出第三个：${JSON.stringify(same.map((one) => one.length))}`)
+  }
+})
+
 test('没成的那次（要重试）：半截丢掉，下一次从头攒，不接在半截后面', async () => {
   const replies = []
   const live = createLiveReplies({ emit: (event) => replies.push(event), redact: (text) => text, waitMs: 10 })

@@ -11,6 +11,8 @@
 // 只建节点、照视图画；动作都走外面给的 act。页面模块：不引 node: 和 electron。
 
 import { avatarEl } from './rail-view.js'
+import { t } from '../copy/copy.mjs'
+import { NAME_MAX, nameIssue } from '../bots/name.mjs'
 
 function el(tag, cls, text) {
   const one = document.createElement(tag)
@@ -43,8 +45,10 @@ function nameIcon(btn, label) {
   btn.setAttribute('aria-label', label)
 }
 
-// 名字最多 12 个字（跟 app/bots 的 NAME_MAX 一样）
-const NAME_MAX = 12
+// 名字最多 12 个字（跟 app/bots/name.mjs 的 NAME_MAX 一样；这里只作兜底，规矩在那儿）
+const NAME_MAX_UI = NAME_MAX
+// 红字（跟 app/bots/colors.mjs 的朱红一样）
+const NOTE_COLOR = '#B4432D'
 // 资料一组先露几份，多了「展开」
 const FOLD_AT = 5
 
@@ -59,7 +63,12 @@ export function createSidePanel({ root, act }) {
   form.hidden = true
   const nameInput = document.createElement('input')
   nameInput.type = 'text'
-  nameInput.maxLength = NAME_MAX
+  // 不设 maxLength：那是按 UTF-16 码元算的，12 个表情只放得进 6 个；超长了下面写红字告诉用户
+  // 名字有问题时冒出来的那句红字（超长、重名）
+  const nameNote = el('div', 'snote')
+  nameNote.hidden = true
+  nameNote.style.color = NOTE_COLOR
+  nameNote.setAttribute('role', 'alert')
   const swatches = el('div', 'sswatches')
   const actions = el('div', 'sactions')
   const cancel = button('scancel')
@@ -67,7 +76,7 @@ export function createSidePanel({ root, act }) {
   save.type = 'submit'
   actions.append(cancel, save)
   const drop = el('div', 'sdrop')
-  form.append(nameInput, swatches, actions, drop)
+  form.append(nameInput, nameNote, swatches, actions, drop)
   // 大头像和名字、页签、下面那块：一直是这几个节点，只换里面
   const body = el('div', 'sbody')
   const hero = el('div', 'shero')
@@ -100,6 +109,21 @@ export function createSidePanel({ root, act }) {
   }
 
   // ── 齿轮：改名字和颜色
+  // 名字有没有问题：空名、超长、跟别的伙伴重名（自己原来的名字不算）
+  function nameProblem(text) {
+    const id = top?.bot?.id || ''
+    const taken = (top?.bots || []).filter((one) => one && one.id !== id).map((one) => one.name).filter(Boolean)
+    return nameIssue(text, { taken })
+  }
+  function sayProblem(issue) {
+    nameNote.hidden = !issue
+    nameNote.textContent = issue === 'empty' ? t('top.newBotNameEmpty') : issue === 'long' ? t('top.newBotNameLong', { count: NAME_MAX_UI }) : issue === 'taken' ? t('top.newBotNameTaken') : ''
+  }
+  nameInput.addEventListener('input', () => {
+    const issue = nameProblem(nameInput.value)
+    sayProblem(issue === 'empty' ? '' : issue)
+  })
+
   function paintSwatches() {
     for (const one of swatches.children) {
       const on = one.dataset.color === color
@@ -141,6 +165,7 @@ export function createSidePanel({ root, act }) {
     gear.classList.add('on')
     gear.setAttribute('aria-expanded', 'true')
     nameInput.value = bot.name
+    sayProblem('')
     color = bot.color
     const names = view?.labels?.colors || {}
     swatches.replaceChildren(...(top.palette || []).map((one) => {
@@ -170,7 +195,9 @@ export function createSidePanel({ root, act }) {
   form.addEventListener('submit', (event) => {
     event.preventDefault()
     const next = nameInput.value.trim()
-    if (!next) { nameInput.focus(); return }
+    // 空名、超长、重名：红字说清，不改
+    const issue = nameProblem(next)
+    if (issue) { sayProblem(issue); nameInput.focus(); return }
     closeForm()
     gear.focus()
     act({ type: 'bot-edit', name: next, color })
@@ -216,6 +243,10 @@ export function createSidePanel({ root, act }) {
     const title = el('div', 'stitle', one.title)
     title.title = one.full
     texts.append(title, ...(one.when ? [el('div', 'swhen', one.when)] : []))
+    // 右边那个小钮：不在跑是「试一次」（点了马上按这条跑一期，照定时任务进运行记录）；正在跑换成「停下」（点它停掉这一期）
+    const btn = button('sbtn', one.running ? labels.routineStop : labels.routineRun, `${one.running ? 'stop' : 'go'}:${one.id}`)
+    btn.setAttribute('aria-label', `${one.running ? labels.routineStop : labels.routineRun} ${one.title}`)
+    btn.addEventListener('click', () => act(one.running ? { type: 'routine-stop', id: one.id } : { type: 'routine-run', id: one.id }))
     const del = iconButton('sicon sdel', 'icons/close.svg', `del:${one.id}`)
     del.title = labels.delete
     del.setAttribute('aria-label', `${labels.delete} ${one.title}`)
@@ -228,7 +259,8 @@ export function createSidePanel({ root, act }) {
     input.setAttribute('aria-label', one.title)
     input.addEventListener('change', () => act({ type: 'routine-on', id: one.id, on: input.checked }))
     sw.append(input, el('span', 'track'))
-    card.append(clockEl(), texts, del, sw)
+    // 盯的文件夹不在了、不给它看了（暂停那种）：不给「试一次」，点了也跑不成（12-15 x8a）
+    card.append(clockEl(), texts, ...(one.stuck && !one.running ? [] : [btn]), del, sw)
     return card
   }
   // 放行过的一行：做什么（悬停看全路径）/ 用过几次 · 右边「收回」。点了原地问一句，取消 / 收回另起一行靠左（跟定时任务的删除一样）
@@ -333,7 +365,7 @@ export function createSidePanel({ root, act }) {
   })
   function fileEl(one) {
     const btn = button('sfile', null, `file:${one.path}`)
-    btn.title = one.name
+    btn.title = one.full || one.name
     const badge = el('span', 'cbadge', one.letter)
     badge.dataset.kind = one.letter
     btn.append(badge, el('span', 'sname', one.name))
@@ -377,13 +409,13 @@ export function createSidePanel({ root, act }) {
       chip.classList.toggle('on', on)
       chip.setAttribute('aria-pressed', String(on))
     }
-    // 一份资料都没有：搜索框和筛选不露，只说一句「还没有资料」；有资料、只是这一类没有或没搜到：说没找到（12-11 r10）
+    // 一份资料都没有：搜索框和筛选不露，什么都不写（12-16 用户：去掉「还没有资料」）；有资料、只是这一类没有或没搜到：说没找到（12-11 r10）
     const none = side.files.length === 0
     findBox.hidden = none
     filters.hidden = none
     const rows = side.files.filter((one) => (filter === 'all' || one.kind === filter) && (!query || one.name.toLowerCase().includes(query)))
     if (!rows.length) {
-      results.replaceChildren(el('div', 'sempty', none ? side.labels.noFiles : side.labels.noMatch))
+      results.replaceChildren(...(none ? [] : [el('div', 'sempty', side.labels.noMatch)]))
       return
     }
     const today = rows.filter((one) => one.today)

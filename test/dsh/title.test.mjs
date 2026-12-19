@@ -11,6 +11,7 @@ import { dshLaunch, patchFiles, payloadLayout, runTask } from '../../app/dsh/ind
 import { readTitle } from '../../app/dsh/title.mjs'
 import { t } from '../../app/copy/copy.mjs'
 import { startFake } from './fake-messages.mjs'
+import { runRound } from './round.mjs'
 
 const KEY = 'sidemate-test-key'
 const layout = payloadLayout()
@@ -120,11 +121,31 @@ describe('真 dsh', { concurrency: 1 }, () => {
     try {
       const workspace = scratch('sidemate-ws-')
       const lowRoot = scratch('sidemate-low-')
-      const first = runTask({ taskId: 'c1', apiKey: KEY, prompt: ask, baseUrl: fake.url, workspace, lowRoot })
-      assert.equal((await first.done).status, 'done')
-      assert.ok(first.sessionId, '第一轮没拿到会话')
-      const second = runTask({ taskId: 'c2', apiKey: KEY, prompt: t('continue'), sessionId: first.sessionId, baseUrl: fake.url, workspace, lowRoot })
-      assert.equal((await second.done).status, 'done')
+      const firstEvents = []
+      const firstLogs = []
+      const first = await runRound(async (attempt) => {
+        const events = []
+        const logs = []
+        const handle = runTask({ taskId: `c1-${attempt}`, apiKey: KEY, prompt: ask, baseUrl: fake.url, workspace, lowRoot, onEvent: (event) => events.push(event), onLog: (line) => logs.push(line) })
+        const end = await handle.done
+        firstEvents.push(...events)
+        firstLogs.push(...logs)
+        return { events, end, handle }
+      })
+      assert.equal(first.end.status, 'done', `${JSON.stringify(firstEvents)}\n${firstLogs.join('\n').slice(-1500)}`)
+      assert.ok(first.handle.sessionId, '第一轮没拿到会话')
+      const events = []
+      const logs = []
+      const second = await runRound(async (attempt) => {
+        const roundEvents = []
+        const roundLogs = []
+        const handle = runTask({ taskId: `c2-${attempt}`, apiKey: KEY, prompt: t('continue'), sessionId: first.handle.sessionId, baseUrl: fake.url, workspace, lowRoot, onEvent: (event) => roundEvents.push(event), onLog: (line) => roundLogs.push(line) })
+        const end = await handle.done
+        events.push(...roundEvents)
+        logs.push(...roundLogs)
+        return { events: roundEvents, end, handle }
+      })
+      assert.equal(second.end.status, 'done', `${JSON.stringify(events)}\n${logs.join('\n').slice(-800)}`)
       const body = JSON.stringify(fake.calls.at(-1).messages)
       const count = (text) => body.split(text).length - 1
       assert.equal(count(ask), 1, '原来那句要求被重发了')

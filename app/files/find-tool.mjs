@@ -24,8 +24,9 @@ export function findTools() {
   }]
 }
 
-// scopes(botId)：这一回在哪几个文件夹里找（设置里的范围 + 这个伙伴的参考文件夹）；find 可换成假的（测试）
-export function createFindTool({ scopes, find = findFiles, log = () => {} }) {
+// scopes(botId)：这一回在哪几个文件夹里找（设置里的范围 + 这个伙伴的参考文件夹）；
+// excluded(botId)：这个伙伴撤销过的（收回名单）：范围盖着也不给找；find 可换成假的（测试）
+export function createFindTool({ scopes, excluded = () => [], find = findFiles, log = () => {} }) {
   return {
     tools: findTools,
     async call(botId, name, args) {
@@ -34,18 +35,22 @@ export function createFindTool({ scopes, find = findFiles, log = () => {} }) {
       if (!query) return { text: t('findFiles.needQuery'), isError: true }
       const dirs = scopes(botId)
       const started = Date.now()
-      const got = await find({ query, scopes: dirs, kind: typeof args?.kind === 'string' ? args.kind : '' })
+      const got = await find({ query, scopes: dirs, kind: typeof args?.kind === 'string' ? args.kind : '', exclude: excluded(botId) })
       log('find-files', { bot: botId, ok: got.ok, n: got.files?.length ?? 0, ms: Date.now() - started, error: got.error || '' })
       if (!got.ok) {
         if (got.error === 'noScope') return { text: t('findFiles.noScope'), isError: true }
+        if (got.error === 'noWords') return { text: t('findFiles.noWords'), isError: true }
         if (got.error === 'noTerms') return { text: t('findFiles.needQuery'), isError: true }
         if (got.error === 'unsupported') return { text: t('findFiles.unsupported'), isError: true }
+        if (got.error === 'syntax') return { text: t('findFiles.queryBad'), isError: true }
+        if (got.error === 'timeout') return { text: t('findFiles.querySlow'), isError: true }
         return { text: t('findFiles.indexDown'), isError: true }
       }
       const where = t('findFiles.scope', { dirs: dirs.join('；') })
-      if (!got.files.length) return { text: `${t('findFiles.none', { query })}\n${where}` }
+      if (!got.files.length) return { text: [t('findFiles.none', { query }), t('findFiles.noneHint'), where].join('\n') }
       const lines = got.files.map((one, index) => `${index + 1}. ${one.path}（${[dayText(one.at), sizeText(one.size)].filter(Boolean).join('，')}）`)
-      return { text: [t(got.loose ? 'findFiles.foundLoose' : 'findFiles.found', { count: got.files.length }), ...lines, where, t('findFiles.next')].join('\n') }
+      const head = got.byName ? t('findFiles.foundByName', { count: got.files.length }) : t(got.loose ? 'findFiles.foundLoose' : 'findFiles.found', { count: got.files.length })
+      return { text: [head, ...lines, where, t('findFiles.next')].join('\n') }
     },
   }
 }

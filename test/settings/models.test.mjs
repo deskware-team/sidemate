@@ -9,7 +9,6 @@ import { sidepassEntry } from '../../app/models/sidepass.mjs'
 import { modelFiles } from '../../app/models/files.mjs'
 import { createKeyring } from '../../app/models/keys.mjs'
 import {
-  BROKEN_DEFAULT_TEXT,
   chooseDefault,
   modelRows,
   removeCustom,
@@ -267,7 +266,7 @@ test('chooseDefault 不认识的条目报错不写盘', () => {
   }
 })
 
-test('removeCustom 把条目和钥匙都删，默认回到 DeepSeek', () => {
+test('removeCustom 把条目和钥匙都删：没有能接住的线路就默认空着', () => {
   const s = stage({ deepseekKey: false, custom: CUSTOM_TWO, customKey: true, defaultEntry: null })
   try {
     const picked = chooseDefault(s.files, s.customId, s.view)
@@ -275,11 +274,11 @@ test('removeCustom 把条目和钥匙都删，默认回到 DeepSeek', () => {
     const back = removeCustom(s.files, s.keyring, s.customId, s.view)
     assert.equal(back.ok, true)
     assert.equal(rowOf(back.rows, s.customId), undefined)
-    assert.equal(rowOf(back.rows, 'deepseek').isDefault, true)
-    assert.equal(back.warning, '默认模型不可用')
+    assert.equal(rowOf(back.rows, 'deepseek').isDefault, false, '没有一条能接住：默认空着')
+    assert.equal(back.warning, null)
     const onDisk = loadCatalog(s.files.catalog)
     assert.equal(onDisk.entries.some((entry) => entry.id === s.customId), false)
-    assert.deepEqual(onDisk.default, { entry: 'deepseek', model: 'deepseek-flash', effort: null })
+    assert.deepEqual(onDisk.default, { entry: '', model: '', effort: null })
     assert.equal(s.keyring.has(s.customId), false)
   } finally {
     s.done()
@@ -298,7 +297,7 @@ test('removeCustom 删的不是默认时顶上不提醒', () => {
   }
 })
 
-test('removeKey 后该行变回还没填钥匙，删的是默认时顶上提醒', () => {
+test('removeKey 后该行变回还没填钥匙；删的是默认时没有能接住的了，默认空着', () => {
   const s = stage({ deepseekKey: true })
   try {
     const back = removeKey(s.files, s.keyring, 'deepseek', s.view)
@@ -308,8 +307,8 @@ test('removeKey 后该行变回还没填钥匙，删的是默认时顶上提醒'
     assert.equal(deepseek.canBeDefault, false)
     assert.equal(deepseek.keyOpen, true, '一条能用的都没了：密钥框直接展开')
     assert.deepEqual(deepseek.buttons, [])
-    assert.equal(deepseek.isDefault, true)
-    assert.equal(back.warning, BROKEN_DEFAULT_TEXT)
+    assert.equal(deepseek.isDefault, false, '默认空着：没有一条能接住')
+    assert.equal(back.warning, null)
     assert.equal(s.keyring.has('deepseek'), false)
   } finally {
     s.done()
@@ -432,10 +431,12 @@ test('删掉设成默认的自定义模型：通行证登着就落到通行证�
   }
 })
 
-test('删掉默认那条（DeepSeek）的密钥：换到还有密钥的那条；钥匙真删掉了（P1-2）', () => {
+test('删掉默认那条（DeepSeek）的密钥：换到测通了的那条；钥匙真删掉了（P1-2）', () => {
   const s = stage({ deepseekKey: true, custom: CUSTOM_TWO, customKey: true })
   try {
     assert.equal(loadCatalog(s.files.catalog).default.entry, 'deepseek')
+    // 自定义线路测通过了才接得住默认（没测过的接住，下一句就报错）
+    saveCatalog(s.files.catalog, markTested(loadCatalog(s.files.catalog), s.customId, 'ok'))
     const back = removeKey(s.files, s.keyring, 'deepseek', s.view)
     assert.equal(back.ok, true)
     assert.equal(s.keyring.has('deepseek'), false, '清单先写、钥匙后删：密文没被写回去')
@@ -447,22 +448,23 @@ test('删掉默认那条（DeepSeek）的密钥：换到还有密钥的那条；
   }
 })
 
-test('设置里没测通先存下的 DeepSeek 密钥（lastTest: failed）不接删掉的默认；都用不了才回 DeepSeek', () => {
+test('设置里没测通先存下的 DeepSeek 密钥（lastTest: failed）不接删掉的默认；都没有时默认空着', () => {
   const s = stage({ deepseekKey: true, custom: CUSTOM_TWO, customKey: true, defaultEntry: 'custom' })
   try {
     saveCatalog(s.files.catalog, markTested(loadCatalog(s.files.catalog), 'deepseek', 'failed'))
     const back = removeCustom(s.files, s.keyring, s.customId, s.view)
     assert.equal(back.ok, true)
-    // 没有别的能用：都用不了才回 DeepSeek（兜底，不是因为它的错密钥「能用」）
-    assert.equal(loadCatalog(s.files.catalog).default.entry, 'deepseek')
+    // 没有别的能接住（这条自定义的也没测过）：默认空着
+    assert.equal(loadCatalog(s.files.catalog).default.entry, '')
   } finally {
     s.done()
   }
   const t2 = stage({ deepseekKey: true, custom: CUSTOM_TWO, customKey: true, defaultEntry: 'custom' })
   try {
-    // 再有一条有密钥的自定义：没测通的 DeepSeek 让开，落到这一条
+    // 再有一条测通了的有密钥的自定义：没测通的 DeepSeek 让开，落到这一条
     const added = addCustom(loadCatalog(t2.files.catalog), { name: '第三条', protocol: 'openai', baseUrl: 'https://c.example.test/v1', models: [{ id: 'm3' }] })
     saveCatalog(t2.files.catalog, markTested(added.catalog, 'deepseek', 'failed'))
+    saveCatalog(t2.files.catalog, markTested(loadCatalog(t2.files.catalog), added.id, 'ok'))
     t2.keyring.save(added.id, KEY_CUSTOM)
     removeCustom(t2.files, t2.keyring, t2.customId, t2.view)
     assert.equal(loadCatalog(t2.files.catalog).default.entry, added.id)

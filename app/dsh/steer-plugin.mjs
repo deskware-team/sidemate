@@ -26,9 +26,6 @@ export const MODE_METHOD = '_sidemate/mode'
 export const QUIET_TITLE_METHOD = '_sidemate/quiet_title'
 export const PREVIEW_METHOD = '_sidemate/preview'
 
-// dsh 认识的三个沙箱模式
-export const SANDBOX_MODES = ['read-only', 'workspace-write', 'danger-full-access']
-
 // payload 里 dsh 的依赖目录：@deepseek-ai 那些包在 dsh/node_modules 下，ACP SDK 在 node_modules 根上
 export function steerRoots(payloadRoot) {
   const modules = join(payloadRoot, 'dsh', 'node_modules')

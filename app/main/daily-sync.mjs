@@ -5,7 +5,7 @@
 // 「分享统计数据」关了又打开的：用量和每天的次数只发打开那天（北京时间）及以后的，关着那些天的不补发（隐私声明第四条：关闭后不再发送）。
 // 「自动检查更新」和「分享统计数据」都关着：完全不连我们的服务器（用桌伴通行证干活除外）。
 // 服务器回「现在这一版」：比这台新就在「关于」页写「有新版本」、弹一次系统通知；低于「最低版本」的每次启动都提醒。
-// 只提醒，不自动下载、不自动安装。
+// 0.5.2 起：服务器给了安装包的下载地址和 sha256 的，在后台下好（./updater.mjs），用户点「安装更新」才装；没给的只提醒。
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { shareSinceIn } from '../byok/vault.mjs'
@@ -65,7 +65,9 @@ export function cmpVersion(a, b) {
 // counts：每天的次数和首次运行（app/usage/counts.mjs 的 snapshot / sent）；os：Windows 版本号和 x64 / arm64
 // shareSince：「分享统计数据」从哪天开始开着（关了又打开过才有，app/byok/vault.mjs 记的）；
 // 不传就读跟 sync.json 同在 data\ 下的那份设置文件 settings.json
-export function createDailySync({ file, version, checkUpdates, shareStats, shareSince = () => shareSinceIn(join(dirname(file), 'settings.json')), records = () => [], device = () => ({}), abilities = () => null, counts = null, os = () => null, base = SIDEPASS_BASE_URL, fetchImpl = fetch, now = () => Date.now() }) {
+// internal：internal() 为 true 说明这台是内部机器（团队自己的开发/测试机），请求里带上这个标记，
+// 服务器那边分开算；不是内部的一律不带这个键
+export function createDailySync({ file, version, checkUpdates, shareStats, shareSince = () => shareSinceIn(join(dirname(file), 'settings.json')), records = () => [], device = () => ({}), abilities = () => null, counts = null, os = () => null, internal = () => false, base = SIDEPASS_BASE_URL, fetchImpl = fetch, now = () => Date.now() }) {
   const read = () => { try { const v = JSON.parse(readFileSync(file, 'utf8')); return v && typeof v === 'object' ? v : {} } catch { return {} } }
   const write = (patch) => {
     const next = { ...read(), ...patch }
@@ -90,6 +92,10 @@ export function createDailySync({ file, version, checkUpdates, shareStats, share
     if (!force && state.nextAt && now() < state.nextAt) return { ...view(state), sent: false }
     const policy = effectivePolicy(state.policy)
     const body = { version }
+    // 内部机器标一下：服务器那边把内部设备和真实用户分开算
+    let isInternalNow = false
+    try { isInternalNow = internal() === true } catch { isInternalNow = false }
+    if (isInternalNow) body.internal = true
     let firstRun = null
     // 分享统计：用户打开了、策略也没关才发；线路和模型、技能个数、0.4.2 加的五类各自照策略
     if (share && policy.shareDays) {
@@ -126,7 +132,9 @@ export function createDailySync({ file, version, checkUpdates, shareStats, share
       // 新的传输策略记下来，下次照着发；隔多久再同步也照它（不会比 20 小时更勤）
       const nextPolicy = back?.policy && typeof back.policy === 'object' ? back.policy : state.policy || null
       const gap = Math.max(SYNC_GAP_MS, effectivePolicy(nextPolicy).syncHours * 3600_000)
-      return { ...view(write({ lastAt: now(), nextAt: now() + gap, latest, failed: false, policy: nextPolicy })), sent: true }
+      // fresh：这一回的「现在这一版」是刚从服务器拿回来的（不是 sync.json 里存的）。自动更新只认它——
+      // sync.json 是本地文件，谁都能改（12-17 x21 P0：改了它再配一个假安装包，「关于」里就出「安装更新」）
+      return { ...view(write({ lastAt: now(), nextAt: now() + gap, latest, failed: false, policy: nextPolicy })), sent: true, fresh: Boolean(auto || wantLatest) }
     } catch {
       // 连不上：一小时以后再试；手动点的说一声「没问到」
       return { ...view(write({ nextAt: now() + RETRY_MS, failed: force ? true : state.failed === true })), sent: false }

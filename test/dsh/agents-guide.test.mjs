@@ -50,6 +50,12 @@ test('全局说明里写着今天的日期：模型写通知、落款不用自�
   assert.ok(text.startsWith(AGENTS_GUIDE), text)
 })
 
+test('全局规矩带上了：生成文件和自查拆开；被拒了只跳那一步（12-14 测试报告 P1-1：拒掉自查，连生成都没了）', () => {
+  assert.ok(AGENTS_GUIDE.includes('生成文件和自查拆成两条命令'), AGENTS_GUIDE)
+  assert.ok(AGENTS_GUIDE.includes('只跳过那一步'), AGENTS_GUIDE)
+  assert.ok(AGENTS_GUIDE.includes('回话里说清哪一步没做'), AGENTS_GUIDE)
+})
+
 test('dshLaunch：起进程前把那份说明放进 agents 目录，DSH_AGENTS_HOME 指着它', () => {
   const lowRoot = scratch('sidemate-low-')
   const workspace = scratch('sidemate-ws-')
@@ -59,7 +65,7 @@ test('dshLaunch：起进程前把那份说明放进 agents 目录，DSH_AGENTS_H
   assert.equal(existsSync(path), true)
   assert.equal(readFileSync(path, 'utf8'), `${agentsGuideText()}\n`)
   // 那几句就写在文件里，不多不少
-  assert.equal(AGENTS_GUIDE, '回话用 Markdown。分几件事说时，每件用「### 小标题」开头；粗体只用一对 **。给用户看的话一律用中文。工具没拿到结果、影响成品的，在回话里直接说哪一项没拿到、你是怎么处理的。材料里没有的时间、地点、人名、数字，不要自己补；缺了就写「待定」或「另行通知」，并在回话里说一声。要生成或修改 Word、PPT、Excel 文件时，动手前先用 skill 工具加载对应的技能（写中文材料加载 sidemate-writing），交给用户之前加载 sidemate-office-check 照着查一遍；用户只说「测试一下」也一样。要画流程图、组织架构图、分工图、时间线并做成文件（包括放进 Word、PPT 的），先加载 sidemate-diagram，用它带的脚本画，不要自己用表格拼、也不要画成图片。回话里说成品几页、什么纸、哪页有什么、改了什么之前，先打开成品查过再写。要用户回答问题时，最后一句用问号结尾。没有真的查过的东西，不要在成品或回话里写「正常」「已检查」。干活过程中你说的每一段话用户都看得到：用用户听得懂的话说你在做什么、为什么，不提工具名、命令和报错原文；说自己接下来要做的事，用「我把标题里的符号去掉再排一遍」这样的说法，别写成「请改一下……」，那像是在叫用户动手。任务窗能直接画统计图：用户要看数字的对比、趋势、占比时，在回话里写一个 chart 代码块——```chart 单独一行，JSON 另起一行，``` 单独一行收尾，type 写 bar、line 或 pie：\n```chart\n{"type":"bar","title":"三家门店本周客流","unit":"人次","categories":["东湖店","南站店"],"series":[{"name":"本周","data":[2160,1980]}],"source":"门店客流.xlsx · Sheet1 B2:B3"}\n```\n数字只用材料里的，source 写出处。画了 chart 就不要再用 Python 另画一张图片，用户要图片文件时才画。任务窗也能直接画流程图：用户要看流程、步骤、分工时，在回话里写一个 mermaid 代码块（flowchart、sequenceDiagram、timeline 都行），节点文字用中文。任务窗也能显示图片和公式：图片用 ![说明](文件名) 引用工作区里的图片文件；公式用 $...$（行内）或 $$...$$（单独一段）。')
+  assert.equal(AGENTS_GUIDE, '回话用 Markdown。分几件事说时，每件用「### 小标题」开头；粗体只用一对 **。给用户看的话一律用中文。工具没拿到结果、影响成品的，在回话里直接说哪一项没拿到、你是怎么处理的。生成文件和自查拆成两条命令做；哪一步被拒了就只跳过那一步，其余照做完（自查被拒就不自查，文件照样生成），回话里说清哪一步没做。材料里没有的时间、地点、人名、数字，不要自己补；缺了就写「待定」或「另行通知」，并在回话里说一声。放假安排、政策、文号这类会变的外部事实材料里没给的，先用联网搜索查官方来源：查到了带出处写（链接照搜索结果原样复制），没查到照实说；没搜过不要说「查不到」「还没发布」。要生成或修改 Word、PPT、Excel 文件时，动手前先用 skill 工具加载对应的技能（写中文材料加载 sidemate-writing），交给用户之前加载 sidemate-office-check 照着查一遍；用户只说「测试一下」也一样。要画流程图、组织架构图、分工图、时间线并做成文件（包括放进 Word、PPT 的），先加载 sidemate-diagram，用它带的脚本画，不要自己用表格拼、也不要画成图片。回话里说成品几页、什么纸、哪页有什么、改了什么之前，先打开成品查过再写。要用户回答问题时，最后一句用问号结尾。没有真的查过的东西，不要在成品或回话里写「正常」「已检查」。干活过程中你说的每一段话用户都看得到：用用户听得懂的话说你在做什么、为什么，不提工具名、命令和报错原文；说自己接下来要做的事，用「我把标题里的符号去掉再排一遍」这样的说法，别写成「请改一下……」，那像是在叫用户动手。任务窗能直接画统计图：用户要看数字的对比、趋势、占比时，在回话里写一个 chart 代码块——```chart 单独一行，JSON 另起一行，``` 单独一行收尾，type 写 bar、line 或 pie：\n```chart\n{"type":"bar","title":"三家门店本周客流","unit":"人次","categories":["东湖店","南站店"],"series":[{"name":"本周","data":[2160,1980]}],"source":"门店客流.xlsx · Sheet1 B2:B3"}\n```\n数字只用材料里的，source 写出处。画了 chart 就不要再用 Python 另画一张图片，用户要图片文件时才画。任务窗也能直接画流程图：用户要看流程、步骤、分工时，在回话里写一个 mermaid 代码块（flowchart、sequenceDiagram、timeline 都行），节点文字用中文。任务窗也能显示图片和公式：图片用 ![说明](文件名) 引用工作区里的图片文件；公式用 $...$（行内）或 $$...$$（单独一段）。')
 })
 
 test('11-28 Word 字体那次：全局说明要求做 Office 文件前加载技能、交付前加载 sidemate-office-check，没查过不写「正常」', () => {

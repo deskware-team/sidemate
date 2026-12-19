@@ -31,12 +31,16 @@ export function deviceIdentity(file) {
 }
 
 // 通行证请求带的三个头。电脑名可能有中文，按 URL 编码（服务器那边解）
-export function passHeaders({ device, version } = {}) {
-  return {
+// internal：内部机器（团队自己的开发/测试机）多带一个头，服务器那边分开算；不是内部的一律不带。
+// 这里不引 electron（这模块被测试直接用）：internal 由调用方传进来。
+export function passHeaders({ device, version, internal = false } = {}) {
+  const headers = {
     'X-Sidemate-Device': String(device?.id || ''),
     'X-Sidemate-Computer': encodeURIComponent(String(device?.computer || '')),
     'X-Sidemate-Client': String(version || ''),
   }
+  if (internal === true) headers['X-Sidemate-Internal'] = '1'
+  return headers
 }
 
 async function call(fetchImpl, url, init) {
@@ -52,10 +56,10 @@ async function call(fetchImpl, url, init) {
 
 // 本周已用：{ ok: true, quota } 或 { ok: false, kind }（net 连不上 · bad 码不对或停用 · 别的是服务器给的类型）
 // minGapMs：两次至少隔多久（传输策略）；离上次问到不满这么久就用上次的，不联网
-export async function fetchQuota({ key, device, version, minGapMs = 0, base = SIDEPASS_BASE_URL, fetchImpl = fetch, now = Date.now } = {}) {
+export async function fetchQuota({ key, device, version, internal = false, minGapMs = 0, base = SIDEPASS_BASE_URL, fetchImpl = fetch, now = Date.now } = {}) {
   if (!key) return { ok: false, kind: 'none' }
   if (minGapMs > 0 && remembered.quota && now() - remembered.at < minGapMs && remembered.key === key) return { ok: true, quota: remembered.quota, cached: true }
-  const r = await call(fetchImpl, `${base}/v1/sidemate/quota`, { headers: { Authorization: `Bearer ${key}`, ...passHeaders({ device, version }) } })
+  const r = await call(fetchImpl, `${base}/v1/sidemate/quota`, { headers: { Authorization: `Bearer ${key}`, ...passHeaders({ device, version, internal }) } })
   if (r.status === 200 && r.body && typeof r.body.usedPercent === 'number') {
     remembered = { at: now(), quota: r.body, key }
     return { ok: true, quota: r.body }

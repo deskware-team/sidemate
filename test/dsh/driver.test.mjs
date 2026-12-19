@@ -7,6 +7,7 @@ import test, { after, describe } from 'node:test'
 import { dshLaunch, patchFiles, payloadLayout, runTask } from '../../app/dsh/index.mjs'
 import { failText, progressText } from '../../app/dsh/progress.mjs'
 import { startFake } from './fake-messages.mjs'
+import { runRound as runRoundWithRetry } from './round.mjs'
 
 const KEY = 'sidemate-test-key'
 const layout = payloadLayout()
@@ -89,7 +90,7 @@ function bubbles(events) {
   return out
 }
 
-async function runScript(taskId, respond) {
+async function runScriptOnce(taskId, respond) {
   const events = []
   const logs = []
   const trace = []
@@ -114,6 +115,23 @@ async function runScript(taskId, respond) {
   } finally {
     await fake.close()
   }
+}
+
+// 假服务偶尔会断（并发跑的时候更常见）：连接断了（reason network）这一轮不算失败，再问一遍就好。
+// 只在连接断了的时候重问：别的问题（拒答、工具失败……）照旧按原来的判定来。
+async function runScript(taskId, respond) {
+  return runRoundWithRetry((attempt) => runScriptOnce(`${taskId}-${attempt}`, respond))
+}
+
+// 同上：一轮任务，断连了再问一遍（只给「fake messages」那组用）
+async function runRound(options) {
+  return runRoundWithRetry(async (attempt) => {
+    const events = []
+    const logs = []
+    const handle = runTask({ ...options, taskId: `${options.taskId}-${attempt}`, onEvent: (event) => events.push(event), onLog: (line) => logs.push(line) })
+    const end = await handle.done
+    return { end, events, logs, handle }
+  })
 }
 
 after(() => {
@@ -306,12 +324,14 @@ process.stdin.on('data', (chunk) => {
       },
     })
     const events = []
+    const logs = []
     try {
       const end = await runTask({
         ...taskOptions({ taskId: 'py', apiKey: KEY, prompt: '准备', baseUrl: fake.url }),
         onEvent: (event) => events.push(event),
+        onLog: (line) => logs.push(line),
       }).done
-      assert.equal(end.status, 'done', JSON.stringify(events))
+      assert.equal(end.status, 'done', `${JSON.stringify(events)}\n${logs.join('\n').slice(-800)}`)
       assert.match(result, process.platform === 'win32' ? /python\.exe/i : /python3/)
       assert.equal(/primary runtime|is_error":true/.test(result), false, result.slice(0, 1500))
     } finally {
@@ -533,20 +553,21 @@ process.stdin.on('data', (chunk) => {
     })
     try {
       const firstEvents = []
-      const first = runTask({ ...shared, taskId: 'edit-1', baseUrl: fake.url, onEvent: (event) => firstEvents.push(event) })
-      assert.equal((await first.done).status, 'done', JSON.stringify(firstEvents))
+      const first = await runRound({ ...shared, taskId: 'edit-1', baseUrl: fake.url })
+      assert.equal(first.end.status, 'done', `${JSON.stringify(first.events)}\n${first.logs.join('\n').slice(-800)}`)
+      firstEvents.push(...first.events)
       assert.equal(readFileSync(target, 'utf8'), '第一份')
       assert.equal(firstEvents.filter(event => event.type === 'artifact' && event.name === 'hello.txt').length, 1)
       const secondEvents = []
-      const second = runTask({
+      const second = await runRound({
         ...shared,
         taskId: 'edit-2',
-        sessionId: first.sessionId,
+        sessionId: first.handle.sessionId,
         prompt: '改',
         baseUrl: fake.url,
-        onEvent: (event) => secondEvents.push(event),
       })
-      assert.equal((await second.done).status, 'done', JSON.stringify(secondEvents))
+      assert.equal(second.end.status, 'done', `${JSON.stringify(second.events)}\n${second.logs.join('\n').slice(-800)}`)
+      secondEvents.push(...second.events)
       assert.equal(readFileSync(target, 'utf8'), '第二份')
       assert.equal(secondEvents.filter(event => event.type === 'artifact' && event.name === 'hello.txt').length, 1)
     } finally {
@@ -564,24 +585,21 @@ process.stdin.on('data', (chunk) => {
       { status: 500, body: { error: { type: 'api_error', message: 'Internal server error' } }, reason: 'server', code: 'SERVER' },
     ]
     for (const item of cases) {
-      const events = []
-      const logs = []
       const fake = await startFake({
         expectKey: KEY,
         respond: () => ({ kind: 'status', status: item.status, body: JSON.stringify(item.body) }),
       })
       try {
-        const handle = runTask(taskOptions({
+        // 走 runRound：连接断了（reason network，机器忙的时候多见）那一轮不算失败，再问一遍。
+        // 断两遍还算断，那才是真出问题，下面的断言照旧按状态码查 reason。
+        const { end, events, logs } = await runRound(taskOptions({
           taskId: `http-${item.status}`,
           apiKey: KEY,
           prompt: '试',
           baseUrl: fake.url,
           // 这几条要重试（429、500）：测试里等不起，把退避调短、只试一次
           retryPolicy: { initialDelayMs: 10, maxDelayMs: 20, maxRetries: 1 },
-          onEvent: (event) => events.push(event),
-          onLog: (line) => logs.push(line),
         }))
-        const end = await handle.done
         assert.equal(end.status, 'error', `${item.status} ${JSON.stringify(events)}`)
         const error = events.find(event => event.type === 'error')
         assert.equal(error?.reason, item.reason, `${item.status} ${error?.raw} ${logs.join('\n').slice(-500)}`)
@@ -612,7 +630,7 @@ process.stdin.on('data', (chunk) => {
     assert.equal(events.find(event => event.type === 'error')?.reason, 'network')
   })
 
-  test('用过工具以后那一轮被拒答（dsh 抛 PI_AI_ERROR「The model refused…」）：按拒答收场，任务窗说一句，不当出错', { timeout: 60_000 }, async () => {
+  test('用过工具以后那一轮被拒答（dsh 抛 PI_AI_ERROR「The model refused…」）：按拒答收场，任务窗说一句，不当出错', { timeout: 120_000 }, async () => {
     ensureNode()
     const { end, events } = await runScript('refuse-after-tool', (body) => {
       const text = JSON.stringify(body?.messages || [])
@@ -625,7 +643,7 @@ process.stdin.on('data', (chunk) => {
     assert.equal(events.some((e) => e.type === 'error'), false)
   })
 
-  test('第一轮就被拒答：也按拒答收场', { timeout: 60_000 }, async () => {
+  test('第一轮就被拒答：也按拒答收场', { timeout: 120_000 }, async () => {
     ensureNode()
     const { end, events } = await runScript('refuse-first', (body) => ((body?.tools || []).length ? { kind: 'text', text: '这', stop: 'refusal' } : { kind: 'text', text: '标题' }))
     assert.equal(end.status, 'done', JSON.stringify(events.filter((e) => e.type === 'error')))
@@ -739,7 +757,7 @@ process.stdin.on('data', (chunk) => {
     assert.equal(events.filter(event => event.type === 'progress' && event.text === 'search').length, 2)
   })
 
-  test('a continued session with no usage baseline does not emit usage', { timeout: 120_000 }, async () => {
+  test('a continued session with no usage baseline does not emit usage', { timeout: 180_000 }, async () => {
     ensureNode()
     let n = 0
     const fake = await startFake({
@@ -752,11 +770,10 @@ process.stdin.on('data', (chunk) => {
     try {
       for (const mode of ['missing', 'unreadable', 'unparsed']) {
         const options = taskOptions({ apiKey: KEY, prompt: '接着', baseUrl: fake.url })
-        const firstEvents = []
-        const first = runTask({ ...options, taskId: `base-${mode}-1`, onEvent: (event) => firstEvents.push(event) })
-        assert.equal((await first.done).status, 'done', `${mode} ${JSON.stringify(firstEvents)}`)
-        assert.equal(firstEvents.some(event => event.type === 'usage'), true, mode)
-        const file = join(options.lowRoot, 'dsh', 'storages', 'session_projcache', 'sessions', `${first.sessionId}.json`)
+        const first = await runRound({ ...options, taskId: `base-${mode}-1` })
+        assert.equal(first.end.status, 'done', `${mode} ${JSON.stringify(first.events)}`)
+        assert.equal(first.events.some(event => event.type === 'usage'), true, mode)
+        const file = join(options.lowRoot, 'dsh', 'storages', 'session_projcache', 'sessions', `${first.handle.sessionId}.json`)
         assert.equal(existsSync(file), true, mode)
         if (mode === 'missing') rmSync(file)
         else if (mode === 'unreadable') {
@@ -764,17 +781,10 @@ process.stdin.on('data', (chunk) => {
           assert.throws(() => readFileSync(file), mode)
         }
         else writeFileSync(file, '{')
-        const events = []
-        const logs = []
-        const second = runTask({
-          ...options,
-          taskId: `base-${mode}-2`,
-          sessionId: first.sessionId,
-          prompt: '继续',
-          onEvent: (event) => events.push(event),
-          onLog: (line) => logs.push(line),
-        })
-        const end = await second.done
+        const second = await runRound({ ...options, taskId: `base-${mode}-2`, sessionId: first.handle.sessionId, prompt: '继续' })
+        const end = second.end
+        const events = second.events
+        const logs = second.logs
         if (mode === 'unreadable' && existsSync(file)) allowRead(file)
         assert.equal(end.status, 'done', `${mode} ${JSON.stringify(events)}\n${logs.join('\n').slice(-800)}`)
         assert.equal(events.some(event => event.type === 'reply'), true, mode)

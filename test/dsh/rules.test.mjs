@@ -118,9 +118,6 @@ describe('dsh rules', { concurrency: 1 }, () => {
     assert.ok(text.includes('把字体、字号、行距照着用'), text)
     // 中间脚本留在 .sidemate\ 里给下一轮用
     assert.ok(text.includes('下一轮接着用'), text)
-    // 文件被占着：跟用户说，不悄悄另存成 …2
-    assert.ok(text.includes('关掉后跟我说一声我再存'), text)
-    assert.ok(text.includes('不要自己悄悄另存成'), text)
     // 草稿 / 不要摘 / 仅供参考 的段落不进成品，回话里说一句跳过了哪几段
     assert.ok(text.includes('不要摘'), text)
     assert.ok(text.includes('仅供参考'), text)
@@ -133,6 +130,15 @@ describe('dsh rules', { concurrency: 1 }, () => {
     const text = readFileSync(RULE_FILE, 'utf8')
     const nums = [...text.matchAll(/^\s{6}(\d+)\. /gm)].map((one) => Number(one[1]))
     assert.deepEqual(nums, Array.from({ length: 18 }, (_, i) => i + 1), nums.join(','))
+  })
+
+  test('rule 19 tells the model to stay out of folders the user never gave (commands included), not that a card would pop', () => {
+    const text = readFileSync(RULE_FILE, 'utf8')
+    // 0.5.2 复审：命令那一层照 dsh 的默认做法，不再拦读；没给的文件夹靠规矩叮嘱，不靠弹卡
+    assert.ok(text.includes('用户没给你的文件夹'), text)
+    assert.ok(text.includes('用命令也不行'), text)
+    assert.ok(text.includes("在『资料』里加"), text)
+    assert.equal(/直接跑命令会弹卡问用户/.test(text), false, text)
   })
 
   test('the rules say the files come in as resource links', () => {

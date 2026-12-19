@@ -54,11 +54,11 @@ test('能运行的程序和脚本：类型是 program，名单导出给任务窗
     assert.equal(isExecutable(name), false, name)
   }
   assert.ok(Object.isFrozen(EXECUTABLE_EXTENSIONS))
-  assert.equal(kindName('program'), '可运行的程序')
+  assert.equal(kindName('program'), '可执行的程序')
 })
 
 test('能运行的程序：看不了的那一块不劝打开、不给「打开」钮；顶上的「打开」也不显示；主进程 openWithSystem 拒', () => {
-  assert.equal(cannotNote('program'), '这是能直接运行的程序或脚本，预览里不打开它，也不建议直接打开')
+  assert.equal(cannotNote('program'), '这是能直接执行的程序或脚本，预览里不打开它，也不建议直接打开')
   assert.doesNotMatch(cannotNote('program'), /可以用电脑上的程序打开/)
   assert.equal(cannotOpens('program'), false)
   assert.equal(cannotOpens('missing'), false)

@@ -27,14 +27,16 @@ export function renderLoginItem(state, handlers = {}) {
 // 「关于」页检查更新那张卡：view 是主进程 settings:update 回的那份
 //（version、auto、latest、newer、must、lastAt、failed）；handlers：onAuto(on)、onCheck()、onGet()
 // 同一张卡里还有「分享统计数据」：view.share，拨了走 onShare(on)
-let updateNow = { onAuto: null, onCheck: null, onGet: null, onShare: null }
+// view.dl：安装包下成什么样（app/main/updater.mjs：phase idle / downloading / ready / failed、version、percent）；
+// 下好了按钮变「安装更新」，走 onInstall()
+let updateNow = { onAuto: null, onCheck: null, onGet: null, onShare: null, onInstall: null }
 export function renderUpdate(view, handlers = {}, { checking = false } = {}) {
   const v = view && typeof view === 'object' ? view : {}
   const input = document.querySelector('#update-input')
   const row = document.querySelector('#update-row')
   const share = document.querySelector('#share-input')
   if (!input || !row) return
-  updateNow = { onAuto: handlers.onAuto || null, onCheck: handlers.onCheck || null, onGet: handlers.onGet || null, onShare: handlers.onShare || null }
+  updateNow = { onAuto: handlers.onAuto || null, onCheck: handlers.onCheck || null, onGet: handlers.onGet || null, onShare: handlers.onShare || null, onInstall: handlers.onInstall || null }
   input.checked = v.auto !== false
   if (share && typeof v.share === 'boolean') share.checked = v.share
   const status = document.querySelector('#update-status')
@@ -45,20 +47,29 @@ export function renderUpdate(view, handlers = {}, { checking = false } = {}) {
   const when = (ms) => { const d = new Date(ms); const two = (n) => String(n).padStart(2, '0'); return { date: dayText(ms), time: `${two(d.getHours())}:${two(d.getMinutes())}` } }
   row.classList.toggle('newer', v.newer === true && v.must !== true)
   row.classList.toggle('must', v.must === true)
+  // 安装包（0.5.2 起自动下）：只认这一版的
+  const dl = v.newer && v.dl && v.dl.version === v.latest?.version ? v.dl : null
+  const phase = dl?.phase || ''
   if (checking) status.textContent = t('aboutPage.updateChecking')
+  else if (phase === 'ready') status.textContent = t('aboutPage.updateReady', { version: dl.version })
+  else if (phase === 'downloading') status.textContent = t('aboutPage.updateDownloading', { version: dl.version, percent: dl.percent || 0 })
+  else if (phase === 'failed') status.textContent = t('aboutPage.updateDownloadFailed', { version: dl.version })
   else if (v.must) status.textContent = t('aboutPage.updateMust', { version: v.latest.version })
   else if (v.newer) status.textContent = t('aboutPage.updateNewer', { version: v.latest.version })
   else if (v.failed) status.textContent = t('aboutPage.updateFailed')
   else if (v.lastAt) status.textContent = `${t('aboutPage.updateLatest')} · ${t('aboutPage.updateChecked', when(v.lastAt))}`
   else status.textContent = t('aboutPage.updateNever')
   notes.textContent = !checking && v.newer && v.latest?.notes ? v.latest.notes : ''
-  get.hidden = checking || v.newer !== true
-  check.disabled = checking
+  // 那个按钮：下好了是「安装更新」；在下的时候不出；自动下不了（没给安装包、没下成）还是「去官网下载」
+  get.textContent = t(phase === 'ready' ? 'aboutPage.updateInstall' : 'aboutPage.updateGet')
+  get.dataset.act = phase === 'ready' ? 'install' : 'get'
+  get.hidden = checking || v.newer !== true || phase === 'downloading'
+  check.disabled = checking || phase === 'downloading'
   if (input.getAttribute('data-wired') !== '1') {
     input.setAttribute('data-wired', '1')
     input.addEventListener('change', () => updateNow.onAuto?.(input.checked))
     share?.addEventListener('change', () => updateNow.onShare?.(share.checked))
     check.addEventListener('click', () => updateNow.onCheck?.())
-    get.addEventListener('click', () => updateNow.onGet?.())
+    get.addEventListener('click', () => (get.dataset.act === 'install' ? updateNow.onInstall?.() : updateNow.onGet?.()))
   }
 }

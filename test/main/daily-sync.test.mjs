@@ -42,6 +42,19 @@ test('只开自动检查：只带版本号；有新版本；一天最多一次',
   assert.equal(s.sent.length, 2)
 })
 
+test('fresh：只有这一回刚从服务器拿回来的「现在这一版」才是 true；没到点（照 sync.json）、只发统计、连不上都不是（12-17 x21 P0：自动更新只认它）', async () => {
+  const s = stage()
+  assert.equal((await s.sync.run()).fresh, true, '真问了服务器')
+  const cached = await s.sync.run()
+  assert.equal(cached.latest.version, '0.4.2', '没到点：照 sync.json 里存的')
+  assert.notEqual(cached.fresh, true, '存的不算')
+  assert.equal((await s.sync.run({ force: true })).fresh, true, '手动点「检查更新」：真问了')
+  const share = stage({ auto: false, share: true })
+  assert.notEqual((await share.sync.run()).fresh, true, '只发统计：不算')
+  const down = stage({ fail: true })
+  assert.notEqual((await down.sync.run({ force: true })).fresh, true, '连不上：不算')
+})
+
 test('开了分享统计：同一个请求里带上本机编号和统计（不带任务名）；自动检查关着时不记新版本', async () => {
   const s = stage({ auto: false, share: true })
   const v = await s.sync.run()
@@ -77,6 +90,21 @@ test('系统通知：同一个新版本只弹一次；低于最低版本的每�
   v = await same.sync.run()
   assert.equal(v.newer, false)
   assert.equal(same.sync.shouldNotify(v), false)
+})
+
+test('内部机器：body 里带 internal: true；不是内部的一概不带这个键', async () => {
+  const sent = []
+  const common = {
+    version: '0.5.2', checkUpdates: () => true, shareStats: () => false,
+    base: 'https://api.example', now: () => Date.UTC(2026, 10, 28, 6),
+    fetchImpl: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ latest: null }) } },
+  }
+  await createDailySync({ ...common, file: join(mkdtempSync(join(tmpdir(), 'sync-')), 'sync.json'), internal: () => true }).run({ force: true })
+  assert.equal(sent[0].internal, true)
+  await createDailySync({ ...common, file: join(mkdtempSync(join(tmpdir(), 'sync-')), 'sync.json'), internal: () => false }).run({ force: true })
+  assert.equal('internal' in sent[1], false, '不是内部的什么都不加')
+  await createDailySync({ ...common, file: join(mkdtempSync(join(tmpdir(), 'sync-')), 'sync.json') }).run({ force: true })
+  assert.equal('internal' in sent[2], false, '没传就当不是内部')
 })
 
 test('版本号比大小：beta 比正式版小，beta.10 比 beta.9 大', () => {

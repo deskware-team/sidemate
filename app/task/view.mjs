@@ -2,7 +2,7 @@
 // 只算，不碰窗口和文件。字都在 app/copy，路径名字的小工具在 ./paths.mjs。
 
 import { join } from 'node:path'
-import { baseName, fitName, fitPath, key } from './paths.mjs'
+import { baseName, fitName, key } from './paths.mjs'
 import { appPaths } from '../paths.mjs'
 import { pendingFiles } from './pending.mjs'
 import { chipNote, whyText } from './skipped.mjs'
@@ -11,8 +11,9 @@ import { workLine } from './status-kind.mjs'
 import { sideView } from './side-view.mjs'
 import { letterOf } from '../bots/materials.mjs'
 import { dayText } from '../settings/day.mjs'
-import { grantWhat } from './grants.mjs'
+import { brokenReason } from './broken.mjs'
 import { ASK_KIND, askBlock } from './ask-card.mjs'
+import { pendingPerm, permAnswer } from './perm-record.mjs'
 
 
 // 图片的扩展名：小签带缩略图、第二行写「图片」
@@ -127,38 +128,64 @@ function filesOf(files, options = {}) {
 
 // 改文件的工具：write、edit、apply_patch、str_replace_editor 都是动文件，不是跑命令
 const FILE_ACTIONS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor'])
+// 读类工具要读没给的地方（12-16 起弹卡问，app/dsh/bot-scope-plugin.mjs）：卡上写「读取 C:\…」
+const READ_ACTIONS = new Set(['read', 'read_image', 'glob', 'grep', 'office_render', 'office_convert', 'office_recalculate'])
 
 // 命令要做的事认得出来（app/dsh/permission.mjs 的 commandGist）：删除 / 改动 / 运行 哪个文件
 const GIST = { delete: 'perm.delete', trash: 'perm.trash', change: 'perm.change', run: 'perm.launch' }
+// 一次动好几份时：先写一句「删除这些文件：」，下面每一份路径各占一行（最多十份，再多写「等 N 份」）
+const GIST_MANY = { delete: 'perm.deleteMany', trash: 'perm.trashMany', change: 'perm.changeMany' }
+const MAX_FILES = 10
 function gistOf(p) {
   const files = Array.isArray(p.files) ? p.files.filter((f) => typeof f === 'string' && f) : []
-  if (!GIST[p.act] || !files.length) return ''
-  const first = fitPath(files[0], 48)
-  const file = files.length > 1 ? t('perm.several', { file: first, count: files.length }) : first
-  return t(GIST[p.act], { file })
+  if (!GIST[p.act] || !files.length) return { text: '', paths: [], rest: '' }
+  if (files.length === 1 || !GIST_MANY[p.act]) return { text: t(GIST[p.act], { file: files[0] }), paths: [], rest: '' }
+  const paths = files.slice(0, MAX_FILES)
+  const rest = files.length - paths.length
+  return { text: t(GIST_MANY[p.act]), paths, rest: rest > 0 ? t('perm.moreFiles', { count: rest }) : '' }
 }
 
 // 权限卡：先一句人话（写文件的工具：要写入哪个文件；跑命令的：删除 / 改动 / 运行什么，认不出就「要执行命令」），
 // 第二行是模型自己给的理由（有才显示），跑命令的整段命令收在能展开的一块里，写共几行。
-// 能长期放行的（./grants.mjs 的 grantScope，主进程算好带来的 grant）多一个钮，keep 是钮下面那行小字和悬停看的全路径
+// 卡上写完整路径（不省中间，长了折行看全）；能长期放行的（./grants.mjs 的 grantScope，主进程算好带来的 grant）多一个钮，keep 是钮下面那行小字和悬停看的全路径
+const PICKED = { once: 'perm.once', always: 'perm.keep', reject: 'perm.reject' }
 function permissionOf(one) {
   const p = one && typeof one === 'object' ? one : {}
   const action = typeof p.action === 'string' ? p.action : ''
   const target = typeof p.target === 'string' ? p.target : ''
-  const file = FILE_ACTIONS.has(action)
-  const verb = action === 'write' ? t('perm.write') : file ? t('perm.edit') : t('perm.run')
-  const where = file ? (p.outside ? t('perm.outside') : t('perm.inside')) : ''
+  const reading = READ_ACTIONS.has(action)
+  const file = FILE_ACTIONS.has(action) || reading
+  const verb = reading ? t('perm.read') : action === 'write' ? t('perm.write') : file ? t('perm.edit') : t('perm.run')
   const command = file ? '' : target
-  const text = file ? `${verb}${where}${target}` : gistOf(p) || verb
+  const files = Array.isArray(p.files) ? p.files.filter((f) => typeof f === 'string' && f) : []
+  // 卡上那个路径：写文件的工具是主进程算好的完整路径，跑命令的是命令里写的那些文件
+  const path = file ? target : (files[0] || '')
+  // 写文件的：「写入 C:\…\周会摘要.md」（12-16 用户：原来「要写入「资料」外面的 …」用户看不懂）
+  const gist = file ? { text: `${verb} ${path}`, paths: [], rest: '' } : gistOf(p)
+  const text = file ? gist.text : (gist.text || verb)
   const reason = typeof p.justification === 'string' ? p.justification : ''
   const grant = p.grant && typeof p.grant === 'object' ? p.grant : null
+  // 点过了（./perm-record.mjs）：卡留着，点的那个钮加深、别的灰着；没点就收场的写「没有回答，已跳过」
+  const answer = permAnswer(p.answer)
   return {
     id: typeof p.id === 'string' ? p.id : '',
+    answer,
+    skipped: answer === 'skip' ? t('perm.skipped') : '',
+    // 读屏：点过的那个钮念「允许一次（已选）」，跟提问卡一个念法
+    picked: PICKED[answer] ? t('askCard.picked', { text: t(PICKED[answer]) }) : '',
+    // 钮下面那一行：点了哪个（12-16 用户：光靠钮的深浅看不出选了哪个）
+    chosen: PICKED[answer] ? t('perm.chosen', { text: t(PICKED[answer]) }) : '',
     text,
+    // 一次动好几份时：每一份路径各占一行，末尾写还剩几份
+    paths: gist.paths,
+    rest: gist.rest,
     reason: reason ? t('perm.reason', { reason }) : '',
     command,
     more: command ? t('perm.lines', { count: command.split(/\r?\n/).length }) : '',
-    keep: grant ? { note: t('perm.keepNote', { what: grantWhat(grant), tab: t('side.activity') }), full: grant.folder || grant.program || '' } : null,
+    // 悬停看全文：卡上那个路径的完整样子
+    full: file ? path : files.join('\n'),
+    // 能长期放行的卡才有「始终允许」那个钮；钮下面那行小字 12-15 起不要了（审），full 是钮上悬停看的全路径
+    keep: grant ? { full: grant.folder || grant.program || '', ...(grant.folder ? { hint: t(grant.act === 'read' ? 'perm.keepHintRead' : 'perm.keepHint', { folder: grant.folder }) } : {}) } : null,
   }
 }
 
@@ -175,7 +202,8 @@ function blocksOf(state, cards, options = {}) {
   // 提问卡（./ask-card.mjs）：只有最后一张、没答过、不在干活时能点
   const lastAsk = items.findLastIndex((one) => one.kind === ASK_KIND)
   for (const [index, one] of items.entries()) {
-    if (one.kind === 'user') blocks.push({ kind: 'user', round: one.round, text: one.text, files: filesOf(one.files, options), at: Number(one.at) || 0, ...(one.from ? { from: t('flow.mailFrom', { name: one.from }) } : {}) })
+    // 定时任务的来信（one.routine）：不给用户画「来自「定时任务…」的信」那行（那是给模型交代来历的），正文照常是一个气泡；别的伙伴的来信照旧写是谁来的
+    if (one.kind === 'user') blocks.push({ kind: 'user', round: one.round, text: one.text, files: filesOf(one.files, options), at: Number(one.at) || 0, ...(one.from && !one.routine ? { from: t('flow.mailFrom', { name: one.from }) } : {}), ...(one.routine === true ? { routine: true } : {}) })
     else if (one.kind === 'steer') {
       // 「已发送，正在等待模型响应」只在还没回音时写：模型在这句后面说了话、或者这一轮干完了，就不写了
       const answered = state.phase !== 'working' || items.slice(index + 1).some((next) => next.kind === 'reply')
@@ -189,12 +217,16 @@ function blocksOf(state, cards, options = {}) {
     else if (one.kind === ASK_KIND) blocks.push(askBlock(one, index === lastAsk && !one.card.answered && state.phase !== 'working'))
     // 停工那一行不在流里画：画成输入框上方的横幅（bannerOf）
   }
+  // 每一轮真正的最后一块在哪儿：点「重试」时上一轮那个用户气泡挪到新一轮，
+  // 这一轮的消息被拆成两段（用户气泡在前、上一轮的回话夹在中间）。挨着下一块算一轮的末尾，
+  // 会在两段末尾各挂一次这一轮的成品卡，一份文件挂出两张卡。照这一轮最后一块的位置算。
+  const lastAt = new Map()
+  for (const [i, one] of blocks.entries()) if (one.round != null) lastAt.set(one.round, i)
   // 产出卡跟在它那一轮的最后一块后面；那一块是提问卡的话，提问卡挪到成品卡、网页卡后面（问的是下一步，挨着输入框）
   const out = []
   for (let i = 0; i < blocks.length; i++) {
     const one = blocks[i]
-    const next = blocks[i + 1]
-    const last = one.round != null && !(next && next.round === one.round)
+    const last = one.round != null && lastAt.get(one.round) === i
     if (!last || one.kind !== 'ask') out.push(one)
     if (!last) continue
     // 成品卡左边写文件类型的字母（W、X、P…），跟右边面板资料列表一个样子
@@ -204,10 +236,15 @@ function blocksOf(state, cards, options = {}) {
     if (web) out.push({ kind: 'web', round: one.round, web: { ...web, tip: t('webCard.view'), moreText: web.more > 0 ? t('webCard.more', { n: web.more }) : '' } })
     if (one.kind === 'ask') out.push(one)
   }
+  // 这一轮一块都没有（点「继续」那一轮不出气泡，模型只写了文件、一句话没说）：成品卡挂在最后，别丢了
+  for (const [round, list] of byRound) {
+    if (lastAt.has(round)) continue
+    for (const card of list) out.push({ kind: 'card', round, card: { ...card, letter: letterOf(card.name || card.path || '') } })
+  }
   // 干活中：最下面一行，干完就没了。正在等重试的时候，那行等待就是它，两行不同时出现
   const waiting = items.some((one) => one.kind === 'wait')
   // 权限卡挂着：是在等用户点，状态行写「等你确认」而不是「思考中」（12-10 王老板 P1-5：看着「思考中」干等了 301 秒）
-  const confirming = items.some((one) => one.kind === 'permission')
+  const confirming = items.some(pendingPerm)
   if (state.phase === 'working' && !waiting) out.push(confirming ? { kind: 'working', round: state.round, text: t('perm.wait') } : workingOf(state))
   return markDays(out, Number(options.now) || Date.now())
 }
@@ -250,9 +287,8 @@ function remindOf(state, options) {
   const fresh = pendingFiles(state)
   const names = fresh.length ? options.unseen(fresh) || [] : []
   if (!names.length) return null
-  // 去设置·模型里换成能看图的（任务窗里不选模型）：配了能看图的写「换模型」，一个都没配写「模型配置」
-  const label = typeof options.hasVision === 'function' && options.hasVision() === true ? t('input.swapModel') : t('input.unseenSetGo')
-  return { text: t('St601'), label, action: 'settings', block: true }
+  // 去设置·模型里换成能看图的（任务窗里不选模型）。12-15 审：「模型不支持此类型输入」，按钮就是「设置」
+  return { text: t('St601'), label: t('desk.goSettings'), action: 'settings', block: true }
 }
 
 // 输入框上方那一条：报错（这一轮停了：红色横幅，带去设置、重来这些按钮）或者
@@ -261,7 +297,8 @@ function bannerOf(state) {
   if (state.phase === 'error' || state.phase === 'paused') {
     let stop = null
     for (const one of state.flow) if (one.kind === 'error' && one.round === state.round) stop = one
-    if (stop) return { level: 'block', text: stop.text, code: stop.code || '', raw: stop.raw || '', buttons: stop.buttons || [] }
+    // recovering：这一句太长、图不行，会话那头正悄悄重来（不出横幅）；hideRaw：原话不摆（只接 DeepSeek 的，./codes.mjs 的 shownRaw）
+    if (stop && !stop.recovering) return { level: 'block', text: stop.text, code: stop.code || '', raw: stop.hideRaw ? '' : stop.raw || '', buttons: stop.buttons || [] }
   }
   const one = state.notice
   if (one && one.text) return { level: 'notice', text: one.text, code: one.code || '', raw: one.raw || '', buttons: [] }
@@ -317,9 +354,11 @@ export function toTaskView(state, options = {}) {
   const cards = state.cards.map((c, i) => cardOf(c, state.cards.slice(0, i).some((n) => n.to && key(n.to) === key(c.to)), exists))
   // 顶栏那个「预览」按钮：这次对话有成品或材料才显示（主进程算好，页面只管显示）
   const preview = options.preview && typeof options.preview.path === 'string' ? options.preview : { path: '', count: 0 }
-  // 输入框上面的小签只摆下一句会带的（发出去的在气泡里，这里只放发送前的）：
-  // 还没发出去的那几份；出错停下时下一句、重来都开新会话、全部重发，就全摆（有问题的那份能去掉）
-  const tags = (phase === 'error' ? state.files : pendingFiles(state)).map((one) => tagOf(one, false))
+  // 输入框上面的小签只摆下一句真会带的那些（发出去的在气泡里，这里只放发送前的）：
+  // 还没发出去的那几份；会话废了要另开一个（材料全部重发）就全摆；
+  // 这一句太长、那张图不行那种：旧材料发过去照样错，只摆还没发出去的（旧的别挂回来，看着像要跟着发）
+  const stop = state.flow.findLast((one) => one.kind === 'error' && one.round === state.round)
+  const tags = (phase === 'error' && brokenReason(stop) === 'session' ? state.files : pendingFiles(state)).map((one) => tagOf(one, false))
   // 输入框上方那句话：图、扫描件现在的模型看不了（带一个入口）
   const remind = remindOf(state, options)
   // 拦着：现在的模型看不了图，而这几份还没发出去：发送钮灰着，回车也发不出去
@@ -350,10 +389,11 @@ export function toTaskView(state, options = {}) {
       bot: bot ? { id: bot.id, name: bot.name, color: bot.color } : null,
       // 顶栏右边那个面板图标停上去的提示（只有 bot 有面板）
       sideTip: bot ? t('top.side') : '',
-      // 它的浏览器（学 Grok Bot 那三层：状态、看一眼、接管）：平时不露；浏览器起着才露一个小图标，
-      // 它在干活时点亮（busy）；点了单开浏览器窗口看。接管走对话里「要登录」那张卡、或者窗口里的「我来」
+      // 它的浏览器（学 Grok Bot 那三层：状态、看一眼、接管）：小图标常驻（12-16 用户：不是浏览器起过一次才有），
+      // 浏览器起着、它在干活时点亮（busy）；点了单开浏览器窗口看（没起着也能开，在地址栏输网址就起来）。
+      // 接管走对话里「要登录」那张卡、或者窗口里的「我来」
       browser: bot && options.browser?.on === true
-        ? { busy: phase === 'working', tip: t(phase === 'working' ? 'top.browserBusy' : 'top.browser') }
+        ? { busy: phase === 'working' && options.browser.running === true, tip: t(phase === 'working' && options.browser.running === true ? 'top.browserBusy' : 'top.browser') }
         : null,
       // 侧栏左上角齿轮（只有伙伴有）：改名字和颜色那个小框的字；palette 是能挑的颜色
       menu: bot ? { edit: t('top.editBot'), save: t('top.editSave'), cancel: t('top.editCancel'), namePlaceholder: t('top.newBotName') } : null,
@@ -384,8 +424,6 @@ export function toTaskView(state, options = {}) {
       reveal: t('output.reveal'), saveAs: t('output.saveAs'), retry: t('output.retry'),
       settings: t('desk.goSettings'), newTask: t('top.newTask'),
       dismiss: t('input.dismiss'),
-      // 插进去那句话下面一行灰字：插进这一步了、排队，两种都是 St502
-      steer: t('St502'),
       tagRemove: t('tag.remove'),
       tagRestore: t('tag.restore'),
       installTitle: t('install.title'), installName: t('install.name'),

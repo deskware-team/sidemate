@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { acpSignature, keyChanges, planSave, removedChoices, routeChanges, snapshot, visionChanges } from '../../app/models/restart.mjs'
+import { acpSignature, keyChanges, planLogout, planSave, removedChoices, routeChanges, snapshot, visionChanges } from '../../app/models/restart.mjs'
 
 // 一份清单：一个自定义条目（两个模型，一个看图）、DeepSeek
 const CATALOG = {
@@ -162,6 +162,23 @@ test('删掉的是能看图的那个：acp 那一行变了，得重起（有人�
   const busy = planSave({ before, after, busy: true, inUse: ['deepseek/deepseek-flash'] })
   assert.equal(busy.action, 'ask')
   assert.equal(busy.ask, 'restart')
+})
+
+test('退出通行证：不问「编辑模型会中断已有会话」，直接重起（人已经退出去了）', () => {
+  const before = snapshot({ catalog: CATALOG, keys: KEYS })
+  // 通行证的钥匙没了（退出通行证）：换密钥要重起
+  const after = snapshot({ catalog: CATALOG, keys: { 'c-zhipu': 'hash-1' } })
+  const plan = planSave({ before, after, busy: true })
+  assert.equal(plan.action, 'ask')
+  assert.equal(plan.ask, 'restart')
+  const logout = planLogout(plan)
+  assert.equal(logout.ask, null, '退出已经做完了：不问，撤不回来')
+  assert.equal(logout.action, 'restart')
+  assert.deepEqual(logout.reasons, ['key'])
+  // 没人跑的时候也是重起，不问
+  const idle = planLogout(planSave({ before, after, busy: false }))
+  assert.equal(idle.ask, null)
+  assert.equal(idle.action, 'restart')
 })
 
 test('路线集合变了：等得到 dsh 报的那一声（别的改动等不到）', () => {

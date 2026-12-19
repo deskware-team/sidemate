@@ -1,4 +1,4 @@
-// 等待行按错的种类分开：忙、服务出错、模型一直不回、连接断了，各说各的那一句。
+// 等待行按错的种类分开：忙、模型一直不回各说各的那一句；服务出错和连接断了 12-15 起是同一句（模型服务暂不可用）。
 
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { createRunner } from '../../app/task/run.mjs'
 import { createHistory } from '../../app/task/history.mjs'
+import { raw } from '../../app/copy/copy.mjs'
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 
@@ -26,7 +27,6 @@ function harness(kind) {
       free: false,
       route: 'zhipu',
     }),
-    extensions: [],
     copyMaterials: () => ({ copied: [], skipped: [] }),
     recent: [],
     log: () => {},
@@ -82,10 +82,12 @@ test('等待行按错的种类分：忙、服务出错、超时、连接断了',
   assert.equal(busy.tail, '（第 3 次，最多 10 次）')
   assert.equal(busy.until > Date.now(), true)
 
+  // 服务出错（St303）跟连不上（St305）同一句：「模型服务暂不可用」
   const server = await waitRow('server')
-  assert.equal(server.text, '模型服务出错，20 秒后自动重试（第 3 次，最多 10 次）')
-  assert.equal(server.head, '模型服务出错，')
+  assert.equal(server.text, '模型服务暂不可用，20 秒后自动重试（第 3 次，最多 10 次）')
+  assert.equal(server.head, '模型服务暂不可用，')
   assert.equal(server.tail, '（第 3 次，最多 10 次）')
+  assert.equal(raw('St303'), raw('St305'))
 
   const timeout = await waitRow('noreply')
   assert.equal(timeout.text, '模型响应超时，正在重新连接（第 3 次，最多 10 次）')
@@ -94,8 +96,8 @@ test('等待行按错的种类分：忙、服务出错、超时、连接断了',
   assert.equal(timeout.until, 0)
 
   const broken = await waitRow('network')
-  assert.equal(broken.text, '模型连接中断，20 秒后自动重试（第 3 次，最多 10 次）')
-  assert.equal(broken.head, '模型连接中断，')
+  assert.equal(broken.text, '模型服务暂不可用，20 秒后自动重试（第 3 次，最多 10 次）')
+  assert.equal(broken.head, '模型服务暂不可用，')
   assert.equal(broken.tail, '（第 3 次，最多 10 次）')
 })
 

@@ -31,6 +31,17 @@ export function keyBroken(keyring, id) {
   }
 }
 
+// 这把钥匙用得上没有：存过、而且读得出来（跟 resolve.mjs 算模型时同一个口径）。
+// 光看 has 不够：解不开的钥匙（换了系统、换了用户）也算「存过」，拿它当能用会把用户卡在「密钥无效」里
+export function keyUsable(keyring, id) {
+  if (!keyring || typeof keyring.has !== 'function') return false
+  try {
+    return keyring.has(id) === true && Boolean(keyring.read(id))
+  } catch {
+    return false
+  }
+}
+
 // 密钥在界面上打码：去掉符号，只露头四个和尾四个
 export function maskKey(key) {
   const text = String(key ?? '').trim()

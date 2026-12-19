@@ -11,6 +11,7 @@ import { countPaperItems } from '../news/entry.mjs'
 import { PAPER_FILE } from '../news/topics.mjs'
 import { t } from '../copy/copy.mjs'
 import { askList, closeAsks } from './ask-card.mjs'
+import { permRecord } from './perm-record.mjs'
 
 // 任务名：先用第一句话的前 16 个字占位，dsh 起好名字再换上（setTitle）
 const TITLE_CHARS = 16
@@ -81,9 +82,17 @@ function cardList(list) {
       name: typeof one.name === 'string' ? one.name : '',
       path: one.path,
       keep: typeof one.keep === 'string' ? one.keep : '',
-      kind: one.kind === 'changed' ? 'changed' : 'made',
+      kind: one.kind === 'changed' ? 'changed' : one.kind === 'partial' ? 'partial' : 'made',
       after: Math.max(0, Math.floor(Number(one.after) || 0)),
     }))
+}
+
+// 「这一轮开工了」的记号：什么时候开的（at）、哪一轮（runId）。
+// 这一轮以任何方式收场就清掉；记号还在 = 程序被关在这一轮里（重开时照这个判，./history-open.mjs）
+function openOf(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const at = Number(value.at)
+  return { at: Number.isFinite(at) && at > 0 ? at : 0, runId: typeof value.runId === 'string' ? value.runId : '' }
 }
 
 // 对话里要留着的灰字（照放行过的放行了、桌伴拦下了、你让我停下了）：说了什么、是不是更淡的那种（quiet）、
@@ -96,6 +105,31 @@ function noteList(list) {
       quiet: one.quiet === true,
       // 停下的那一行（你让我停下了…）：重开时它要是最后一样，「继续」「重试」补回来（./history-open.mjs）
       ...(one.stop === true ? { stop: true } : {}),
+      // 权限卡（12-15）：重开时照样画成卡，记着点了什么（./perm-record.mjs）
+      ...(permRecord(one.perm) ? { perm: permRecord(one.perm) } : {}),
+      at: Number(one.at) || 0,
+      after: Math.max(0, Math.floor(Number(one.after) || 0)),
+    }))
+}
+
+// 对话里出过的错（这一轮出错收场的）：错在哪（reason、码）、那句人话、横幅给哪些钮、挂在第几句话后面。
+// 重开对话时照它摆出横幅和按钮（./history-open.mjs）
+function errorList(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((one) => one && typeof one === 'object' && typeof one.text === 'string' && one.text.trim())
+    .map((one) => ({
+      text: one.text,
+      code: typeof one.code === 'string' ? one.code : '',
+      // 服务商回的原话：截一段，别把整份报错存进记录
+      raw: typeof one.raw === 'string' ? one.raw.slice(0, 2000) : '',
+      // 横幅上不摆原话（只接 DeepSeek 的，app/task/codes.mjs 的 shownRaw）
+      ...(one.hideRaw === true ? { hideRaw: true } : {}),
+      reason: typeof one.reason === 'string' ? one.reason : '',
+      // 停在这儿（服务忙）还是停工（出错）：横幅的样子不一样
+      phase: one.phase === 'paused' ? 'paused' : 'error',
+      buttons: (Array.isArray(one.buttons) ? one.buttons : [])
+        .filter((b) => b && typeof b.action === 'string' && b.action)
+        .map((b) => ({ action: b.action, label: typeof b.label === 'string' ? b.label : '' })),
       at: Number(one.at) || 0,
       after: Math.max(0, Math.floor(Number(one.after) || 0)),
     }))
@@ -202,7 +236,9 @@ export function createHistory({ tasksDir, newsDir, botsDir = '', now = Date.now,
         // 这一句带的材料（气泡里的小块）：重开对话时照这个画
         files: chipFiles(m?.files),
         // 别的伙伴（定时任务）来的信：记着来自谁，重开时还画成来信、照回答排版（12-10 回归 r2 P1-1）
-        ...(typeof m?.from === 'string' && m.from ? { from: m.from } : {}),
+        ...(typeof m?.from === 'string' && m.from ? { from: m.from } : {}), ...(m?.routine === true ? { routine: true } : {}),
+        // 重试同一句：标一下，重开时不叠成两条气泡（./history-open.mjs）
+        ...(m?.retry === true ? { retry: true } : {}),
       })),
       files: files.map((f) => ({
         name: typeof f?.name === 'string' ? f.name : '',
@@ -212,6 +248,10 @@ export function createHistory({ tasksDir, newsDir, botsDir = '', now = Date.now,
       // 升级前留下的老卡（只记了 files、没记 cards 的那几份）：升级后第一次写记录时定格（markLegacy），重开时照它摆
       ...(Array.isArray(record.legacy) ? { legacy: cardList(record.legacy) } : {}),
       notes: noteList(record.notes),
+      // 出错收场的那几轮：错在哪、那句人话、横幅给哪些钮（重开时照旧摆出来）
+      errors: errorList(record.errors),
+      // 这一轮开工时留的记号：收场了就没有了（openRound / closeRound）
+      open: openOf(record.open),
       // 提问卡（./ask-card.mjs 的 askList）：问了什么、选项、点了哪个，挂在第几句话后面
       asks: askList(record.asks),
     }
@@ -240,8 +280,8 @@ export function createHistory({ tasksDir, newsDir, botsDir = '', now = Date.now,
     return found
   }
 
-  // 记一条消息，文字空的就不记
-  function say(id, role, text, files, from = '') {
+  // 记一条消息，文字空的就不记。extra.retry：这一句是重试同一句（重开时不叠成两条气泡）
+  function say(id, role, text, files, from = '', extra = {}) {
     const good = checkId(id)
     const record = readRecord(good)
     if (!record) throw new Error(`no such conversation: ${good}`)
@@ -249,7 +289,11 @@ export function createHistory({ tasksDir, newsDir, botsDir = '', now = Date.now,
     if (!body.trim()) return record
     markLegacy(record)
     const mail = typeof from === 'string' && from ? { from } : {}
-    record.messages.push({ role: role === 'it' ? 'it' : 'me', text: clipText(body), at: now(), files: chipFiles(files), ...mail })
+    record.messages.push({ role: role === 'it' ? 'it' : 'me', text: clipText(body), at: now(), files: chipFiles(files), ...mail, ...(extra?.retry === true ? { retry: true } : {}), ...(extra?.routine === true ? { routine: true } : {}) })
+    // 用户说话了 = 这一轮开工了：留个记号（open）。这一轮收场就清掉（closeRound）；
+    // 记号还在 = 程序被关在这一轮里（重开时照这个判，./history-open.mjs）。
+    // 已经有记号就不改：记的是这一轮最早开口的那一刻（半截产出的界看它）
+    if (role !== 'it' && !record.open) record.open = openOf({ at: now(), runId: '' })
     record.updatedAt = now()
     writeRecord(record)
     return record
@@ -288,7 +332,8 @@ export function createHistory({ tasksDir, newsDir, botsDir = '', now = Date.now,
   return {
     // 开一个新对话，返回编号（就是那个任务文件夹）
     // title 不给就照第一句话占位（新闻那边自己给「主题 日期」）
-    start({ workspace, prompt, title = '', folder = null, folderName = null, kind = 'task', model = null, files = null } = {}) {
+    // open：这一轮开工了（session 那边给：什么时候开的、哪一轮）；不给就是没开工
+    start({ workspace, prompt, title = '', folder = null, folderName = null, kind = 'task', model = null, files = null, open = null, from = '', routine = false } = {}) {
       const at = now()
       const id = checkId(workspace)
       if (!allowed(id)) throw new Error('conversation folder not allowed')
@@ -304,8 +349,10 @@ export function createHistory({ tasksDir, newsDir, botsDir = '', now = Date.now,
         startedAt: at,
         updatedAt: at,
         // 第一句空着（桌伴替伙伴开的那一轮，那句不进记录，./greet.mjs）：不记，跟 say 一样
-        messages: String(prompt ?? '').trim() ? [{ role: 'me', text: clipText(prompt), at, files: chipFiles(files) }] : [],
+        messages: String(prompt ?? '').trim() ? [{ role: 'me', text: clipText(prompt), at, files: chipFiles(files), ...(typeof from === 'string' && from ? { from } : {}), ...(routine === true ? { routine: true } : {}) }] : [],
         files: [],
+        // 这一轮开工了：留个记号（open），收场了清掉（closeRound）
+        open,
       })
       writeRecord(record)
       return id
@@ -313,6 +360,30 @@ export function createHistory({ tasksDir, newsDir, botsDir = '', now = Date.now,
 
     // 加一条消息，顺手更新时间
     say,
+
+    // 这一轮开工了：留个记号（open）。这一轮以任何方式收场就清掉（closeRound）；
+    // 记号还在 = 程序被关在这一轮里（重开时照这个判，./history-open.mjs）
+    openRound(id, { at, runId } = {}) {
+      const good = checkId(id)
+      const record = readRecord(good)
+      if (!record) return record
+      record.open = { at: Number(at) || now(), runId: typeof runId === 'string' ? runId : '' }
+      record.updatedAt = now()
+      writeRecord(record)
+      return record
+    },
+
+    // 这一轮收场了：记号清掉（做完、报错、停下、挂上提问卡等都算收场）
+    closeRound(id) {
+      const good = checkId(id)
+      const record = readRecord(good)
+      if (!record) return record
+      if (!record.open) return record
+      record.open = null
+      record.updatedAt = now()
+      writeRecord(record)
+      return record
+    },
 
     // 记下这次对话挂在哪个会话上
     setSession(id, sessionId) {
@@ -384,7 +455,20 @@ export function createHistory({ tasksDir, newsDir, botsDir = '', now = Date.now,
       if (!record) throw new Error(`no such conversation: ${good}`)
       const text = String(line?.text ?? '').trim()
       if (!text) return record
-      record.notes.push(...noteList([{ text, quiet: line?.quiet === true, stop: line?.stop === true, at: now(), after: record.messages.length }]))
+      record.notes.push(...noteList([{ text, quiet: line?.quiet === true, stop: line?.stop === true, perm: line?.perm, at: now(), after: record.messages.length }]))
+      record.updatedAt = now()
+      writeRecord(record)
+      return record
+    },
+
+    // 这一轮出错收场的：记下错在哪、那句人话、横幅给哪些钮（重开时照旧摆出来，./history-open.mjs）
+    addError(id, info) {
+      const good = checkId(id)
+      const record = readRecord(good)
+      if (!record) return record
+      const one = errorList([{ ...info, at: now(), after: record.messages.length }])
+      if (!one.length) return record
+      record.errors = [...(record.errors || []), ...one]
       record.updatedAt = now()
       writeRecord(record)
       return record

@@ -96,7 +96,7 @@ export function readRoutines(dir, { now = Date.now } = {}) {
   const lastRuns = {}
   const source = parsed?.lastRuns && typeof parsed.lastRuns === 'object' && !Array.isArray(parsed.lastRuns) ? parsed.lastRuns : {}
   for (const [id, value] of Object.entries(source)) {
-    const stamp = Number(value)
+    const stamp = Number(scalar(value)) // 对象拿去 Number() 可能直接抛：只认数和数字串
     if (Number.isFinite(stamp)) lastRuns[id] = stamp
   }
   return { routines, lastRuns }
@@ -163,7 +163,7 @@ function trimRuns(file, stamp) {
       continue
     }
     if (!row || typeof row !== 'object') continue
-    if (Number(row.startedAt ?? 0) < cutoff) continue
+    if (stampOf(row.startedAt) < cutoff) continue
     kept.push(text)
   }
   const lines = kept.length > RUNS_MAX_LINES ? kept.slice(kept.length - RUNS_MAX_LINES) : kept
@@ -185,6 +185,35 @@ export function appendRun(dir, row, { now = Date.now } = {}) {
   if (count > RUNS_MAX_LINES) trimRuns(file, now())
 }
 
+// 文件里的值不可信（手改、别的程序写坏）：只认字符串和有限数，对象、数组一律当没有。
+// 对象拿去 String()/Number() 可能直接抛（toString/valueOf 都是 null），一条坏行不能拖垮整张表。
+const SCALAR_FIELDS = ['startedAt', 'endedAt', 'day', 'status', 'text', 'note', 'tell']
+function scalar(value) {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  return undefined
+}
+
+// 时间戳：数或数字串；别的当 0（跟没写一样）
+function stampOf(value) {
+  const one = scalar(value)
+  return one === undefined ? 0 : (Number(one) || 0)
+}
+
+// 一行跑记录：runId 得是非空字符串（有限数转成字符串），routineId 有就得是字符串，不然整行跳过；
+// 常用的几个字段不是字符串/数的去掉。只在内存里清，文件不改。
+function cleanRunRow(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null
+  const runId = scalar(row.runId)
+  if (runId === undefined || runId === '') return null
+  if (row.routineId !== undefined && typeof row.routineId !== 'string') return null
+  const clean = { ...row, runId: String(runId) }
+  for (const key of SCALAR_FIELDS) {
+    if (clean[key] !== undefined && clean[key] !== null && scalar(clean[key]) === undefined) delete clean[key]
+  }
+  return clean
+}
+
 // 读全部跑：坏的行跳过；同一个 runId 以最后一行为准（值取最后一行，位置不动）。
 export function readRunRows(dir) {
   let raw = ''
@@ -203,8 +232,9 @@ export function readRunRows(dir) {
     } catch {
       continue
     }
-    if (!row || typeof row !== 'object' || !row.runId) continue
-    byRun.set(String(row.runId), row)
+    row = cleanRunRow(row)
+    if (!row) continue
+    byRun.set(row.runId, row)
   }
   return [...byRun.values()]
 }

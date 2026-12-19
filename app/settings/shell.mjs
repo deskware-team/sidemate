@@ -16,20 +16,21 @@ import { GUIDES, isGuideUrl } from '../models/guides.mjs'
 import { keyLooksWrong, probeDeepseek, probeEndpoint } from '../models/probe.mjs'
 import { createVault } from '../byok/vault.mjs'
 import { busy as tasksBusy, daemonState, interrupt as interruptTasks, planChange, refreshConfig, restart as restartDaemon, waitHotReload } from '../models/restart-service.mjs'
+import { planLogout } from '../models/restart.mjs'
 import { SIDEPASS_ENTRY_ID, isSidepass, normalizeCode, passUntil, searchRoute } from '../models/sidepass.mjs'
 import { toolsRoute } from '../abilities/deepseek-tools.mjs'
 import { checkCode, logoutSidepass, saveSidepass, withSidepass, withoutSidepass } from '../models/sidepass-login.mjs'
 import { deviceIdentity, fetchConfig, fetchQuota, forgetQuota, passHeaders, wechatStart } from '../models/sidepass-account.mjs'
+import { internalNow } from '../main/internal.mjs'
 import { wechatWaiter } from '../models/wechat-wait.mjs'
-import { addFindScope, defaultScopes, loadFindScopes, removeFindScope, scopeRows } from '../files/scopes.mjs'
-import { DEFAULT_HOTKEY, hotkeyOf, hotkeyService } from '../main/hotkey.mjs'
+import { addFindScope, defaultScopes, loadFindScopes, removeFindScope, resetFindScopes, scopeRows } from '../files/scopes.mjs'
+import { DEFAULT_HOTKEY, hotkeyOf, hotkeyProblem, hotkeyService } from '../main/hotkey.mjs'
 import { createDailySync } from '../main/daily-sync.mjs'
+import { onUpdaterChange, updater } from '../main/update-wire.mjs'
 import { trackMenu } from '../main/menu-state.mjs'
 
 // 桌伴通行证须知的版本（跟首次运行那边 app/byok/shell.mjs 一致；改了须知要一起加版本，用户得重新同意）
 const SIDEPASS_TERMS_VERSION = '1.1' // 12-10 删了「也不会收取任何费用」：同意过 1.0 的下次登录时再同意一次
-// 输码没成的几种说法（跟首次运行那边同一套字）
-const CODE_ERRORS = { bad: 'firstRun.codeError_bad', expired: 'firstRun.codeError_expired', limit: 'firstRun.codeError_limit', removed: 'firstRun.codeError_removed', bound: 'firstRun.codeError_bound', net: 'firstRun.codeError_net', other: 'firstRun.codeError_other' }
 import { refreshKeyQueue } from '../task/queue.mjs'
 import { loginItemOpen, readLoginItem, setLoginItem } from '../main/login-item.mjs'
 import { appPaths, appRoot, dataPaths, ensureDataDir } from '../paths.mjs'
@@ -41,7 +42,7 @@ import { modelFiles } from '../models/files.mjs'
 import { openKeyring } from '../models/system-crypto.mjs'
 import { iconPath } from '../assets/icon.mjs'
 import { DOCS, MAIL, SITE_URL, SOURCE_URL, docPath, isSourceUrl } from './about.mjs'
-import { catalogWithoutKey, chooseDefault, modelRows, removeCustom, removeKey, removeModel, rowsWarning, saveDeepseekKey, setConcurrency, usableOf } from './models.mjs'
+import { CODE_ERRORS, catalogWithoutKey, chooseDefault, codeMessage, defaultAfterModel, deleteAskOf, modelRows, removeCustom, removeKey, removeModel, rowsWarning, saveDeepseekKey, setConcurrency, usableOf } from './models.mjs'
 import { dialogPayload, probeInput, saveForm } from './custom.mjs'
 import {
   abilitiesPaths,
@@ -60,7 +61,7 @@ import {
 } from './abilities.mjs'
 import { loadMcp, mcpDisplayNames } from '../abilities/mcp.mjs'
 import { parsePasted } from '../abilities/mcp-paste.mjs'
-import { permissionAct, permissionsView } from './permissions.mjs'
+import { permissionAct, permissionsView, loadExecMode, saveExecMode } from './permissions.mjs'
 import { applyZoomWindow, currentDisplay, onDisplay, setIslandScale, setFontScale } from '../main/display.mjs'
 import { zoomWindowSize } from '../main/zoom.mjs'
 import { stack } from '../main/stack.mjs'
@@ -90,6 +91,8 @@ export function dailySync() {
       // 每天的次数和首次运行、Windows 版本号（比如 10.0.26200）和 x64 / arm64
       counts: createCounts({ file: dataPaths().counts }),
       os: () => ({ release: release().slice(0, 32), arch: process.arch }),
+      // 内部机器（团队自己的开发/测试机）：报统计时带上标记，服务器那边分开算
+      internal: () => internalNow(),
     })
   }
   return syncer
@@ -152,11 +155,16 @@ function windowOptions() {
     center: true,
     // 不要系统标题栏：页面顶上 32 高那一条拖窗口，右上角自己画圆形关闭按钮（高度里已经算上这一条）
     frame: false,
+    // 12-15 用户：窗外不要阴影（无边框窗默认带系统阴影，hasShadow 管不了，只有 thickFrame: false 去得掉）。
+    // 12-16 用户：又要圆角。系统画的圆角会把阴影带回来（实测，DWM 圆角偏好怎么配都带），所以窗口透明、圆角页面自己画（page.css 末尾，跟任务窗一样）
+    transparent: true,
+    hasShadow: false,
+    thickFrame: false,
     show: false,
     resizable: false,
     maximizable: false,
     autoHideMenuBar: true,
-    backgroundColor: '#f5f1e8',
+    backgroundColor: '#00000000',
     title: t('nav.title'),
     icon: iconPath,
     webPreferences: {
@@ -196,8 +204,8 @@ function open(page, doc = '') {
   }
   page = page || lastPage()
   win = new BrowserWindow(windowOptions())
-  // 设置窗在任务窗（聊天窗）上一层（app/main/stack.mjs）
-  stack.addFront(win)
+  // 设置窗跟任务窗平级（app/main/stack.mjs，12-16 P0）：谁被点到谁在前，置顶跟着任务窗
+  stack.addPeer(win)
   taskbarIcon(win)
   // 字号跟着设置走；Ctrl 滚轮那路缩放关掉，只认四档
   applyZoomWindow(win, { ...BASE_SIZE, scale: currentDisplay().fontScale })
@@ -230,6 +238,16 @@ function askBefore(change, isConfirmed) {
   if (plan.action !== 'ask' || isConfirmed === true) return { plan, ask: null }
   const text = plan.ask === 'delete' ? t('modelPage.deleteAsk') : t('modelPage.restartAsk')
   return { plan, ask: { kind: plan.ask, text, stage: 'before' } }
+}
+
+// 删完东西（删模型、删条目）：写一遍全局配置（dsh 的热加载盯着那个文件）。
+// 没人跑任务的时候按计划重起一次（钥匙变了、acp 那行要换模型）；有人跑着就不动它，等下次重起。
+// 真有任务在用被删的模型（刚才问过、用户点了「继续删除」）才停掉那一个。
+async function afterDelete(plan) {
+  if (plan?.hit?.length > 0) interruptTasks(plan.hit)
+  refreshConfig()
+  if ((plan?.reasons?.length ?? 0) > 0 && !tasksBusy()) restartDaemon()
+  return { ask: null }
 }
 
 // 保存完了：整份重写全局配置（dsh 的热加载盯着那个文件）。
@@ -275,7 +293,11 @@ function bind() {
     if (input === null) return service.set(DEFAULT_HOTKEY)
     if (input === '') return service.set('')
     const accel = hotkeyOf(input && typeof input === 'object' ? input : {})
-    return accel ? service.set(accel) : { ...service.state(), bad: true }
+    if (!accel) return { ...service.state(), bad: true, problem: 'shape' }
+    // 有毛病的（系统键、常用编辑键）不记，红字说清为什么
+    const problem = hotkeyProblem(accel)
+    if (problem) return { ...service.state(), bad: true, problem }
+    return service.set(accel)
   })
   ipcMain.handle('settings:zoom-set', (_event, kind, value) => {
     if (kind === 'island') setIslandScale(value)
@@ -303,6 +325,13 @@ function bind() {
     if (typeof SITE_URL === 'string' && SITE_URL) shell.openExternal(SITE_URL)
   })
   ipcMain.handle('settings:copy-mail', () => { clipboard.writeText(MAIL); return true })
+  // 「已删伙伴的文件」：把伙伴的存档文件夹打开给用户看（删掉的伙伴做过的文件还在它的文件夹里）
+  ipcMain.handle('settings:bots-files', () => {
+    const dir = join(appRoot(), 'bots')
+    try { mkdirSync(dir, { recursive: true }) } catch { /* 建不了就交给打开 */ }
+    void shell.openPath(dir)
+    return { ok: true }
+  })
   // 开机启动：开关显示系统里实际的状态（任务管理器里禁了就是关）；不是打包版就看偏好
   function loginItemView() {
     const pref = createVault({ root: appRoot() }).openAtLogin()
@@ -348,6 +377,7 @@ function bind() {
         if (guard.ask) return { ...modelsAnswer(true, ''), ask: guard.ask }
         const back = chooseDefault(files, id, modelsView())
         const after = await afterSave(guard.plan)
+        // 换了默认模型：正在干活的对话这一轮还用旧的、下一轮换新的（12-15 起任务窗里不再出那行提示，审）
         return { ...back, ...(after.ask ? { ask: after.ask } : {}) }
       }
     }
@@ -388,23 +418,28 @@ function bind() {
     const removed = removeEntry(loadCatalog(files.catalog), String(id), { usable: usableOf(modelsView()) })
     if (!removed.ok) return modelsAnswer(false, removed.errors[0])
     // 删条目：连这把钥匙一起没了；正在用它的任务会被打断
-    const guard = askBefore({ catalog: removed.catalog, keys: { [String(id)]: null }, deleting: true }, confirmed(options))
-    if (guard.ask) return { ...modelsAnswer(true, ''), ask: guard.ask }
+    // 只在真有任务在用被删的模型时问一句；没人用就直接删（见 app/settings/models.mjs 的 deleteAskOf）
+    const { plan } = planChange(files, modelKeyring(), { catalog: removed.catalog, keys: { [String(id)]: null }, deleting: true })
+    const ask = deleteAskOf(plan, confirmed(options))
+    if (ask) return { ...modelsAnswer(true, ''), ask }
     const back = removeCustom(files, modelKeyring(), id, modelsView())
-    const after = await afterSave(guard.plan)
-    return { ...back, ...(after.ask ? { ask: after.ask } : {}) }
+    await afterDelete(plan)
+    return back
   })
   // 删一个模型（条目留着）：正在用它的任务会被打断
   ipcMain.handle('settings:remove-model', async (_event, entryId, modelId, options) => {
     const files = modelFiles()
     const removed = removeModelFrom(loadCatalog(files.catalog), String(entryId), String(modelId))
     if (!removed.ok) return modelsAnswer(false, removed.errors[0])
-    const guard = askBefore({ catalog: removed.catalog, deleting: true }, confirmed(options))
-    if (guard.ask) return { ...modelsAnswer(true, ''), ask: guard.ask }
-    saveCatalog(files.catalog, removed.catalog)
+    // 删掉的正好是默认那个模型：默认换到还能用的那条（不然清单里的默认指着没了的模型，任务起不来）
+    const next = defaultAfterModel(removed.catalog, String(entryId), String(modelId), modelsView())
+    const { plan } = planChange(files, modelKeyring(), { catalog: next, deleting: true })
+    const ask = deleteAskOf(plan, confirmed(options))
+    if (ask) return { ...modelsAnswer(true, ''), ask }
+    saveCatalog(files.catalog, next)
     const back = modelsAnswer(true, '')
-    const after = await afterSave(guard.plan)
-    return { ...back, ...(after.ask ? { ask: after.ask } : {}) }
+    await afterDelete(plan)
+    return back
   })
   // 改一把密钥的并发上限：0 表示不限
   ipcMain.handle('settings:concurrency', (_event, id, value) => {
@@ -434,7 +469,7 @@ function bind() {
     const key = ring.read(SIDEPASS_ENTRY_ID)
     const login = String(key || '').startsWith('sm-') ? 'wechat' : 'code'
     // 额度和微信扫码开关一次问（开这一页问一次，不自己刷新）
-    const back = await fetchQuota({ key, device: device(), version: app.getVersion(), minGapMs: quotaGap() })
+    const back = await fetchQuota({ key, device: device(), version: app.getVersion(), internal: internalNow(), minGapMs: quotaGap() })
     if (!back.ok) log('pass-quota', { kind: back.kind })
     // 体验码登录的：小程序上线了（同一个开关）就介绍小程序，让他把码兑换进微信账号。
     // passUntil：权益到期日（码还没开始用是 0）；codeTail：手里那张码的最后 4 位（码本身不出主进程）
@@ -475,8 +510,9 @@ function bind() {
     return { ok: true }
   })
   ipcMain.handle('settings:user-code', async (_event, code) => {
-    const checked = await checkCode(code, { headers: passHeaders({ device: device(), version: app.getVersion() }) })
-    if (!checked.ok) return noted('pass-code', { ok: false, message: t(CODE_ERRORS[checked.kind] || CODE_ERRORS.other) }, { kind: checked.kind })
+    const checked = await checkCode(code, { headers: passHeaders({ device: device(), version: app.getVersion(), internal: internalNow() }) })
+    // 输错时说清可能错在哪（跟首次运行同一套字，app/byok/code-hint.mjs）；别的错各有自己那一句
+    if (!checked.ok) return noted('pass-code', { ok: false, message: codeMessage(code, checked) }, { kind: checked.kind })
     return passLogin(normalizeCode(code))
   })
   // 「管理我的电脑」那张小程序码（随包的固定码，打开小程序首页）
@@ -512,22 +548,29 @@ function bind() {
     const ring = modelKeyring()
     const { plan } = planChange(files, ring, { catalog: withoutSidepass(loadCatalog(files.catalog), { keyring: ring }), keys: { [SIDEPASS_ENTRY_ID]: null }, deleting: true })
     logoutSidepass({ files, keyring: ring })
-    await passChanged(plan)
-    const ask = pendingAsk
+    // 退出这条路不问「编辑模型会中断已有会话」：退出已经做完了，那一句撤不回来（点「取消」也退定了）。
+    // 退出就是换掉这条线路：正在跑的活停掉（界面上说「改了模型设置」），常驻进程重起。
+    forgetQuota()
+    await afterSave(planLogout(plan))
     pendingAsk = null
-    return { ok: true, user: await userView(), ...(ask ? { ask } : {}) }
+    return { ok: true, user: await userView() }
   })
 
   // 问题反馈和诊断信息：收诊断、选截图、提交、我的反馈、导出到桌面，在 ./feedback-ipc.mjs
   registerFeedbackIpc({ log, device, modelKeyring, searchOn: () => Boolean(currentSearchRoute()) })
   // 「关于」页检查更新那张卡：现在的状态、马上问一次（开着分享统计数据的，统计一起报）、两个开关、去官网。
   // 回的每一份都带上「分享统计数据」开没开（这个开关在这张卡里，默认开）
-  const updateView = (v) => ({ ...v, share: createVault({ root: appRoot() }).shareStats() })
+  // dl：安装包下成什么样（0.5.2 起有新版就在后台下，app/main/update-wire.mjs）；手动「检查更新」查到新版也下
+  const updateView = (v) => ({ ...v, share: createVault({ root: appRoot() }).shareStats(), dl: updater().state() })
+  // 只认这一回刚从服务器拿回来的（fresh），不认 sync.json 里存的（12-17 x21 P0）；服务器说没新版也交给它，好把认过的作废
+  const fetchNew = (v) => { if (v?.fresh) void updater().offer(v.latest); return v }
+  onUpdaterChange(() => { if (win && !win.isDestroyed()) win.webContents.send('settings:update-state', updateView(dailySync().view())) })
   ipcMain.handle('settings:update', () => updateView(dailySync().view()))
-  ipcMain.handle('settings:update-check', async () => updateView(await dailySync().run({ force: true })))
+  ipcMain.handle('settings:update-check', async () => updateView(fetchNew(await dailySync().run({ force: true }))))
+  ipcMain.handle('settings:update-install', () => updater().install())
   ipcMain.handle('settings:update-auto', async (_event, on) => {
     createVault({ root: appRoot() }).setCheckUpdates(on !== false)
-    return updateView(on !== false ? await dailySync().run() : dailySync().view())
+    return updateView(on !== false ? fetchNew(await dailySync().run()) : dailySync().view())
   })
   // 分享统计数据：存开关；打开了马上发一次（跟每天同步是同一个请求）
   ipcMain.handle('settings:user-share', async (_event, on) => {
@@ -637,6 +680,12 @@ function bind() {
     log('find-scope-remove', {})
     return { scopes: findScopeView() }
   })
+  // 「恢复默认」：范围回到默认那几个（文档、桌面、下载的真实位置）
+  ipcMain.handle('settings:find-scope-reset', () => {
+    resetFindScopes(abilitiesPaths().stateFile, findDefaults().paths)
+    log('find-scope-reset', {})
+    return { scopes: findScopeView() }
+  })
   ipcMain.handle('settings:abilities-skill-toggle', (_event, source, id, on) => {
     setSkillEnabled(abilitiesPaths().stateFile, source, id, on === true)
     return abilitiesPage()
@@ -741,6 +790,14 @@ function bind() {
   ipcMain.handle('settings:perms-act', (_event, kind, bot, id) => {
     if (permissionAct(appRoot(), kind, bot, id, { log })) log('perm-act', { kind: String(kind ?? ''), bot: String(bot ?? '') })
     return permissionsView(appRoot())
+  })
+  // 权限页顶那三档「伙伴在我电脑上跑命令」（照常 / 每次都问 / 从不）：存 ability.json 的 execMode；
+  // bot 范围插件和任务窗那头每次判断时现读，改了下一条命令就生效，不用重起
+  ipcMain.handle('settings:exec-mode', () => ({ execMode: loadExecMode(abilitiesPaths().stateFile) }))
+  ipcMain.handle('settings:exec-mode-set', (_event, mode) => {
+    const saved = saveExecMode(abilitiesPaths().stateFile, String(mode ?? ''))
+    log('exec-mode-set', { mode: saved })
+    return { execMode: saved }
   })
 }
 

@@ -19,9 +19,6 @@ import { t } from '../copy/copy.mjs'
 import { writeWhenChanged } from './proc.mjs'
 import { WORK_DIR } from '../bots/index.mjs'
 
-// 桌伴内置浏览器的工具名前缀（Playwright MCP 挂上来的名字）
-export const BROWSER_PREFIX = 'mcp__browser__'
-
 // 必须拒的几个工具：能越过沙箱（读写本机文件、把本机文件传上网页；browser_drop 也收本机文件路径）
 export const DENIED_BROWSER_TOOLS = ['browser_run_code_unsafe', 'browser_file_upload', 'browser_drop']
 

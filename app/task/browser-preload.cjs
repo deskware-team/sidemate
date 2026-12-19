@@ -3,13 +3,14 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('task', {
-  browserView: (on, maxWidth) => ipcRenderer.send('task:browser-view', { on: Boolean(on), maxWidth }),
+  browserView: (on, maxWidth, aspect, pageWidth) => ipcRenderer.send('task:browser-view', { on: Boolean(on), maxWidth, aspect, pageWidth }),
   browserTakeover: (on, hide = false) => ipcRenderer.send('task:browser-takeover', { on: Boolean(on), hide: hide === true }),
   browserInput: (event) => ipcRenderer.send('task:browser-input', { event }),
   browserText: (text) => ipcRenderer.send('task:browser-text', { text }),
   browserNavigate: (text) => ipcRenderer.send('task:browser-navigate', { text: String(text ?? '') }),
   browserActivate: (id) => ipcRenderer.send('task:browser-activate', { id }),
   browserNewTab: () => ipcRenderer.send('task:browser-newtab', {}),
+  browserCloseTab: (id) => ipcRenderer.send('task:browser-close-tab', { id }),
   onBrowserFrame: (fn) => ipcRenderer.on('task:browser-frame', (_event, frame) => fn(frame)),
   onBrowserState: (fn) => ipcRenderer.on('task:browser-state', (_event, state) => fn(state)),
   onBrowserInit: (fn) => ipcRenderer.on('browser:init', (_event, info) => fn(info)),

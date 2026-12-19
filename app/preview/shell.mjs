@@ -427,8 +427,8 @@ export function openPreview(path, folder = '') {
   win.webContents.on('found-in-page', (_event, result) => {
     if (win && !win.isDestroyed()) win.webContents.send('preview:found', { active: result.activeMatchOrdinal, matches: result.matches, final: result.finalUpdate === true })
   })
-  // 预览窗在任务窗（聊天窗）上一层（app/main/stack.mjs）
-  stack.addFront(win)
+  // 预览窗跟任务窗平级（app/main/stack.mjs，12-16 P0）：谁被点到谁在前，置顶跟着任务窗
+  stack.addPeer(win)
   taskbarIcon(win)
   win.once('ready-to-show', () => win.show())
   // 关窗：这个窗口渲出来的临时图都删掉

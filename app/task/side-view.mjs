@@ -14,16 +14,26 @@ const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() ==
 
 // 资料里的一行：名字、类型小方块上的字、哪一种（筛选用）、今天的不是（分组用）、路径（点了预览；路径只认这一份里的）
 function fileRow(one, kind, now) {
-  return { name: one.name, letter: one.letter || '', path: one.path, kind, today: sameDay(new Date(Number(one.at) || 0), new Date(now)), at: Number(one.at) || 0 }
+  // outside：写在资料外面的（比如写回了收件），悬停看完整路径，知道在哪（12-16 ）
+  return { name: one.name, letter: one.letter || '', path: one.path, kind, today: sameDay(new Date(Number(one.at) || 0), new Date(now)), at: Number(one.at) || 0, ...(one.outside ? { full: one.path } : {}) }
 }
 
 // 定时任务那一行：上面做什么（full 是悬停看的全文），下面什么时候做；关着的时间留着、后面写「已暂停」（12-09 u3 P1-3）
+// 「来了新文件就做」的（0.5.2）：下面写它现在盯成什么样（state，app/routines/folder-watch.mjs；folderName 是文件夹名）。
+// missing / revoked 写「暂停：…」：跟关着的「已暂停」不是一回事（那是有意停的，这是出了状况）
+const WATCH_KEYS = { watching: 'side.watchWatching', waiting: 'side.watchWaiting', held: 'side.watchHeld', running: 'side.watchRunning', missing: 'side.watchMissing', revoked: 'side.watchRevoked' }
+
+// 定时任务卡上第二行不再接「上次：今天 08:00 · 做好了」（12-15 审：没用；结果在来信里看）
 export function routineRow(one) {
   const on = one.enabled !== false
-  const when = one.when || ''
-  // 没写什么时候做的（来了新文件就做的那种）：开着就不写第二行，关着只写「已暂停」
+  // 这一条正在跑：第二行写「正在做」，右边出「停下」的小钮（不在跑就没有那个钮）
+  const running = one.running === true
+  const watch = on && WATCH_KEYS[one.state] ? t(WATCH_KEYS[one.state], { name: one.folderName || '' }) : ''
+  const when = running ? t('side.routineRunning') : (watch || one.when || '')
   const off = when ? t('side.routineOff', { when }) : t('side.routineOff', { when: '' }).replace(/^\s*·\s*/, '')
-  return { id: one.id, title: one.title || '', full: one.full || one.title || '', when: on ? when : off, on }
+  // stuck：盯的文件夹不在了、不给看了，「试一次」也跑不成（12-15 x8a）
+  const stuck = on && (one.state === 'missing' || one.state === 'revoked')
+  return { id: one.id, title: one.title || '', full: one.full || one.title || '', when: on ? when : off, on, running, stuck }
 }
 
 // 「放行过的」那一行（./grants.mjs）：做什么 + 哪个文件夹 / 程序（短名，悬停看全路径），下面「用过 N 次」
@@ -34,7 +44,7 @@ export function grantRow(one) {
 // 齿轮里色块读屏念的名字：色值（大写）→ 名字
 const COLOR_NAMES = Object.fromEntries(Object.entries(COLORS).map(([key, hex]) => [hex.toUpperCase(), t(`top.colors.${key}`)]))
 
-// side：{ open, tab, preview, made, given, old, routines: [{ id, title, full, when, enabled }], name, removable, busy }（主进程给的原样）；
+// side：{ open, tab, preview, made, given, old, routines: [{ id, title, full, when, enabled, state, folderName }], name, removable, busy }（主进程给的原样）；
 // 没开就是 null。old 是「以前的新闻」（只有新闻伙伴有）：0.4 生成的老新闻，只列在原地、能点开预览
 export function sideView(side, now = Date.now()) {
   if (!side || side.open !== true) return null
@@ -51,7 +61,7 @@ export function sideView(side, now = Date.now()) {
     tabs: SIDE_TABS.map((id) => ({ id, label: t(`side.${id}`), on: id === tab })),
     // 在预览哪一份（侧栏那个位置换成预览：主进程贴一块视图上去，页面只空出地方）
     preview: typeof side.preview === 'string' ? side.preview : '',
-    routines: (side.routines || []).map(routineRow),
+    routines: (side.routines || []).map((one) => routineRow(one)),
     // 放行过的：没有就是空的，页面不画这一节
     grants: (side.grants || []).map(grantRow),
     files,
@@ -63,12 +73,12 @@ export function sideView(side, now = Date.now()) {
     remove: side.removable === true ? { busy: side.busy === true } : null,
     labels: {
       close: t('side.close'), settings: t('top.editBot'), routines: t('side.routines'), noRoutines: t('side.noRoutines'), delete: t('side.delete'),
-      routinesHint: t('side.routinesHint'), routineAsk: t('side.routineAsk'), cancel: t('side.cancel'),
-      removeBot: t('side.removeBot'), removeAsk: t('side.removeAsk', { name }), removeBusy: t('side.removeBusy'),
+      routinesHint: t('side.routinesHint'), routineAsk: t('side.routineAsk'), cancel: t('side.cancel'), routineStop: t('side.routineStop'), routineRun: t('side.routineRun'),
+      removeBot: t('side.removeBot'), removeAsk: t('side.removeAsk', { name, path: side.filesDir || '' }), removeBusy: t('side.removeBusy'),
       tools: t('side.tools'), browser: t('side.browser'),
       granted: t('perm.granted'), revoke: t('perm.revoke'), revokeAsk: t('perm.revokeAsk'),
       searchHint: t('side.searchHint'), today: t('side.today'), earlier: t('side.earlier'), unfold: t('side.unfold'),
-      noFiles: t('side.noFiles'), noMatch: t('side.noMatch'),
+      noMatch: t('side.noMatch'),
       folders: t('side.folders'), addFolder: t('side.addFolder'), removeFolder: t('side.removeFolder'),
       colors: COLOR_NAMES,
     },

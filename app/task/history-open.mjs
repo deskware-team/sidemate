@@ -4,8 +4,10 @@
 // 只算形状：工作区还在不在，由 ./session.mjs 拿 workspace 去查，这里不碰文件。
 
 import { STOP_BUTTONS, createTask } from './state.mjs'
-import { baseName } from './paths.mjs'
+import { baseName, key } from './paths.mjs'
 import { askItem, askList } from './ask-card.mjs'
+import { permRecord } from './perm-record.mjs'
+import { t } from '../copy/copy.mjs'
 
 const PLACES = new Set(['files', 'folder'])
 
@@ -44,7 +46,7 @@ export function restoreBotTask(record, work) {
   const inbox = `${plainPath(work)}\\received`
   const copied = (Array.isArray(resume.copied) ? resume.copied : [])
     .filter((one) => one && typeof one === 'object' && text(one.from) && text(one.to))
-    .map((one) => ({ from: text(one.from), to: text(one.to) }))
+    .map((one) => ({ from: text(one.from), to: text(one.to), ...(text(one.stamp) ? { stamp: text(one.stamp) } : {}) }))
     .filter((one) => plainPath(one.to).replace(/\\[^\\]*$/, '') === inbox)
   return {
     workspace: work, news: false, bot: true, moved,
@@ -60,7 +62,7 @@ export function restoreTask(record) {
   if (!workspace) return null
   const copied = (Array.isArray(resume.copied) ? resume.copied : [])
     .filter((one) => one && typeof one === 'object' && text(one.from) && text(one.to))
-    .map((one) => ({ from: text(one.from), to: text(one.to) }))
+    .map((one) => ({ from: text(one.from), to: text(one.to), ...(text(one.stamp) ? { stamp: text(one.stamp) } : {}) }))
   const place = placeOf(resume)
   return {
     workspace,
@@ -91,18 +93,36 @@ function filesOf(one) {
 }
 
 // 记录里挂着的文件：现在记成一份 files；老记录分开记的 template（范本）+ materials（材料）照旧认，
-// 拼成一份（范本排在前面），同一份只留一个
-function resumeFiles(resume) {
+// 拼成一份（范本排在前面），同一份只留一个。
+// 以前没收下的那几份：气泡里那块灰着的小块没有路径（没拷进工作区），只认得名字
+// 重开以后靠它认出「这份以前没收下」
+function skippedNames(record) {
+  const names = new Set()
+  for (const one of record && Array.isArray(record.messages) ? record.messages : []) {
+    for (const file of one && Array.isArray(one.files) ? one.files : []) {
+      if (!file || typeof file.name !== 'string' || !file.name) continue
+      if (typeof file.path === 'string' && file.path) continue
+      names.add(file.name.toLowerCase())
+    }
+  }
+  return names
+}
+
+// 拷进过工作区的那几份：模型已经见过了，标成 sent —— 认得，但不跟着新一句再发一遍；
+// 以前没收下的那几份（skipped）也标成 sent：它们从来没进过工作区，挂回输入框只会跟着下一句不相干的话走
+function resumeFiles(resume, skipped = new Set()) {
   if (!resume) return []
   const raw = Array.isArray(resume.files) ? resume.files
     : [resume.template, ...(Array.isArray(resume.materials) ? resume.materials : [])]
+  const given = new Set((Array.isArray(resume.copied) ? resume.copied : []).map((one) => key(text(one?.from))))
   const seen = new Set()
   const out = []
   for (const one of raw) {
     const path = text(one)
     if (!path || seen.has(path)) continue
     seen.add(path)
-    out.push({ path, name: baseName(path) })
+    const name = baseName(path)
+    out.push({ path, name, sent: given.has(key(path)) || skipped.has(name.toLowerCase()) })
   }
   return out
 }
@@ -113,7 +133,7 @@ function notesOf(record, count) {
   const list = record && Array.isArray(record.notes) ? record.notes : []
   return list
     .filter((one) => one && typeof one === 'object' && typeof one.text === 'string' && one.text.trim())
-    .map((one) => ({ text: one.text, quiet: one.quiet === true, stop: one.stop === true, after: Math.min(Math.max(1, Math.floor(Number(one.after) || 0)), count) }))
+    .map((one) => ({ text: one.text, quiet: one.quiet === true, stop: one.stop === true, perm: permRecord(one.perm), after: Math.min(Math.max(1, Math.floor(Number(one.after) || 0)), count) }))
 }
 
 // 记录里的成品卡 → 状态里的卡（新的排在前面，跟干活时一样）。
@@ -131,7 +151,7 @@ function cardsOf(record, roundAt, last) {
     ? frozen.map((one) => ({ name: text(one.name), path: one.path, keep: text(one.keep), kind: 'made', round: roundAt(one.after) }))
     : files.filter((one) => one && typeof one === 'object' && text(one.path) && !seen.has(one.path))
       .map((one) => ({ name: text(one.name), path: one.path, keep: '', kind: 'made', round: before }))
-  const list = [...legacy, ...kept.map((one) => ({ name: text(one.name), path: one.path, keep: text(one.keep), kind: one.kind === 'changed' ? 'changed' : 'made', round: roundAt(one.after) }))]
+  const list = [...legacy, ...kept.map((one) => ({ name: text(one.name), path: one.path, keep: text(one.keep), kind: one.kind === 'changed' ? 'changed' : one.kind === 'partial' ? 'partial' : 'made', round: roundAt(one.after) }))]
   return list.map((one, i) => ({
     id: String(i + 1),
     name: one.name || baseName(one.path),
@@ -142,6 +162,35 @@ function cardsOf(record, roundAt, last) {
     kind: one.kind,
     ...(one.keep ? { keep: one.keep } : {}),
   })).reverse()
+}
+
+// 记录里「这一轮开工了」的记号（./history.mjs 的 openRound）：这一轮以任何方式收场就清掉。
+// 记号还在 = 程序被关在这一轮里（照 Cline 的 Resume Task 那样）：重开时补一行「上次没做完」和「继续」「重试」。
+// 老记录没有这个记号：一律不算（宁可不提示，不误报）。
+function openedOf(record) {
+  const one = record && typeof record === 'object' ? record.open : null
+  if (!one || typeof one !== 'object' || Array.isArray(one)) return null
+  return one
+}
+
+// 记录里这一轮出错收场的：错在哪（reason、码）、那句人话、横幅给哪些钮。
+// 老记录没有这一段：一律不算（宁可不提示，不误报）。
+function errorOf(record, count) {
+  const list = record && Array.isArray(record.errors) ? record.errors : []
+  const one = list.filter((it) => it && typeof it === 'object' && typeof it.text === 'string' && it.text.trim()).at(-1)
+  if (!one) return null
+  return {
+    after: Math.min(Math.max(1, Math.floor(Number(one.after) || 0)), count),
+    text: one.text,
+    code: text(one.code),
+    raw: text(one.raw),
+    hideRaw: one.hideRaw === true,
+    reason: text(one.reason),
+    phase: one.phase === 'paused' ? 'paused' : 'error',
+    buttons: (Array.isArray(one.buttons) ? one.buttons : [])
+      .filter((b) => b && typeof b.action === 'string' && b.action)
+      .map((b) => ({ action: b.action, label: typeof b.label === 'string' ? b.label : '' })),
+  }
 }
 
 // 记录 → 任务窗的状态：消息按记录里的一来一回重画，要留着的灰字、提问卡挂回原处（上面的 notesOf、./ask-card.mjs 的 askList），
@@ -156,19 +205,28 @@ export function restoreState(record, options = {}) {
   const rounds = [] // 记录里第几句话 → 它在第几轮（重画后的轮次）
   let round = 0
   let origin = ''
+  let lastUser = -1 // 最后一个用户气泡在流里的位置（重试时把它挪到新一轮）
   for (const [index, one] of messages.entries()) {
     // 空的、只有空白的跳过：记录里本来就不会有，并在一起保险
     const body = one && typeof one === 'object' && typeof one.text === 'string' && one.text.trim() ? one.text : ''
     if (body && one.role === 'me') {
       round += 1
       if (!origin) origin = body
-      flow.push({ kind: 'user', text: body, ask: false, buttons: [], round, files: filesOf(one), at: Number(one.at) || 0, ...(typeof one.from === 'string' && one.from ? { from: one.from } : {}) })
+      // 重试同一句：对话记录里不叠第二条气泡——上一条挪到这一轮（跟当场一样，./state.mjs 的 startRun）
+      if (one.retry === true && lastUser >= 0) {
+        flow[lastUser] = { ...flow[lastUser], round, files: filesOf(one) }
+      } else {
+        flow.push({ kind: 'user', text: body, ask: false, buttons: [], round, files: filesOf(one), at: Number(one.at) || 0, ...(typeof one.from === 'string' && one.from ? { from: one.from } : {}), ...(one.routine === true ? { routine: true } : {}) })
+        lastUser = flow.length - 1
+      }
     } else if (body) {
       flow.push({ kind: 'reply', text: body, ask: false, buttons: [], round: round || 1 })
     }
     rounds.push(round || 1)
     // 挂在这句话后面的灰字：照样是灰字 / 淡字，按钮不带（当场那几个钮只管当时那一轮）
     for (const line of notes.filter((it) => it.after === index + 1)) {
+      // 权限卡：照样画成卡，记着点了什么（点不了）
+      if (line.perm) { flow.push({ kind: 'permission', text: '', ask: false, buttons: [], round: round || 1, permission: line.perm }); continue }
       flow.push({ kind: 'note', text: line.text, ask: false, buttons: [], round: round || 1, lasting: true, ...(line.quiet ? { quiet: true } : {}), ...(line.stop ? { stop: true } : {}) })
     }
     // 挂在这句话后面的提问卡：答过的照样标着点了哪个
@@ -180,16 +238,29 @@ export function restoreState(record, options = {}) {
   const tail = flow[flow.length - 1]
   const stopped = tail?.kind === 'note' && tail.stop === true
   if (stopped) flow[flow.length - 1] = { ...tail, buttons: [...STOP_BUTTONS] }
+  // 干到一半被关掉（退出、断电、杀进程）：那一轮在记录里还留着「开工」的记号（./history.mjs 的 openRound）。
+  // 当成「被打断」：补一行灰字和「继续」「重试」，跟停下一样能接着做（点「继续」时给模型的是另一句话）
+  const interrupted = !stopped && Boolean(openedOf(record))
+  if (interrupted) flow.push({ kind: 'note', text: t('interrupted.note'), ask: false, buttons: [...STOP_BUTTONS], round: last, lasting: true })
   const lastAsk = [...flow].reverse().find((one) => one.kind === 'user')
   // 卡挂在第 after 句话后面：那句话所在的那一轮（这一轮的回答收尾时才记，记在卡后面，也是这一轮的）
   const roundAt = (after) => rounds[Math.min(Math.max(1, Number(after) || 0), rounds.length) - 1] || last
+  // 这一轮出错收场的（记录里记着错在哪、那句人话、横幅给哪些钮）：照旧摆出横幅和按钮（重开还是那个错）
+  const failed = errorOf(record, messages.length)
+  const failedRound = failed ? roundAt(failed.after) : 0
+  if (failed && failedRound === last) {
+    flow.push({ kind: 'error', text: failed.text, ask: false, buttons: failed.buttons, round: last, code: failed.code, raw: failed.raw, ...(failed.hideRaw ? { hideRaw: true } : {}), ...(failed.reason ? { reason: failed.reason } : {}) })
+  }
+  const errored = Boolean(failed) && failedRound === last
   const cards = cardsOf(record, roundAt, last)
   return {
     ...createTask(),
-    phase: stopped ? 'stopped' : 'done',
-    ...(stopped && lastAsk ? { prompt: lastAsk.text } : {}),
+    phase: errored ? failed.phase : (stopped || interrupted ? 'stopped' : 'done'),
+    ...((stopped || interrupted || errored) && lastAsk ? { prompt: lastAsk.text } : {}),
+    // 被打断（程序被关了）：点「继续」时给模型的话跟停下不一样
+    interrupted,
     place: placeOf(resume),
-    files: resumeFiles(resume),
+    files: resumeFiles(resume, skippedNames(record)),
     flow,
     cards,
     round: last,

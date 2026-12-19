@@ -3,11 +3,12 @@
 // 每轮做出来的那一份在 .sidemate\versions\<第几轮>\ 里（./outputs.mjs 的 keepVersion），两处不混。
 // 只给主进程用（要读写文件）。
 
-import { copyFileSync, lstatSync, mkdirSync, readdirSync, statSync, unlinkSync, utimesSync } from 'node:fs'
+import { closeSync, copyFileSync, lstatSync, mkdirSync, openSync, readdirSync, statSync, unlinkSync, utimesSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { isTempName } from '../workspace/index.mjs'
 import { KEEP_MAX } from './outputs.mjs'
 import { processBase } from './process-dir.mjs'
+import { t } from '../copy/copy.mjs'
 
 const PROCESS_NAME = '.sidemate'
 const VERSIONS_NAME = 'versions'
@@ -113,8 +114,60 @@ export function snapshotVersions(workspace, { log = () => {} } = {}) {
   return saved
 }
 
+// 写入前留一份早先的版本：权限卡弹出来的时候调（app/task/grants.mjs），用户点不点都留，写坏了能找回来。
+// 跟每轮开工前留的那一份放在一起（versions\before\<文件名>\ 里），一个文件最多留 MAX_VERSIONS 份
+export function keepBefore(workspace, path, { log = () => {} } = {}) {
+  if (!workspace || !path) return ''
+  let st = null
+  try {
+    st = lstatSync(path)
+    if (st.isSymbolicLink() || !st.isFile()) return ''
+  } catch { return '' }
+  if (st.size > KEEP_MAX) {
+    log('version-skip', { file: basename(path), reason: 'too-large', size: st.size })
+    return ''
+  }
+  const name = basename(path)
+  const dir = realDir(processBase(workspace), [PROCESS_NAME, VERSIONS_NAME, BEFORE_NAME, name])
+  if (!dir) return ''
+  const to = join(dir, `${stamp()}${extname(name)}`)
+  try {
+    copyFileSync(path, to)
+  } catch (error) {
+    log('version-skip', { file: name, error: String(error?.code || error?.message || error) })
+    return ''
+  }
+  prune(dir, log)
+  return to
+}
+
 // 那个文件留过几份版本（给界面 / 测试看）
 export function versionCount(workspace, name) {
   const dir = join(processBase(workspace), PROCESS_NAME, VERSIONS_NAME, BEFORE_NAME, basename(name))
   return listVersions(dir).length
+}
+
+// 这一轮开工前：资料根上被别的程序占着、写不进去的那几份（Word / WPS / Excel 开着时就这样）。
+// 12-16 x12：文件被 Word 开着，伙伴用 Python 存会报 Permission denied，dsh 的沙箱把这句当成「被沙箱挡了」、
+// 提示它申请更高权限，它就去查权限、列整台电脑的进程。照社区的做法不加规矩，只把我们知道的事实告诉它（session 那头带一句）。
+// 只试着以读写方式打开一下就关，不读不写内容；打开不了的码是 EBUSY / EPERM / EACCES
+const OFFICE = new Set(['.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt'])
+const LOCKED_CODES = new Set(['EBUSY', 'EPERM', 'EACCES'])
+export function lockedFiles(workspace) {
+  const out = []
+  if (!workspace) return out
+  let names = []
+  try { names = readdirSync(workspace, { withFileTypes: true }) } catch { return out }
+  for (const one of names) {
+    if (!one.isFile() || one.name.startsWith('.') || isTempName(one.name) || !OFFICE.has(extname(one.name).toLowerCase())) continue
+    let fd = null
+    try { fd = openSync(join(workspace, one.name), 'r+') } catch (error) { if (LOCKED_CODES.has(String(error?.code || ''))) out.push(one.name) } finally { if (fd !== null) try { closeSync(fd) } catch { /* 关不掉不管 */ } }
+  }
+  return out
+}
+
+// 给伙伴的话前面带的那一句（没有被占着的就空串）
+export function lockedNote(workspace) {
+  const list = lockedFiles(workspace)
+  return list.length ? `${t('deskHint')}${t('lockedHint', { list: list.join('、') })}` : ''
 }

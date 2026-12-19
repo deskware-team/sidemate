@@ -14,7 +14,9 @@ export function passOut(picked, { choice = null, catalog = null, usedPass = () =
   const list = typeof catalog === 'function' ? catalog() : catalog
   const entries = Array.isArray(list?.entries) ? list.entries : []
   if (entries.some((one) => one?.id === SIDEPASS_ENTRY_ID)) return picked
-  if ((choice?.entry ?? list?.default?.entry) !== 'deepseek') return picked
+  // 默认空着（退出时一条能接住的都没有，12-15 起不再拿没测通的 DeepSeek 顶上）也算：算模型时空默认就是 DeepSeek（12-15 x8c P2）
+  const entry = choice?.entry ?? list?.default?.entry ?? ''
+  if (entry && entry !== 'deepseek') return picked
   if (!usedPass()) return picked
   return { ...picked, reason: 'pass' }
 }

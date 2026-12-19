@@ -162,7 +162,16 @@ export function startFakeFailures({ expectKey, mode, zhipuCode = 1302 } = {}) {
   })
   server.on('connection', (socket) => {
     sockets.add(socket)
+    // 客户端自己掐掉的连接（它不要了）：只是 socket error，不当作没处理的事件把整个测试带崩
+    socket.on('error', () => {})
     socket.on('close', () => sockets.delete(socket))
+  })
+  // 假服务不要自己把连接掐断：空闲连接不关（客户端把连接 pooled 起来了，
+  // 服务端 5 秒后关掉的话，客户端下一次请求可能拿到一条已经关掉的连接 → 报「连接断了」）
+  server.keepAliveTimeout = 0
+  server.requestTimeout = 0
+  server.on('clientError', (error, socket) => {
+    try { socket.destroy() } catch { /* 已经断了就算了 */ }
   })
   return new Promise((resolve, reject) => {
     server.once('error', reject)
@@ -172,8 +181,14 @@ export function startFakeFailures({ expectKey, mode, zhipuCode = 1302 } = {}) {
         url: `http://127.0.0.1:${port}`,
         calls,
         close() {
-          for (const socket of sockets) socket.destroy()
-          return new Promise((done) => server.close(() => done()))
+          // 收服务分两步：先不接新请求，给在路上的响应一点时间，再掐剩下的连接
+          server.close()
+          return new Promise((done) => {
+            setTimeout(() => {
+              for (const socket of sockets) socket.destroy()
+              server.close(() => done())
+            }, 100)
+          })
         },
       })
     })

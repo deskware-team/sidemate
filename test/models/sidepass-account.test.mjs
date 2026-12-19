@@ -29,6 +29,13 @@ test('请求头：设备号、电脑名（URL 编码）、版本', () => {
   })
 })
 
+test('请求头：内部机器多带一个内部标记头；不是内部的一概不带', () => {
+  const one = passHeaders({ device: { id: 'abc-12345', computer: 'PC' }, version: '0.5.2', internal: true })
+  assert.equal(one['X-Sidemate-Internal'], '1')
+  assert.equal(passHeaders({ device: { id: 'abc-12345', computer: 'PC' }, version: '0.5.2', internal: false })['X-Sidemate-Internal'], undefined)
+  assert.equal(passHeaders({ device: { id: 'abc-12345', computer: 'PC' }, version: '0.5.2' })['X-Sidemate-Internal'], undefined)
+})
+
 test('本周已用：带码和三个头去问；问到了记一份给模型页和任务窗；码不对、连不上分开说', async () => {
   forgetQuota()
   let seen = null

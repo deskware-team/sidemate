@@ -43,3 +43,12 @@ export function workText(text) {
   const one = kindText(text)
   return KINDS.some(([to]) => t(to) === one) ? one : t(THINKING)
 }
+
+// 过程话 + 刚调的那个工具 → 该翻成哪一句：
+// 伙伴读文档（read_document）时 dsh 只报成「用别的工具」（tool …），这里翻回「读文件中」；
+// 别的过程话照旧（工具自己报的那句之外的不动，免得读了一次文档以后一直说在读）
+export function toolStep(text, tool) {
+  const one = String(text ?? '')
+  const read = String(tool ?? '').endsWith('read_document')
+  return read && /^tool\b/.test(one) ? 'read' : one
+}

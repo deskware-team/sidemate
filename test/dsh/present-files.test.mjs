@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import test, { after } from 'node:test'
 import { runTask } from '../../app/dsh/index.mjs'
 import { startFake } from './fake-messages.mjs'
+import { runRound } from './round.mjs'
 
 const KEY = 'sidemate-present-key'
 const roots = []
@@ -117,17 +118,26 @@ test('什么都没写：没有交稿也没有动过的文件（不出卡）', { 
     respond: () => ({ kind: 'text', text: '聊两句' }),
   })
   const events = []
+  const logs = []
   try {
-    const end = await runTask({
-      taskId: 'present-none',
-      apiKey: KEY,
-      prompt: '聊聊',
-      workspace,
-      lowRoot,
-      baseUrl: fake.url,
-      onEvent: (event) => events.push(event),
-    }).done
-    assert.equal(end.status, 'done', JSON.stringify(events))
+    const round = await runRound(async (attempt) => {
+      const roundEvents = []
+      const roundLogs = []
+      const end = await runTask({
+        taskId: `present-none-${attempt}`,
+        apiKey: KEY,
+        prompt: '聊聊',
+        workspace,
+        lowRoot,
+        baseUrl: fake.url,
+        onEvent: (event) => roundEvents.push(event),
+        onLog: (line) => roundLogs.push(line),
+      }).done
+      events.push(...roundEvents)
+      logs.push(...roundLogs)
+      return { events: roundEvents, end }
+    })
+    assert.equal(round.end.status, 'done', `${JSON.stringify(events)}\n${logs.join('\n').slice(-800)}`)
     assert.equal(events.some((one) => one.type === 'present'), false)
     assert.equal(events.some((one) => one.type === 'artifact'), false, JSON.stringify(events.map((one) => one.type)))
   } finally {

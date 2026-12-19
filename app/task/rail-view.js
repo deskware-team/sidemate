@@ -9,6 +9,7 @@
 
 import { t } from '../copy/copy.mjs'
 import { COLORS, pickColor } from '../bots/colors.mjs'
+import { NAME_MAX, nameIssue } from '../bots/name.mjs'
 
 function el(tag, cls, text) {
   const one = document.createElement(tag)
@@ -17,8 +18,10 @@ function el(tag, cls, text) {
   return one
 }
 
-// 名字最多 12 个字（跟 app/bots 的 NAME_MAX 一样）
-const NAME_MAX = 12
+// 名字最多 12 个字（跟 app/bots/name.mjs 的 NAME_MAX 一样；这里只作兜底，规矩在那儿）
+const NAME_MAX_UI = NAME_MAX
+// 红字（跟 app/bots/colors.mjs 的朱红一样）
+const NOTE_COLOR = '#B4432D'
 // 冒出来的那句停多久
 const POP_MS = 4000
 // 眼睛跟鼠标：最多挪多少（头像宽 30 的 7%，照官网小眼睛的比例）、多远到头、每帧走多少
@@ -122,6 +125,7 @@ export function createRail({ host, panel, act }) {
   function setBots(rows) {
     const bots = Array.isArray(rows) ? rows : []
     used = bots.map((one) => one.color)
+    names = bots.map((one) => one.name).filter(Boolean)
     const sig = JSON.stringify(bots.map((one) => [one.id, one.name, one.color, one.current]))
     if (sig !== drawn) {
       drawn = sig
@@ -190,9 +194,14 @@ export function createRail({ host, panel, act }) {
   const form = el('form', 'rform')
   const input = document.createElement('input')
   input.type = 'text'
-  input.maxLength = NAME_MAX
+  // 不设 maxLength：那是按 UTF-16 码元算的，12 个表情只放得进 6 个；超长了下面写红字告诉用户
   input.placeholder = t('top.newBotName')
   input.setAttribute('aria-label', t('top.newBotName'))
+  // 名字有问题时冒出来的那句红字（空名、超长、重名）
+  const note = el('div', 'rnote')
+  note.hidden = true
+  note.style.color = NOTE_COLOR
+  note.setAttribute('role', 'alert')
   const swatches = el('div', 'rswatches')
   swatches.setAttribute('role', 'radiogroup')
   swatches.setAttribute('aria-label', t('top.newBotColor'))
@@ -214,10 +223,35 @@ export function createRail({ host, panel, act }) {
   cancel.type = 'button'
   const actions = el('div', 'ractions')
   actions.append(cancel, ok)
-  form.append(input, swatches, actions)
+  // 选的颜色已经有人用了：提一句（不拦）
+  const colorNote = el('div', 'rnote')
+  colorNote.hidden = true
+  colorNote.style.color = NOTE_COLOR
+  form.append(input, note, swatches, colorNote, actions)
   menu.append(title, form)
   let used = [] // 现在各个伙伴的颜色（setBots 记下）：默认选中哪个照它挑
+  let names = [] // 现在各个伙伴的名字：重名照它说
   let color = ''
+
+  // 名字有没有问题：空名、超长、重名（重名连桌伴、新闻也算：它们是已有的伙伴）
+  function nameProblem(text) {
+    return nameIssue(text, { taken: names })
+  }
+  // 说清是哪儿出的问题（空名点「建好」才说）
+  function sayProblem(issue) {
+    note.hidden = !issue
+    note.textContent = issue === 'empty' ? t('top.newBotNameEmpty') : issue === 'long' ? t('top.newBotNameLong', { count: NAME_MAX_UI }) : issue === 'taken' ? t('top.newBotNameTaken') : ''
+  }
+  // 打字的时候就说超长、重名（空名等点「建好」再说）
+  function onInput() {
+    const issue = nameProblem(input.value)
+    sayProblem(issue === 'empty' ? '' : issue)
+    const hex = color
+    const taken = used.map((one) => String(one).toUpperCase()).includes(String(hex).toUpperCase())
+    colorNote.hidden = !taken
+    colorNote.textContent = taken ? t('top.newBotColorTaken') : ''
+  }
+  input.addEventListener('input', onInput)
 
   // 选中这个颜色：圆点描一圈、读屏念「已选中」；只有选中的那个在 Tab 顺序里
   function pickDot(hex, focus = false) {
@@ -229,6 +263,10 @@ export function createRail({ host, panel, act }) {
       dot.tabIndex = on ? 0 : -1
       if (on && focus) dot.focus()
     }
+    // 这个颜色已经有人用了：提一句（不拦）
+    const taken = used.map((one) => String(one).toUpperCase()).includes(String(hex).toUpperCase())
+    colorNote.hidden = !taken
+    colorNote.textContent = taken ? t('top.newBotColorTaken') : ''
   }
   swatches.addEventListener('keydown', (event) => {
     const at = dots.findIndex((dot) => dot.dataset.color === color)
@@ -243,7 +281,7 @@ export function createRail({ host, panel, act }) {
     pickDot(dots[to].dataset.color, true)
   })
 
-  function openMenu() { hidePop(); pickDot(pickColor(used)); menu.hidden = false; input.value = ''; input.focus(); add.classList.add('on') }
+  function openMenu() { hidePop(); pickDot(pickColor(used)); menu.hidden = false; input.value = ''; sayProblem(''); colorNote.hidden = true; input.focus(); add.classList.add('on') }
   function closeMenu() { menu.hidden = true; add.classList.remove('on') }
   add.addEventListener('click', () => (menu.hidden ? openMenu() : closeMenu()))
   add.addEventListener('mouseenter', () => { if (menu.hidden) showPop(add, t('top.newBot'), 0) })
@@ -252,7 +290,9 @@ export function createRail({ host, panel, act }) {
   form.addEventListener('submit', (event) => {
     event.preventDefault()
     const name = input.value.trim()
-    if (!name) { input.focus(); return }
+    // 空名、超长、重名：红字说清，不建
+    const issue = nameProblem(name)
+    if (issue) { sayProblem(issue); input.focus(); return }
     closeMenu()
     act({ type: 'new-bot', name, color })
   })

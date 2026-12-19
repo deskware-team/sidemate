@@ -11,8 +11,9 @@ import test, { after, describe } from 'node:test'
 // 全局配置由测试先写好（设置那边做的事）：任务自己不再写这份文件
 import { runTaskWithGlobal as runTask } from './global.mjs'
 import { choiceValue, routesYaml } from '../../app/dsh/models.mjs'
-import { codeOf, stopText } from '../../app/task/codes.mjs'
+import { codeOf, shownRaw, stopText } from '../../app/task/codes.mjs'
 import { errorTail } from '../../app/copy/line.mjs'
+import { t } from '../../app/copy/copy.mjs'
 import { waitInfo } from '../../app/task/wait.mjs'
 import { envName } from '../../app/models/keys.mjs'
 import { startFake } from './fake-messages.mjs'
@@ -118,17 +119,22 @@ describe('重试和报错交给 dsh', { concurrency: 1 }, () => {
       for (const body of fake.calls) assert.equal(timesOf(body, PROMPT), 1, JSON.stringify(body).slice(0, 200))
       // 等待行：模型忙
       assert.equal(waitText('busy'), '模型忙，1 秒后自动重试（第 1 次，最多 5 次）')
-      // 最后那一行：停下那句；dsh 码 HTTP 状态只进日志，横幅那截灰字不带码（英文原文也不摆）
+      // 最后那一行：停下那句（12-15 起不再接「，已保存执行进度」）；dsh 码 HTTP 状态只进日志，横幅那截灰字不带码（英文原文也不摆）
       const code = codeOf(failure)
       assert.equal(code, 'RATE_LIMIT 429')
-      assert.equal(stopText(failure, code), '模型忙，已保存执行进度')
-      assert.equal(stopText(failure, code) + errorTail(failure.raw), '模型忙，已保存执行进度')
+      assert.equal(stopText(failure, code), t('stops.busy'))
+      assert.equal(stopText(failure, code), '模型忙')
+      assert.equal(stopText(failure, code) + errorTail(failure.raw), '模型忙')
+      // 横幅后面那截服务商原话只接 DeepSeek 的（会话那头把 route 换成线路的类别，app/task/session.mjs）：
+      // 自定义线路不接，DeepSeek 官方线路接
+      assert.equal(shownRaw({ ...failure, route: 'custom' }), '')
+      assert.equal(shownRaw({ ...failure, route: 'deepseek' }), failure.raw)
     } finally {
       await fake.close()
     }
   })
 
-  test('空回复：dsh 也重试（默认的码里有它），最后报「模型请求失败」（EMPTY_RESPONSE 只进日志）', { timeout: 300_000 }, async () => {
+  test('空回复：dsh 也重试（默认的码里有它），最后报「模型服务暂不可用」（EMPTY_RESPONSE 只进日志）', { timeout: 300_000 }, async () => {
     const events = []
     const fake = await startFake({
       expectKey: KEY,
@@ -148,10 +154,17 @@ describe('重试和报错交给 dsh', { concurrency: 1 }, () => {
       assert.equal(failure?.reason, 'server', JSON.stringify(failure))
       // 空回复也重试：1 次 + 重试 5 次
       assert.equal(fake.calls.length, 6)
-      assert.equal(events.filter((one) => one.type === 'retry').length, 5)
+      const retries = events.filter((one) => one.type === 'retry')
+      assert.equal(retries.length, 5)
+      // 等待行：服务出错（St303）12-15 起跟连不上（St305）同一句
+      assert.equal(retries[0].kind, 'server')
+      assert.equal(waitText('server'), '模型服务暂不可用，1 秒后自动重试（第 1 次，最多 5 次）')
+      assert.equal(waitText('server'), waitText('network'))
+      // 停下那句：服务出错（空回复算这一类）跟连不上一样说「模型服务暂不可用」（12-15 审）
       const code = codeOf(failure)
       assert.equal(code, 'EMPTY_RESPONSE')
-      assert.equal(stopText(failure, code), '模型请求失败，已保存执行进度')
+      assert.equal(stopText(failure, code), t('stops.broken'))
+      assert.equal(stopText(failure, code), '模型服务暂不可用')
       assert.equal(errorTail(failure.raw), '')
     } finally {
       await fake.close()

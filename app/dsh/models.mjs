@@ -1,4 +1,5 @@
 import { envName } from '../models/keys.mjs'
+import { COMPACT_CAP, DEFAULT_HEADROOM } from './compaction-watch.mjs'
 
 // DeepSeek 条目走 dsh 内置的 llm-deepseek，不进 pi-ai。
 const DEEPSEEK_ROUTE = 'deepseek-official'
@@ -70,6 +71,53 @@ function customModelLines(model) {
   return lines
 }
 
+// 压缩门槛的固定数（词元）：上下文真用到这个数就压，窗口再大也压。
+// 跟 app/dsh/compaction-watch.mjs 的 COMPACT_CAP 同一个数（那边拿服务端报的真用量算提醒点）。
+// dsh 的 compaction-basic 只认比例（thresholdRatio，默认 0.8），这里按窗口换算成比例写进 modelPolicies。
+// 这份补丁跟模型清单一起重写（换模型跟着变）
+export const COMPACT_CAP_TOKENS = COMPACT_CAP
+
+// dsh 判断压不压，比的是真用量：token-meter 的 measurement.totalTokens 以服务端报的那个词元数为锚
+// （payload dsh-token-meter/src/index.ts 的 measure()：请求头一样、而且服务报的用量不比估的少，就拿真用量当基数）。
+// 0.5.2 复测：门槛写成真用量 20 万 ÷ 2.5 会变成 8 万，一轮里连着压；所以门槛不折算，直接按真用量写比例。
+// 只有压完留下的尾巴按 dsh 自己的估法算（它挑哪一段压、留多少尾巴时估的是 4 个字符 1 个词元）。
+export function compactThresholdRatio(contextWindow) {
+  const w = Number(contextWindow)
+  if (!Number.isFinite(w) || w <= 0) return null
+  const real = Math.min(COMPACT_CAP_TOKENS, Math.floor(w * 0.8))
+  return real / w
+}
+
+// 压完原样留下的尾巴（dsh 估的词元，4 个字符 1 个）：写死 2 万，中文约合真 5 万，
+// 加上系统提示约 2.2 万，压完还剩 7–9 万真用量，远低于 20 万的门槛，下一轮不会连着压。
+// dsh 校验保留数必须小于它折出来的门槛，窗口小的线路按门槛的四分之一取小。
+export const COMPACT_RETAIN_TOKENS = 20_000
+export const COMPACT_RETAIN_RATIO = 0.25
+
+// dsh 内置目录里 DeepSeek 两台的窗口都是 1048576（payload dsh-llm-deepseek/src/models.ts 的 OFFICIAL_CONTEXT_WINDOW）；
+// 清单里 DeepSeek 那条不写容量，压缩比例按这个算
+const DEEPSEEK_CONTEXT_WINDOW = 1_048_576
+
+// 一条压缩门槛补丁：DeepSeek 官方那条不走 pi-ai，但门槛照样要写，provider 用它在 dsh 里的路线名。
+// 模型 id 不成样的不写（空 id 的策略行会让 dsh 拒绝加载整个插件）。
+// 门槛比的是真用量，比例 = min(20 万, 窗口×0.8) ÷ 窗口；
+// 保留数（压完原样留下的尾巴）是 dsh 的估法单位，写死 2 万、窗口小的按门槛的四分之一取小，
+// 必须小于门槛（大了 dsh 拒绝加载整个插件，小了压完还在门槛上面、一轮里连压两次）
+function thresholdPolicy(provider, model, contextWindow, maxTokens) {
+  if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model) return null
+  const ratio = compactThresholdRatio(contextWindow)
+  if (ratio === null) return null
+  const w = Number(contextWindow)
+  // dsh 那边真正拿来比的门槛：窗口 × 比例，但不能超过「窗口减输出上限减余量」
+  const room = w - Number(maxTokens)
+  const budget = room - (headroomTokens(contextWindow, maxTokens) ?? DEFAULT_HEADROOM)
+  if (budget <= 0) return null
+  const threshold = Math.min(Math.floor(w * ratio), budget)
+  const retain = Math.min(COMPACT_RETAIN_TOKENS, Math.floor(threshold * COMPACT_RETAIN_RATIO))
+  if (retain <= 0 || retain >= threshold) return null
+  return { provider, model, thresholdRatio: ratio, retainTokens: retain }
+}
+
 // 换模型前 dsh 会先压缩：余量是 65536，窗口不够大就压不了，报 MODEL_SWITCH_COMPACTION_FAILED。
 // 窗口小的线路单独给一份余量（按剩下的一成多算），压得动就行。
 export function headroomTokens(contextWindow, maxTokens) {
@@ -108,17 +156,33 @@ export function routesYaml(catalog, options) {
   const entries = Array.isArray(catalog?.entries) ? catalog.entries : []
   const routes = []
   const taken = new Set()
-  // 窗口小的线路要单独给压缩留余量，不然换模型时压不动。
+  // 窗口小的线路要单独给压缩留余量；0.8 倍窗口超过固定数的要压门槛（两样都写就写在同一条里）
   const policies = []
   for (const entry of entries) {
-    if (!entry || entry.kind !== 'custom' || taken.has(entry.id)) continue
+    if (!entry || taken.has(entry.id)) continue
+    if (entry.kind === 'deepseek') {
+      for (const model of Array.isArray(entry.models) ? entry.models : []) {
+        const one = thresholdPolicy(DEEPSEEK_ROUTE, model.id, DEEPSEEK_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS)
+        if (one) policies.push(one)
+      }
+      continue
+    }
+    if (entry.kind !== 'custom') continue
     if (!Array.isArray(entry.models) || entry.models.length === 0) continue
     taken.add(entry.id)
     routes.push(...customLines(entry, options?.passHeaders))
     for (const model of entry.models) {
-      const headroom = headroomTokens(model?.contextWindow ?? DEFAULT_CONTEXT_WINDOW, model?.maxTokens ?? DEFAULT_MAX_TOKENS)
-      if (headroom === null) continue
-      policies.push({ provider: entry.id, model: model.id, headroomTokens: headroom })
+      const contextWindow = model?.contextWindow ?? DEFAULT_CONTEXT_WINDOW
+      const maxTokens = model?.maxTokens ?? DEFAULT_MAX_TOKENS
+      const headroom = headroomTokens(contextWindow, maxTokens)
+      const threshold = thresholdPolicy(entry.id, model.id, contextWindow, maxTokens)
+      if (headroom === null && threshold === null) continue
+      policies.push({
+        provider: entry.id,
+        model: model.id,
+        ...(threshold ? { thresholdRatio: threshold.thresholdRatio, retainTokens: threshold.retainTokens } : {}),
+        ...(headroom !== null ? { headroomTokens: headroom } : {}),
+      })
     }
   }
   // 空壳线路（ghosts）：清单里已经没有的线路（退出了通行证）照样登记一条，不带请求头，钥匙变量也没人填。
@@ -147,7 +211,9 @@ export function routesYaml(catalog, options) {
       lines.push(
         `      - provider: ${q(policy.provider)}`,
         `        model: ${q(policy.model)}`,
-        `        headroomTokens: ${policy.headroomTokens}`,
+        ...(policy.thresholdRatio !== undefined ? [`        thresholdRatio: ${policy.thresholdRatio}`] : []),
+        ...(policy.retainTokens !== undefined ? [`        retainTokens: ${policy.retainTokens}`] : []),
+        ...(policy.headroomTokens !== undefined ? [`        headroomTokens: ${policy.headroomTokens}`] : []),
       )
     }
   }
@@ -174,6 +240,33 @@ export function hasChoice(configOptions, value) {
     }
   }
   return false
+}
+
+// 这一轮要的重试策略：给「等不起重试」的场合用（测试里 429/500 的重试要调短）。
+// dsh 的重试策略挂在 DeepSeek 那条线路的配置里（payload dsh-llm/lib/index.js 的 RetryPolicySchema）：
+// mode、maxRetries、retryableCodes、backoff{initialDelayMs、maxDelayMs、jitterRatio}。
+// 写出来是一份补丁：起 dsh 的时候挂上去，只影响这一轮的这个进程。
+// 桌伴自己的线路照 dsh 的默认（最多 5 次、间隔 0.5–10 秒），不写这份补丁。
+export function retryPolicyYaml(policy) {
+  const maxRetries = Number(policy?.maxRetries)
+  const initialDelayMs = Number(policy?.initialDelayMs)
+  const maxDelayMs = Number(policy?.maxDelayMs)
+  if (!Number.isFinite(maxRetries) || maxRetries < 0) return ''
+  if (!Number.isFinite(initialDelayMs) || initialDelayMs <= 0) return ''
+  if (!Number.isFinite(maxDelayMs) || maxDelayMs <= 0) return ''
+  return [
+    '# 这一轮的重试策略（app/dsh/models.mjs 生成）：只影响挂上这份补丁的这个 dsh 进程。',
+    '- id: llm-deepseek',
+    '  config:',
+    '    retryPolicy:',
+    '      mode: normal',
+    `      maxRetries: ${maxRetries}`,
+    '      backoff:',
+    `        initialDelayMs: ${initialDelayMs}`,
+    `        maxDelayMs: ${maxDelayMs}`,
+    '        jitterRatio: 0',
+    '',
+  ].join('\n')
 }
 
 // 搜索地址的补丁：改 web-deepseek-api 这一行的 config。

@@ -261,19 +261,29 @@ export function updateEntry(catalog, id, patch) {
   return { ok: true, catalog: { ...base, entries }, errors: [] }
 }
 
-// 默认那条没了（删了条目、删了它的密钥）换到哪条：先通行证，再有密钥的（DeepSeek 在前，自定义照清单先后）。
+// 默认那条没了（删了条目、删了它的密钥、退出通行证）换到哪条：先通行证，再有密钥的（DeepSeek 在前，自定义照清单先后）。
 // usable(id) 说这条的密钥在不在、读不读得出；最后一次测试没通的（lastTest: 'failed'）不算，
-// 不然设置里「没测通，先存下了」的错密钥会接住默认。都用不了才回 DeepSeek（模型页顶上会提醒）
+// 不然设置里「没测通，先存下了」的错密钥会接住默认。
+// 自定义线路（地址是用户自己填的）还得测通过才算：没测过的不知道地址对不对，
+// 接住默认下一句就报错。
+// 都没有就留空：清单里明写「没有默认」，任务窗那时跟「默认是 DeepSeek、没填密钥」一样处理
+// （app/models/resolve.mjs；用过通行证的在 app/task/pass-out.mjs 换成「通行证退出了」）。
 export function fallbackDefault(catalog, usable = () => false, skip = '') {
   const entries = entriesOf(catalog).entries.filter((entry) => entry && entry.id !== skip && (entry.models || []).length)
-  const ok = (entry) => usable(entry.id) === true && entry.lastTest !== 'failed'
+  const ok = (entry) => usable(entry.id) === true && entry.lastTest !== 'failed' && addressKnown(entry)
   const pick = entries.find((entry) => entry.pass === true && ok(entry))
     || entries.find((entry) => entry.kind === 'deepseek' && ok(entry))
     || entries.find((entry) => entry.kind === 'custom' && entry.pass !== true && ok(entry))
-  return pick ? { entry: pick.id, model: pick.models[0].id, effort: null } : { entry: 'deepseek', model: 'deepseek-flash', effort: null }
+  return pick ? { entry: pick.id, model: pick.models[0].id, effort: null } : { entry: '', model: '', effort: null }
 }
 
-// 删一条：DeepSeek 是内置的，删不掉；删的正好是默认时按 fallbackDefault 换一条（不给 usable 就回 DeepSeek）。
+// 这条线路的地址是写死的（DeepSeek 官方线路、桌伴通行证）就不用测：测不测都用。
+// 用户自己填地址的自定义线路：没测过（lastTest 不是 'ok'）的不算能接住默认。
+function addressKnown(entry) {
+  return entry.lastTest === 'ok' || entry.kind !== 'custom' || entry.pass === true
+}
+
+// 删一条：DeepSeek 是内置的，删不掉；删的正好是默认时按 fallbackDefault 换一条（不给 usable 就留空）。
 export function removeEntry(catalog, id, { usable } = {}) {
   const base = entriesOf(catalog)
   if (id === 'deepseek') return { ok: false, catalog: base, errors: [t('common.badConfig')], detail: `built-in entry: ${id}` }
@@ -364,6 +374,9 @@ export function usable(catalog, options) {
 // 读清单：文件缺了或坏了回初始清单；DeepSeek 缺了补上，模型补齐默认值。
 // 0.4.0 那条下线的线路读的时候丢掉；默认指着它（或指着清单里没有的条目）的，
 // 有通行证落到通行证，没有落到 DeepSeek——都没钥匙的话首次运行会接着问。
+// 清单里明写了「没有默认」（没有一条能接住的线路，见 catalog.mjs 的 fallbackDefault）的，
+// 跟「默认是 DeepSeek、但没填密钥」一样处理：任务窗说「密钥未填写」；
+// 用过桌伴通行证的在 app/task/pass-out.mjs 换成「通行证退出了」。
 export function loadCatalog(file) {
   let raw
   try {
@@ -385,11 +398,17 @@ export function loadCatalog(file) {
   let picked
   if (owner && typeof rawDefault.model === 'string') {
     picked = { entry: owner.id, model: rawDefault.model, effort: rawDefault.effort == null ? null : rawDefault.effort }
+  } else if (rawDefault.entry === '') {
+    // 明写了「没有默认」：照旧空着，别偷偷换回一条没测过的线路
+    picked = { entry: '', model: '', effort: null }
   } else {
     const pass = entries.find((entry) => entry.pass === true && entry.models.length)
     picked = pass ? { entry: pass.id, model: pass.models[0].id, effort: null } : defaults().default
   }
-  return { version: 1, default: picked, entries }
+  const out = { version: 1, default: picked, entries }
+  // sidepassWasDefault：退出通行证时默认是通行证（登回来要接回默认），别的顶层字段不认识的丢掉
+  if (raw.sidepassWasDefault === true) out.sidepassWasDefault = true
+  return out
 }
 
 // 密文存在条目自己身上（字段名 sealed，由 app/models/keys.mjs 写）。

@@ -1,9 +1,11 @@
-// 「模型」页的纯函数：每行显示什么，加上选默认、删钥匙、删条目三个动作。
+// 设置这边的纯函数：「模型」页每行显示什么，加上选默认、删钥匙、删条目三个动作；
+// 另外两处判断也放这儿：用户页输体验码说哪一句、删东西时问哪一句。
 // 不碰 electron，node --test 直接测。钥匙原文只留在 keyring，rows 和返回值里都不带。
 
 import { defaults, fallbackDefault, loadCatalog, removeEntry, removeModel as removeModelFromCatalog, saveCatalog, setDefault, updateEntry } from '../models/catalog.mjs'
 import { SIDEPASS_CONCURRENCY, isSidepass } from '../models/sidepass.mjs'
 import { keyLooksWrong } from '../models/probe.mjs'
+import { codeHint } from '../byok/code-hint.mjs'
 import { t } from '../copy/copy.mjs'
 
 // 默认那条选不了（没钥匙）时，页面顶上提醒这一句
@@ -207,6 +209,37 @@ export function removeModel(files, id, modelId, view = {}) {
   if (!removed.ok) return answer(false, removed.errors[0], catalog, fresh)
   saveCatalog(files.catalog, removed.catalog)
   return answer(true, '', removed.catalog, fresh)
+}
+
+// —— 用户页输体验码：说哪一句 ——
+// 输码没成的几种说法（跟首次运行那边同一套字）
+export const CODE_ERRORS = { bad: 'firstRun.codeError_bad', expired: 'firstRun.codeError_expired', limit: 'firstRun.codeError_limit', removed: 'firstRun.codeError_removed', bound: 'firstRun.codeError_bound', net: 'firstRun.codeError_net', other: 'firstRun.codeError_other' }
+
+// 用户输的原文 + 核码的结果 → 一句给人看的话。
+// 输错的可能性（位数不对、混进了字符、O 和 0 抄混了）照首次运行那套字说（app/byok/code-hint.mjs）；
+// 别的错（过期、绑满、已经兑换）各有自己那一句，codeHint 说不清就回那一句。
+export function codeMessage(raw, checked = {}) {
+  const hint = codeHint(raw, checked)
+  if (hint) return hint
+  return t(CODE_ERRORS[checked?.kind] || CODE_ERRORS.other)
+}
+
+// —— 删东西的时候问哪一句 ——
+// 删模型、删条目：只有真有任务在用被删的模型才问一句（「删除模型会中断正在使用它的任务」），
+// 没人用就直接删，不问「要不要重起」。
+// 不用「要不要重起」那套的理由：删模型不改钥匙，acp 那行也不因为删一个模型而变——
+// 退出通行证以后清单里的默认模型正好是被删的那个时，那套算法会把「默认模型没了」这一头的
+// 差异算成「acp 那行的模型变了」，冒出一句「编辑模型会中断已有会话」，问错了。
+export function deleteAskOf(plan, isConfirmed) {
+  if (isConfirmed === true) return null
+  if (!plan || plan.ask !== 'delete') return null
+  return { kind: 'delete', text: t('modelPage.deleteAsk'), stage: 'before' }
+}
+
+// 删掉的正好是默认那个模型：默认换到还能用的那条（不然清单里的默认指着没了的模型，任务起不来）
+export function defaultAfterModel(catalog, entryId, modelId, view = {}) {
+  if (catalog?.default?.entry !== entryId || catalog?.default?.model !== modelId) return catalog
+  return { ...catalog, default: fallbackDefault(catalog, usableOf(view)) }
 }
 
 // 改一把密钥的并发上限：0 表示不限。

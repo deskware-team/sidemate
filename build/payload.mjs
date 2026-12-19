@@ -41,6 +41,14 @@ export const PYPDF_WHEEL = {
   sha256: '7781f99493208a37a7d4275601d883e19af24e62a525c25844d22157c2e4cde7',
 }
 
+// runtime lock 里也没有 charset-normalizer：钉 3.5.3（纯 Python 的 py3-none-any），照 pypdf 那样校验后解进 site-packages。
+// 为什么带它：app/files/read_document.py 判断 txt 的编码用它（Big5 / GBK / 没 BOM 的 UTF-8），照 MarkItDown 的做法。
+export const CHARSET_WHEEL = {
+  version: '3.5.3',
+  url: 'https://files.pythonhosted.org/packages/d2/0d/07ab8eb9b7015274353eac2add4067bde1ab1b51912bbae505392905eedd/charset_normalizer-3.5.3-py3-none-any.whl',
+  sha256: '96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132',
+}
+
 const here = dirname(fileURLToPath(import.meta.url))
 const payload = join(dirname(here), 'payload')
 
@@ -83,7 +91,7 @@ export function runtimePackages(lock) {
 
 export function bundledPackages(lock, target = hostTarget()) {
   const plot = Object.fromEntries((PLOT_WHEELS[target] ?? []).map(wheel => [wheel.name, wheel.version]))
-  return { ...runtimePackages(lock), pypdf: PYPDF_WHEEL.version, ...plot }
+  return { ...runtimePackages(lock), pypdf: PYPDF_WHEEL.version, 'charset-normalizer': CHARSET_WHEEL.version, ...plot }
 }
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -204,6 +212,7 @@ async function preparePython(lock, target) {
   mkdirSync(site, { recursive: true })
   for (const wheel of selectWheels(lock, target)) unzip(await downloadChecked(wheel.url, wheel.sha256), site)
   unzip(await downloadChecked(PYPDF_WHEEL.url, PYPDF_WHEEL.sha256), site)
+  unzip(await downloadChecked(CHARSET_WHEEL.url, CHARSET_WHEEL.sha256), site)
   for (const wheel of PLOT_WHEELS[target] ?? []) unzip(await downloadChecked(wheel.url, wheel.sha256), site)
   dropTests(site)
   const manifest = {
@@ -216,7 +225,7 @@ async function preparePython(lock, target) {
   writeFileSync(join(dest, 'runtime.json'), `${JSON.stringify(manifest, null, 2)}\n`)
   if (target === hostTarget()) {
     const bin = windows ? join(dest, 'python.exe') : join(dest, 'bin', 'python3')
-    run(bin, ['-I', '-c', `import docx, pptx, openpyxl, pypdf, numpy, pandas${PLOT_WHEELS[target] ? ', matplotlib' : ''}`])
+    run(bin, ['-I', '-c', `import docx, pptx, openpyxl, pypdf, charset_normalizer, numpy, pandas${PLOT_WHEELS[target] ? ', matplotlib' : ''}`])
   }
 }
 

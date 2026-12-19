@@ -71,7 +71,7 @@ test('第三屏「快速使用」：六步小动画一步一句，点「下一�
   assert.equal(lines.length, groups.length, '一步一句')
   for (const key of lines) assert.ok(t(key).length > 0 && t(key).length <= 24, key)
   assert.match(section, /id="step-next"[^>]*data-t="firstRun\.start"/)
-  assert.match(section, /id="skip"[^>]*data-t="tour\.skip"/)
+  assert.match(section, /id="skip"[^>]*data-t="firstRun\.skip"/)
   assert.match(section, /id="done"[^>]*data-t="firstRun\.begin"[^>]*disabled/, '「开始用」默认点不了')
   assert.match(js, /if \(seen >= last\) document\.querySelector\('#done'\)\.disabled = false/)
   assert.match(js, /done\.addEventListener\('click', begin\)\r?\n {2}skip\.addEventListener\('click', begin\)/)

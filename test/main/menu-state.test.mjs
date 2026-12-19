@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { menuOpen, trackMenu } from '../../app/main/menu-state.mjs'
+import { afterMenu, menuOpen, trackMenu } from '../../app/main/menu-state.mjs'
 
 test('菜单弹出到收起之间算开着；两个菜单叠着开也数得对', () => {
   const a = trackMenu(new EventEmitter())
@@ -24,6 +24,31 @@ test('菜单弹出到收起之间算开着；两个菜单叠着开也数得对',
   a.emit('menu-will-close')
   // 不是菜单的东西：原样还回去，不炸
   assert.equal(trackMenu(null), null)
+})
+
+test('afterMenu（12-16 x17 P2：小岛菜单里勾「置顶」时菜单还开着，提层直接跳过）：没菜单开着马上做；开着就等全收起、下一拍再做，只做一次', async () => {
+  const done = []
+  afterMenu(() => done.push('now'))
+  assert.deepEqual(done, ['now'])
+  const a = trackMenu(new EventEmitter())
+  const b = trackMenu(new EventEmitter())
+  a.emit('menu-will-show')
+  b.emit('menu-will-show')
+  afterMenu(() => done.push('later'))
+  afterMenu(() => { throw new Error('炸了也不影响别的') })
+  a.emit('menu-will-close')
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(done, ['now'], '还有一个菜单开着：不做')
+  b.emit('menu-will-close')
+  assert.deepEqual(done, ['now'], '收起那一拍菜单还在屏幕上：下一拍才做')
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(done, ['now', 'later'])
+  a.emit('menu-will-show')
+  a.emit('menu-will-close')
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(done, ['now', 'later'], '做过的不再做')
+  const task = readFileSync(new URL('../../app/task/shell.mjs', import.meta.url), 'utf8')
+  assert.match(task, /setOnTop: \(value\) => \{[\s\S]{0,300}afterMenu\(raiseAbove\)/, '任务窗跟着小岛置顶：等菜单收起再提层')
 })
 
 test('任务窗、小岛往前提之前先看菜单开没开；小岛菜单和编辑菜单都登记', () => {

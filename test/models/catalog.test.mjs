@@ -304,20 +304,35 @@ test('盘上已有的密文留着：改并发上限也不丢', () => {
   }
 })
 
-test('删掉默认条目后默认回到 DeepSeek', () => {
+test('删掉默认条目：没有一条能接住的就留空（默认空着，任务窗说「模型不可用」）', () => {
   const added = addCustom(defaults(), customEntry())
   const picked = setDefault(added.catalog, { entry: 'custom', model: 'm1', effort: null })
   assert.equal(picked.ok, true)
   const removed = removeEntry(picked.catalog, 'custom')
   assert.equal(removed.ok, true)
   assert.equal(removed.catalog.entries.some((item) => item.id === 'custom'), false)
-  assert.deepEqual(removed.catalog.default, { entry: 'deepseek', model: 'deepseek-flash', effort: null })
+  assert.deepEqual(removed.catalog.default, { entry: '', model: '', effort: null })
 })
 
-test('删掉默认条目：换到还能用的一条，先通行证，再有密钥的；没测通的不接；都用不了才回 DeepSeek（P1-1）', () => {
+test('没测过的自定义线路不接默认：测通过了才接', () => {
+  const added = addCustom(defaults(), customEntry())
+  const keys = new Set(['custom'])
+  // 没测过：不知道地址对不对，接不住默认
+  assert.deepEqual(fallbackDefault(added.catalog, (id) => keys.has(id)), { entry: '', model: '', effort: null })
+  // 测通了：接住默认
+  const tested = markTested(added.catalog, 'custom', 'ok')
+  assert.deepEqual(fallbackDefault(tested, (id) => keys.has(id)), { entry: 'custom', model: 'm1', effort: null })
+  // 测过了但没通：不接
+  const failed = markTested(added.catalog, 'custom', 'failed')
+  assert.deepEqual(fallbackDefault(failed, (id) => keys.has(id)), { entry: '', model: '', effort: null })
+})
+
+test('删掉默认条目：换到还能用的一条，先通行证，再有密钥的；没测通的不接（P1-1）', () => {
   const pass = { ...defaults(), entries: [...defaults().entries, sidepassEntry('桌伴通行证')] }
   const two = addCustom(addCustom(pass, customEntry()).catalog, { ...customEntry(), name: '第二条', models: [{ id: 'm2' }] })
-  const picked = setDefault(two.catalog, { entry: 'custom', model: 'm1', effort: null })
+  // 自定义线路测通过了才接得住默认（没测过的接住，下一句就报错）
+  const tested = markTested(markTested(two.catalog, 'custom', 'ok'), 'custom-2', 'ok')
+  const picked = setDefault(tested, { entry: 'custom', model: 'm1', effort: null })
   // 通行证登着：落到通行证（DeepSeek 没密钥）
   const keys = new Set(['sidepass', 'custom-2', 'custom'])
   const toPass = removeEntry(picked.catalog, 'custom', { usable: (id) => keys.has(id) })
@@ -333,8 +348,8 @@ test('删掉默认条目：换到还能用的一条，先通行证，再有密�
   const failed = markTested(picked.catalog, 'deepseek', 'failed')
   assert.equal(failed.entries.find((one) => one.id === 'deepseek').lastTest, 'failed')
   assert.equal(removeEntry(failed, 'custom', { usable: (id) => keys.has(id) }).catalog.default.entry, 'custom-2')
-  // 都用不了：回 DeepSeek（模型页顶上提醒）
-  assert.deepEqual(fallbackDefault(failed, () => false), { entry: 'deepseek', model: 'deepseek-flash', effort: null })
+  // 都用不了：默认留空（任务窗说「模型不可用」）
+  assert.deepEqual(fallbackDefault(failed, () => false), { entry: '', model: '', effort: null })
   // 测通了、没测过：记的那一笔跟着换、去掉
   assert.equal(markTested(failed, 'deepseek', 'ok').entries.find((one) => one.id === 'deepseek').lastTest, 'ok')
   assert.equal('lastTest' in markTested(failed, 'deepseek', '').entries.find((one) => one.id === 'deepseek'), false)

@@ -1,8 +1,10 @@
-// 能力页最下面「权限」那一块（照 Grok Bot 的权限页，12-10）：始终允许（「收回」原地问一句再收，跟侧栏一样）、
-// 允许过一次的（改成始终允许、删除记录）。「始终停下并询问」那几条 12-11 起不列了。
+// 能力页最下面「权限」那一块（照 Grok Bot 的权限页，12-10）：页顶那三档「伙伴在我电脑上跑命令」（0.5.2）
+// 加始终允许（「收回」原地问一句再收，跟侧栏一样）、允许过一次的（改成始终允许、删除记录）。
+// 「始终停下并询问」那几条 12-11 起不列了。
 // 跑在沙箱渲染进程里：只摆界面、收点击，读写走主进程（app/settings/permissions.mjs）。样子跟能力页别的卡一样。
 
 import { el } from './abilities-view.js'
+import { renderGroup } from './display-view.js'
 import { t } from '../copy/copy.mjs'
 
 let last = { keep: [], once: [] }
@@ -79,6 +81,24 @@ function fill(selector, rows, empty, make) {
 function draw() {
   fill('#perm-keep', last.keep, t('permPage.keepEmpty'), keepRow)
   fill('#perm-once', last.once, t('permPage.onceEmpty'), onceRow)
+}
+
+// ───── 页顶那三档「伙伴在我电脑上跑命令」（0.5.2）─────
+// 照显示页那两组档位的做法（display-view.js 的 renderGroup，不另造样式）：照常 / 每次都问 / 从不，
+// 选中那档的说明写在按钮组左边那行小字里。view 是主进程 settings:exec-mode 回的那份 { execMode }；
+// 点了哪一档 onPick(kind, value)，存进去由主进程办（插件和任务窗每次现读，下一条命令就生效）
+export const EXEC_CHOICES = [
+  { value: 'normal', label: t('permPage.execNormal'), note: t('permPage.execNormalNote') },
+  { value: 'always', label: t('permPage.execAlways'), note: t('permPage.execAlwaysNote') },
+  { value: 'never', label: t('permPage.execNever'), note: t('permPage.execNeverNote') },
+]
+
+export function renderExecMode(view, onPick) {
+  const safe = view && typeof view === 'object' ? view : {}
+  const current = EXEC_CHOICES.some((one) => one.value === safe.execMode) ? safe.execMode : 'normal'
+  renderGroup(document.querySelector('#exec-seg'), 'exec', EXEC_CHOICES, current, onPick)
+  const note = document.querySelector('#exec-note')
+  if (note) note.textContent = EXEC_CHOICES.find((one) => one.value === current)?.note || ''
 }
 
 // 画这一块：view 是主进程 settings:perms 回的那份；handlers.onAct(kind, row)：revoke / keep / forget

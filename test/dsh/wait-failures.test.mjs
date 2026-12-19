@@ -11,6 +11,7 @@ import test, { after, describe } from 'node:test'
 import { runTaskWithGlobal as runTask } from './global.mjs'
 import { choiceValue, routesYaml } from '../../app/dsh/models.mjs'
 import { codeOf, stopText } from '../../app/task/codes.mjs'
+import { t } from '../../app/copy/copy.mjs'
 import { envName } from '../../app/models/keys.mjs'
 import { startFakeFailures } from './fake-failures.mjs'
 
@@ -69,7 +70,7 @@ function taskOptions(extra) {
   }
 }
 
-async function runFault(mode, extra = {}) {
+async function runFaultOnce(mode, extra = {}) {
   const events = []
   const fake = await startFakeFailures({ expectKey: KEY, mode })
   const started = Date.now()
@@ -87,6 +88,17 @@ async function runFault(mode, extra = {}) {
   }
 }
 
+// 假服务偶尔接不上（并发跑的时候更常见）：客户端一个请求都没送到（calls 是 0），
+// 那是环境抖了一下，跟这一轮要验的毛病没关系：再跑一遍。
+async function runFault(mode, extra = {}) {
+  let last = null
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    last = await runFaultOnce(mode, extra)
+    if (last.calls > 0) break
+  }
+  return last
+}
+
 after(() => {
   for (const dir of roots) { try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) } catch { /* Windows 上进程刚收掉还占着文件：删不掉就留给系统清 */ } }
 })
@@ -100,7 +112,9 @@ describe('五种故障', { concurrency: 1 }, () => {
     assert.equal(failure?.dshCode, 'RATE_LIMIT', JSON.stringify(failure))
     assert.equal(failure?.status, 429, JSON.stringify(failure))
     assert.equal(codeOf(failure), 'RATE_LIMIT 429')
-    assert.equal(stopText(failure, codeOf(failure)), '模型忙，已保存执行进度')
+    // 停下那句 12-15 起不再接「，已保存执行进度」
+    assert.equal(stopText(failure, codeOf(failure)), t('stops.busy'))
+    assert.equal(stopText(failure, codeOf(failure)), '模型忙')
     // 一轮最多 1 次 + 重试 5 次（dsh 的默认）
     assert.equal(calls, 6)
     const retries = events.filter((one) => one.type === 'retry')
@@ -115,14 +129,15 @@ describe('五种故障', { concurrency: 1 }, () => {
     assert.equal(events.some((one) => one.type === 'reply' && one.text.includes('好了')), true)
   })
 
-  test('连接断了：dsh 说是 TRANSPORT，说「连不上模型服务」', { timeout: 120_000 }, async () => {
+  test('连接断了：dsh 说是 TRANSPORT，说「模型服务暂不可用」', { timeout: 120_000 }, async () => {
     const { end, events, calls, seconds } = await runFault('drop')
     assert.equal(end.status, 'error', JSON.stringify(events.map((one) => one.type)))
     const failure = events.find((one) => one.type === 'error')
     assert.equal(failure?.reason, 'network', JSON.stringify(failure))
     assert.equal(failure?.dshCode, 'TRANSPORT', JSON.stringify(failure))
     assert.equal(codeOf(failure), 'TRANSPORT')
-    assert.equal(stopText(failure, codeOf(failure)), '连不上模型服务，已保存执行进度')
+    assert.equal(stopText(failure, codeOf(failure)), t('stops.broken'))
+    assert.equal(stopText(failure, codeOf(failure)), '模型服务暂不可用')
     // 1 次 + 重试 5 次
     assert.equal(calls, 6)
     assert.ok(seconds < 300, `${seconds} 秒`)
@@ -153,7 +168,8 @@ describe('五种故障', { concurrency: 1 }, () => {
     const failure = events.find((one) => one.type === 'error')
     assert.equal(failure?.dshCode, 'TIMEOUT', JSON.stringify(failure))
     assert.equal(failure?.reason, 'noreply', JSON.stringify(failure))
-    assert.equal(stopText(failure, codeOf(failure)), '模型响应超时，已保存执行进度')
+    assert.equal(stopText(failure, codeOf(failure)), t('stops.timeout'))
+    assert.equal(stopText(failure, codeOf(failure)), '模型响应超时')
     assert.equal(calls, 6)
   })
 

@@ -62,9 +62,16 @@
       <p class="add-row">
         <button id="ab-mcp-add" class="btn" type="button" data-t="mcp.titleAdd"></button>
       </p>
-      <!-- 权限（照 Grok Bot 的权限页）：始终允许、允许过一次的，由 perms-view.js 画 -->
+      <!-- 权限（照 Grok Bot 的权限页）：页顶那三档「伙伴在我电脑上跑命令」（perms-view.js 画），下面始终允许、允许过一次的 -->
       <h2 class="ab-h" data-t="permPage.title"></h2>
       <p class="fine perm-intro" data-t="permPage.intro"></p>
+      <div class="display-row">
+        <div class="display-text">
+          <span class="display-title" data-t="permPage.execTitle"></span>
+          <span class="display-note" id="exec-note"></span>
+        </div>
+        <div class="seg" id="exec-seg" role="radiogroup"></div>
+      </div>
       <h3 class="perm-h" data-t="permPage.keepTitle"></h3>
       <ul id="perm-keep" class="card"></ul>
       <h3 class="perm-h" data-t="permPage.onceTitle"></h3>
@@ -152,16 +159,17 @@
               <span class="t" data-t="aboutPage.mail"></span><span class="u" id="mail-addr">hello@deskware.cn</span><span class="a" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 11 11"><rect x="3.5" y="3.5" width="6" height="6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M7.5 2V1.8c0-.6-.4-1-1-1H2c-.6 0-1 .4-1 1v4.5c0 .6.4 1 1 1h.3" fill="none" stroke="currentColor" stroke-width="1.1"/></svg></span>
             </button>
           </li>
-          <!-- 再看一遍新手引导：小岛从第 1 步重新带一遍 -->
-          <li>
-            <button class="ext" id="tour-replay" type="button">
-              <span class="t" data-t="aboutPage.tour"></span><span class="u"></span><span class="a" aria-hidden="true">›</span>
-            </button>
-          </li>
-          <!-- 再认识一次桌伴（0.5.1）：叫出任务窗，桌伴重新带你走一遍第一次见面 -->
+          <!-- 再认识一次桌伴（0.5.1）：叫出任务窗，桌伴重新带你走一遍第一次见面。
+               12-17 用户：原来上面还有一行「再看一遍新手引导」（0.4 的「快速使用」动画），跟这一行重了，去掉 -->
           <li>
             <button class="ext" id="meet-again" type="button">
               <span class="t" data-t="aboutPage.meetAgain"></span><span class="u"></span><span class="a" aria-hidden="true">›</span>
+            </button>
+          </li>
+          <!-- 删掉的伙伴做过的文件还在它的文件夹里：点这一行把存档文件夹打开给用户看 -->
+          <li>
+            <button class="ext" id="bots-files">
+              <span class="t" data-t="aboutPage.removedFiles"></span><span class="u" data-t="aboutPage.showInFolder"></span><span class="a" aria-hidden="true">›</span>
             </button>
           </li>
           <!-- 导出诊断信息：存到桌面，没登录也能用、不连服务器；跟联系邮箱一样点一下就办，右边小字换成结果 -->

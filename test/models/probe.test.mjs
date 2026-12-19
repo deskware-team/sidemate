@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { classify, probeDeepseek, probeEndpoint } from '../../app/models/probe.mjs'
+import { t } from '../../app/copy/copy.mjs'
 
 const KEY = 'kt-side-probe-sample'
 
@@ -185,9 +186,10 @@ test('a 401 list is a bad key and stops right there', async () => {
     kind: 'key',
     code: 'Si401',
     raw: '{"error":"bad key ***"}',
-    // 第一眼只摆人话：英文原文留在 raw 里（设置和首次运行收进「详情」）
-    message: '密钥不对，看看是不是复制全了',
+    // 第一眼只摆人话：英文原文留在 raw 里（设置和首次运行收进「详情」）。12-15 审：「密钥错误」
+    message: '密钥错误',
   })
+  assert.equal(result.message, t('probe.key'))
   assert.equal(f.calls.length, 1)
 })
 
@@ -265,7 +267,8 @@ test('那边回了 HTTP 码，码就是它回的那个（400、403、500）', as
   seen.push(two)
   assert.equal(two.kind, 'key')
   assert.equal(two.code, 'Si403')
-  assert.match(two.message, /^密钥不对，看看是不是复制全了$/)
+  assert.equal(two.message, t('probe.key'))
+  assert.match(two.message, /^密钥错误$/)
   const broken = fake([respond(200, OPENAI_LIST), respond(500, 'oops')])
   const three = await probeEndpoint({ protocol: 'openai', baseUrl: 'https://api.side.example/v1', key: KEY, fetchImpl: broken.fetchImpl })
   seen.push(three)
@@ -349,14 +352,20 @@ test('classify sorts status into kinds', () => {
   assert.equal(classify(418), 'other')
 })
 
-test('no return value ever contains the key', () => {
-  assert.ok(seen.length > 0)
-  for (const result of seen) {
-    assert.equal(JSON.stringify(result).includes(KEY), false)
-  }
-})
+//：回了 200 头不算通，正文得是所选协议的一次聊天回复（以前只看 HTTP 码，截断 JSON 也报「测试成功」）
+const REPLY_LINE = '接口返回的内容不完整，或不是所选格式的聊天接口'
 
-test('回包是网页也照 HTTP 码说话：200 就是通了，不猜错因', async () => {
+async function chatWith(protocol, reply, extra = {}) {
+  // 列表回 404（不算失败），第二个回包才是聊天那一下的
+  const f = fake([respond(404), reply])
+  const result = await probeEndpoint({ protocol, baseUrl: 'https://api.side.example/v1', key: KEY, model: 'side-chat', fetchImpl: f.fetchImpl, ...extra })
+  seen.push(result)
+  assert.equal(f.calls.length, 2)
+  assert.match(f.calls[1].url, protocol === 'anthropic' ? /\/v1\/messages$/ : /\/chat\/completions$/)
+  return result
+}
+
+test('回包是网页：200 也不算通，说回的不是聊天接口（网页里的中文不摆出来）', async () => {
   const f = fake([respond(200, '<html><body>你好</body></html>'), respond(200, '<html><body>你好</body></html>')])
   const result = await probeEndpoint({
     protocol: 'openai',
@@ -366,10 +375,11 @@ test('回包是网页也照 HTTP 码说话：200 就是通了，不猜错因', a
     fetchImpl: f.fetchImpl,
   })
   seen.push(result)
-  assert.equal(result.ok, true)
+  assert.deepEqual(result, { ok: false, kind: 'reply', code: 'Si305', raw: '<html><body>你好</body></html>', message: REPLY_LINE })
+  assert.equal(result.message, t('stops.probeReply'))
 })
 
-test('回包是不相干的 JSON 也算通了：只看 HTTP 码', async () => {
+test('回包是不相干的 JSON：200 也不算通（OpenAI 格式要有 choices）', async () => {
   const f = fake([respond(200, '{"hello":"world"}'), respond(200, '{"hello":"world"}')])
   const result = await probeEndpoint({
     protocol: 'openai',
@@ -379,30 +389,132 @@ test('回包是不相干的 JSON 也算通了：只看 HTTP 码', async () => {
     fetchImpl: f.fetchImpl,
   })
   seen.push(result)
-  assert.equal(result.ok, true)
+  assert.equal(result.ok, false)
+  assert.equal(result.kind, 'reply')
+  assert.equal(result.message, REPLY_LINE)
 })
 
-test('Anthropic 格式：回包是什么形状都算通了（只看 HTTP 码）', async () => {
-  const ok = fake([respond(404), respond(200, ANTHROPIC_REPLY)])
-  const good = await probeEndpoint({
-    protocol: 'anthropic',
-    baseUrl: 'https://api.side.example',
-    key: KEY,
-    model: 'side-chat',
-    fetchImpl: ok.fetchImpl,
-  })
-  seen.push(good)
-  assert.equal(good.ok, true)
-  const bad = fake([respond(404), respond(200, OPENAI_REPLY)])
-  const wrong = await probeEndpoint({
-    protocol: 'anthropic',
-    baseUrl: 'https://api.side.example',
-    key: KEY,
-    model: 'side-chat',
-    fetchImpl: bad.fetchImpl,
-  })
-  seen.push(wrong)
-  assert.equal(wrong.ok, true)
+test('Anthropic 格式：回 Anthropic 的回复才算通，回 OpenAI 形状的不算', async () => {
+  const good = await chatWith('anthropic', respond(200, ANTHROPIC_REPLY))
+  assert.deepEqual(good, { ok: true, listed: false, models: [], message: '测试成功' })
+  const wrong = await chatWith('anthropic', respond(200, OPENAI_REPLY))
+  assert.equal(wrong.ok, false)
+  assert.equal(wrong.kind, 'reply')
+  assert.equal(wrong.code, 'Si305')
+  assert.equal(wrong.message, REPLY_LINE)
+})
+
+test('OpenAI 端点回 Anthropic 形状的回复：不算通', async () => {
+  const wrong = await chatWith('openai', respond(200, ANTHROPIC_REPLY))
+  assert.equal(wrong.ok, false)
+  assert.equal(wrong.kind, 'reply')
+  const good = await chatWith('openai', respond(200, OPENAI_REPLY))
+  assert.deepEqual(good, { ok: true, listed: false, models: [], message: '测试成功' })
+})
+
+test('200 + 截断的 JSON（{"choices":[）：不算通，不说「测试成功」', async () => {
+  for (const protocol of ['openai', 'anthropic']) {
+    const result = await chatWith(protocol, respond(200, '{"choices":['))
+    assert.equal(result.ok, false, protocol)
+    assert.notEqual(result.message, t('common.probeOk'))
+    assert.deepEqual(result, { ok: false, kind: 'reply', code: 'Si305', raw: '{"choices":[', message: REPLY_LINE })
+  }
+})
+
+test('200 + 空正文、只有空白、不是对象的 JSON、choices 是空的或项不对：都不算通', async () => {
+  const bodies = ['', '   ', 'null', '[]', '"hi"', '{"choices":[]}', '{"choices":[1]}', '{"choices":[{"index":0}]}', '{"choices":{"message":{}}}']
+  for (const body of bodies) {
+    const result = await chatWith('openai', respond(200, body))
+    assert.equal(result.ok, false, `openai：${body}`)
+    assert.equal(result.kind, 'reply', `openai：${body}`)
+  }
+  for (const body of ['', '{}', '{"content":"hi"}', '[]']) {
+    const result = await chatWith('anthropic', respond(200, body))
+    assert.equal(result.ok, false, `anthropic：${body}`)
+    assert.equal(result.kind, 'reply', `anthropic：${body}`)
+  }
+})
+
+test('OpenAI 的 choices 项带 delta 或 text 也认', async () => {
+  for (const body of ['{"choices":[{"delta":{"content":"hi"}}]}', '{"choices":[{"text":"hi"}]}']) {
+    assert.equal((await chatWith('openai', respond(200, body))).ok, true, body)
+  }
+})
+
+test('200 + 带错误对象的 JSON：测试失败，服务商的中文原话接在后面，密钥涂掉', async () => {
+  const said = `{"error":{"message":"模型不存在 ${KEY}","type":"invalid_request_error"}}`
+  const one = await chatWith('openai', respond(200, said))
+  assert.equal(one.ok, false)
+  assert.equal(one.kind, 'other')
+  assert.equal(one.code, 'Si901')
+  assert.equal(one.raw, '{"error":{"message":"模型不存在 ***","type":"invalid_request_error"}}')
+  assert.equal(one.message, '测试失败：模型不存在 ***')
+  const english = await chatWith('openai', respond(200, '{"error":{"message":"bad things"}}'))
+  assert.equal(english.ok, false)
+  assert.equal(english.message, '测试失败')
+  const anthropic = await chatWith('anthropic', respond(200, '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'))
+  assert.equal(anthropic.ok, false)
+  assert.equal(anthropic.kind, 'other')
+  assert.match(anthropic.raw, /overloaded_error/)
+})
+
+test('回包不是聊天回复时 raw 只留前 500 个字', async () => {
+  const page = `<html>${'页'.repeat(2000)}</html>`
+  const result = await chatWith('openai', respond(200, page))
+  assert.equal(result.kind, 'reply')
+  assert.equal(Array.from(result.raw).length, 500)
+  assert.equal(result.message, REPLY_LINE)
+})
+
+// 正文那一截的假 fetch：头是 200，text() 按给的样子来
+function slowBody(text) {
+  const calls = []
+  const fetchImpl = async (url, options = {}) => {
+    calls.push({ url, options })
+    if (calls.length === 1) return { ok: false, status: 404, headers: { get: () => null }, async text() { return '' } }
+    return { ok: true, status: 200, headers: { get: () => null }, text: () => text(options.signal) }
+  }
+  return { fetchImpl, calls }
+}
+
+test('200 头到了、正文一直不来：到了 timeoutMs 算连接失败，不说「测试成功」', async () => {
+  const never = slowBody(() => new Promise(() => {}))
+  const started = Date.now()
+  const result = await probeEndpoint({ protocol: 'openai', baseUrl: 'https://api.side.example/v1', key: KEY, model: 'side-chat', fetchImpl: never.fetchImpl, timeoutMs: 80 })
+  seen.push(result)
+  assert.deepEqual(result, { ok: false, kind: 'network', code: 'Si601', raw: '', message: '连接失败' })
+  assert.ok(Date.now() - started < 5000, '到点就停，不干等')
+  assert.equal(never.calls.length, 2)
+})
+
+test('读正文时抛 AbortError（真 fetch 超时就是这样）：算连接失败', async () => {
+  const aborted = slowBody(async () => { throw new DOMException(`The operation was aborted ${KEY}`, 'AbortError') })
+  const result = await probeEndpoint({ protocol: 'anthropic', baseUrl: 'https://api.side.example', key: KEY, model: 'side-chat', fetchImpl: aborted.fetchImpl })
+  seen.push(result)
+  assert.deepEqual(result, { ok: false, kind: 'network', code: 'Si601', raw: '', message: '连接失败' })
+})
+
+test('正文在超时之内到了：照常判（慢一点但完整的回复算通）', async () => {
+  const late = slowBody(() => new Promise((done) => setTimeout(done, 30, OPENAI_REPLY)))
+  const result = await probeEndpoint({ protocol: 'openai', baseUrl: 'https://api.side.example/v1', key: KEY, model: 'side-chat', fetchImpl: late.fetchImpl, timeoutMs: 2000 })
+  seen.push(result)
+  assert.equal(result.ok, true)
+  assert.equal(result.message, '测试成功')
+})
+
+test('DeepSeek：真 Anthropic 回复才算通，回 200 + 截断正文不算', async () => {
+  // DeepSeek 带了模型名：列表那一下也会发；这里第一下给列表、第二下给聊天
+  const both = fake([respond(404), respond(200, ANTHROPIC_REPLY)])
+  const ok = await probeDeepseek({ key: KEY, fetchImpl: both.fetchImpl })
+  seen.push(ok)
+  assert.equal(ok.ok, true)
+  assert.match(both.calls[1].url, /api\.deepseek\.com\/anthropic\/v1\/messages$/)
+  const cut = fake([respond(404), respond(200, '{"id":"x","type":"mess')])
+  const bad = await probeDeepseek({ key: KEY, fetchImpl: cut.fetchImpl })
+  seen.push(bad)
+  assert.equal(bad.ok, false)
+  assert.equal(bad.kind, 'reply')
+  assert.notEqual(bad.message, t('common.probeOk'))
 })
 
 test('跳到 https 就说要 https，不跟着跳', async () => {
@@ -456,6 +568,8 @@ test('DeepSeek 密钥框空着点「测试并保存」：一个请求都不发�
     assert.equal(f.calls.length, 0, '不连 DeepSeek')
     assert.equal(result.ok, false)
     assert.equal(result.code, 'Si101')
+    // 设置、首次运行里没贴密钥就点「测一下 / 保存」仍是「密钥未填写」（任务窗那头说「密钥无效」，12-15）
+    assert.equal(result.message, t('probe.empty'))
     assert.equal(result.message, '密钥未填写')
   }
 })
@@ -483,12 +597,13 @@ test('接口地址不像网址：不发请求，说网址不对（文案表里�
   }
 })
 
-test('DeepSeek 回 401：第一眼说「密钥不对，看看是不是复制全了」，英文原文和 request_id 只在 raw 里', async () => {
+test('DeepSeek 回 401：第一眼说「密钥错误」，英文原文和 request_id 只在 raw 里', async () => {
   const said = '{"error":{"message":"Authentication Fails, Your api key: ****cdef is invalid","type":"authentication_error"},"request_id":"fe55f8b1-e2aa"}'
   const f = fake([respond(401, said)])
   const result = await probeDeepseek({ key: KEY, fetchImpl: f.fetchImpl })
   seen.push(result)
-  assert.equal(result.message, '密钥不对，看看是不是复制全了')
+  assert.equal(result.message, t('probe.key'))
+  assert.equal(result.message, '密钥错误')
   assert.match(result.raw, /Authentication Fails/)
   assert.match(result.raw, /fe55f8b1/)
 })
@@ -499,4 +614,12 @@ test('服务商说的是中文：第一眼照摆，request_id 去掉', async () 
   seen.push(result)
   assert.equal(result.message, '服务繁忙：该模型当前访问量过大')
   assert.match(result.raw, /0b909ecd/)
+})
+
+// 放在最后：上面每条测试收下的返回值都查一遍
+test('no return value ever contains the key', () => {
+  assert.ok(seen.length > 0)
+  for (const result of seen) {
+    assert.equal(JSON.stringify(result).includes(KEY), false)
+  }
 })

@@ -205,6 +205,9 @@ const ERROR_EVENT = /fail|error|crash/i
 // 名字里没有 fail|error|crash，单独认。只带事件名和 Electron 给的那几种固定 reason，退出码和别的字段一律不抄；
 // 正常退出（clean-exit）不算出错
 const WINDOW_EVENTS = new Set(['render-gone', 'render-gave-up', 'unresponsive'])
+// 盯着的文件夹断了（删了、改名了、盘拔了，app/routines/folder-watch.mjs 记的 folder-gone）：名字里没有 fail，单独认（x6c P2）。
+// 只带事件名：日志里那行的 why 是系统原话，可能带路径（用户名），不抄
+const PLAIN_EVENTS = new Set(['folder-gone'])
 const GONE_REASONS = new Set(['abnormal-exit', 'killed', 'crashed', 'oom', 'launch-failed', 'integrity-failure', 'memory-eviction'])
 
 function errorList(paths) {
@@ -227,6 +230,10 @@ function errorList(paths) {
           event,
           ...(GONE_REASONS.has(row.reason) ? { reason: row.reason } : {}),
         })
+        continue
+      }
+      if (PLAIN_EVENTS.has(event)) {
+        out.push({ t: Number.isFinite(Number(row.t)) ? Number(row.t) : 0, area, event })
         continue
       }
       const code = row.code ?? row.dshCode

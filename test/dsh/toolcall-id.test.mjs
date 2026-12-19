@@ -10,6 +10,7 @@ import test, { after, describe } from 'node:test'
 import { runTaskWithGlobal as runTask } from './global.mjs'
 import { choiceValue, routesYaml } from '../../app/dsh/models.mjs'
 import { codeOf, stopText } from '../../app/task/codes.mjs'
+import { t } from '../../app/copy/copy.mjs'
 import { envName } from '../../app/models/keys.mjs'
 import { startFakeOpenAI } from './fake-openai.mjs'
 
@@ -79,7 +80,9 @@ describe('模型发来的工具调用没有编号', { concurrency: 1 }, () => {
       // dsh 那边给的是 UNKNOWN（它也认不出是哪种错）：桌伴照着报，不自己猜
       assert.equal(failure?.dshCode, 'UNKNOWN', JSON.stringify(failure))
       assert.equal(codeOf(failure), 'UNKNOWN', JSON.stringify(failure))
-      assert.equal(stopText(failure, codeOf(failure)), '模型请求失败，已保存执行进度')
+      // 停下那句 12-15 起不再接「，已保存执行进度」
+      assert.equal(stopText(failure, codeOf(failure)), t('stops.fail'))
+      assert.equal(stopText(failure, codeOf(failure)), '模型请求失败')
       // 原文带出去（壳截到 80 个字显示）
       assert.match(failure.raw, /requires toolCallId matching its tool source/)
       // 日志里是 dsh 那句校验失败的话
